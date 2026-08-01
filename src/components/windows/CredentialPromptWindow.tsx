@@ -34,6 +34,7 @@ export const CredentialPromptWindow: React.FC = () => {
                 username,
                 password
             });
+            setPassword('');
 
             // Close this window
             import('@tauri-apps/api/window').then(win => {

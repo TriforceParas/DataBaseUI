@@ -66,5 +66,16 @@ export const useSession = (connection: Connection) => {
         return () => { isMounted = false; };
     }, [connection.id, connection.database_name]);
 
+    // Dropping the backend session also closes its pool and SSH tunnel.
+    useEffect(() => {
+        return () => {
+            if (sessionId) {
+                void api.closeSession(sessionId).catch(error => {
+                    console.warn("Failed to close database session:", error);
+                });
+            }
+        };
+    }, [sessionId]);
+
     return { sessionId, isLoading, error };
 };

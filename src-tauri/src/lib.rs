@@ -10,13 +10,13 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             // Connection
             commands::connection::save_connection,
             commands::connection::list_connections,
-            commands::connection::verify_connection,
+            commands::connection::verify_connection_config,
             commands::connection::verify_connection_by_id,
             commands::connection::verify_connection_manual,
             commands::connection::delete_connection,
@@ -27,6 +27,9 @@ pub fn run() {
             commands::credential::list_credentials,
             commands::credential::delete_credential,
             commands::credential::update_credential,
+            commands::ssh::save_ssh_key,
+            commands::ssh::list_ssh_keys,
+            commands::ssh::delete_ssh_key,
             // DB Ops
             commands::db_ops::get_tables,
             commands::db_ops::execute_query,
@@ -69,14 +72,18 @@ pub fn run() {
             commands::saved::update_function,
             // Window
             commands::window::open_connection_window,
+            commands::window::open_error_window,
+            commands::window::take_window_error,
             commands::window::open_loading_window,
             commands::window::close_loading_window,
+            commands::window::report_frontend_error,
             // Filters
             commands::filter::save_table_filters,
             commands::filter::get_table_filters,
             commands::filter::delete_table_filters,
             // Session
             commands::session::create_session,
+            commands::session::close_session,
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -89,26 +96,19 @@ pub fn run() {
 
             // Initialize updater plugin (desktop only)
             #[cfg(desktop)]
-            app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
-            
+            app.handle()
+                .plugin(tauri_plugin_updater::Builder::new().build())?;
+
             // Initialize process plugin for restart after update
             app.handle().plugin(tauri_plugin_process::init())?;
 
-            // Initialize DB
+            // Initialize the application database before exposing any commands.
+            // Failing closed avoids starting a partially initialized application
+            // where state-backed commands could panic or behave unpredictably.
             let handle = app.handle().clone();
-            tauri::async_runtime::block_on(async move {
-                match db::init_db(&handle).await {
-                    Ok(pool) => {
-                        handle.manage(AppState { 
-                            db: pool,
-                            sessions: db::SessionManager::new()
-                        });
-                    }
-                    Err(e) => {
-                        log::error!("Failed to initialize database: {}", e);
-                    }
-                }
-            });
+            let pool = tauri::async_runtime::block_on(db::init_db(&handle))
+                .map_err(std::io::Error::other)?;
+            handle.manage(AppState::new(pool));
 
             Ok(())
         })

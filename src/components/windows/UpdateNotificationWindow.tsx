@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-shell';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { relaunch } from '@tauri-apps/plugin-process';
+import { check } from '@tauri-apps/plugin-updater';
 import { RiRefreshLine } from 'react-icons/ri';
 import { applyTheme, getSavedTheme } from '../../utils/themeUtils';
 import { getPendingUpdate, clearPendingUpdate } from '../../utils/updateManager';
@@ -38,7 +39,7 @@ export const UpdateNotificationWindow = () => {
     }, []);
 
     const handleUpdate = async () => {
-        const update = getPendingUpdate();
+        const update = getPendingUpdate() ?? await check();
         if (!update) {
             setStatusText("Error: No update available");
             return;
@@ -95,7 +96,7 @@ export const UpdateNotificationWindow = () => {
     const openChangelog = async () => {
         if (!isUpdating) {
             try {
-                await open('https://github.com/TriforceParas/DataBaseUI/releases');
+                await openUrl('https://github.com/TriforceParas/DataBaseUI/releases');
             } catch (e) {
                 console.error('Failed to open link:', e);
             }

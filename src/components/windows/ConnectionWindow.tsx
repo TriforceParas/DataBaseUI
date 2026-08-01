@@ -1,9 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { Connection, Credential, DbType } from '../../types';
+import { listen } from '@tauri-apps/api/event';
+import { Connection, Credential, DbType, SshKey } from '../../types';
 import styles from '../../styles/Welcome.module.css';
-import { RiCheckLine, RiFolderOpenLine } from 'react-icons/ri';
+import connectionStyles from '../../styles/ConnectionWindow.module.css';
+import { RiArrowDownSLine, RiCheckLine, RiFolderOpenLine } from 'react-icons/ri';
 import { CiFloppyDisk } from 'react-icons/ci';
 import { IoFlaskOutline } from 'react-icons/io5';
 import { openErrorWindow, openVaultWindow } from '../../utils/windowManager';
@@ -11,6 +14,219 @@ import { DiMysql } from 'react-icons/di';
 import { BiLogoPostgresql } from 'react-icons/bi';
 import { SiSqlite } from 'react-icons/si';
 import mainLayoutStyles from '../../styles/MainLayout.module.css';
+
+type ConnectionSelectOption = {
+    value: string;
+    label: string;
+};
+
+const ConnectionSelect = ({
+    value,
+    options,
+    onChange,
+    ariaLabel,
+    compact = false,
+}: {
+    value: string;
+    options: ConnectionSelectOption[];
+    onChange: (value: string) => void;
+    ariaLabel: string;
+    compact?: boolean;
+}) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(0);
+    const [menuPosition, setMenuPosition] = useState({
+        left: 0,
+        top: 0,
+        width: 0,
+        maxHeight: 240,
+        openAbove: false,
+    });
+    const rootRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    const selectedIndex = Math.max(
+        0,
+        options.findIndex((option) => option.value === value),
+    );
+    const selectedOption = options[selectedIndex] ?? options[0];
+
+    const openMenu = () => {
+        const trigger = triggerRef.current;
+        if (!trigger) return;
+
+        const rect = trigger.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom - 8;
+        const spaceAbove = rect.top - 8;
+        const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+        setMenuPosition({
+            left: rect.left,
+            top: openAbove ? rect.top - 4 : rect.bottom + 4,
+            width: rect.width,
+            maxHeight: Math.max(
+                96,
+                Math.min(240, openAbove ? spaceAbove - 4 : spaceBelow - 4),
+            ),
+            openAbove,
+        });
+        setActiveIndex(selectedIndex);
+        setIsOpen(true);
+    };
+
+    const chooseOption = (option: ConnectionSelectOption) => {
+        onChange(option.value);
+        setIsOpen(false);
+        requestAnimationFrame(() => triggerRef.current?.focus());
+    };
+
+    useEffect(() => {
+        if (!isOpen) return;
+
+        const handleOutsideClick = (event: MouseEvent) => {
+            const target = event.target as Node;
+            if (
+                !rootRef.current?.contains(target) &&
+                !menuRef.current?.contains(target)
+            ) {
+                setIsOpen(false);
+            }
+        };
+        const closeOnLayoutChange = () => setIsOpen(false);
+        document.addEventListener('mousedown', handleOutsideClick);
+        window.addEventListener('resize', closeOnLayoutChange);
+        window.addEventListener('scroll', closeOnLayoutChange, true);
+
+        return () => {
+            document.removeEventListener('mousedown', handleOutsideClick);
+            window.removeEventListener('resize', closeOnLayoutChange);
+            window.removeEventListener('scroll', closeOnLayoutChange, true);
+        };
+    }, [isOpen]);
+
+    const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key === 'Escape') {
+            setIsOpen(false);
+            return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            if (!isOpen) {
+                openMenu();
+                return;
+            }
+            const direction = event.key === 'ArrowDown' ? 1 : -1;
+            setActiveIndex((current) =>
+                (current + direction + options.length) % options.length,
+            );
+            return;
+        }
+        if (event.key === 'Home' && isOpen) {
+            event.preventDefault();
+            setActiveIndex(0);
+            return;
+        }
+        if (event.key === 'End' && isOpen) {
+            event.preventDefault();
+            setActiveIndex(options.length - 1);
+            return;
+        }
+        if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            if (isOpen) chooseOption(options[activeIndex]);
+            else openMenu();
+        }
+    };
+
+    return (
+        <div ref={rootRef} className={connectionStyles.selectRoot}>
+            <button
+                ref={triggerRef}
+                type="button"
+                className={`${connectionStyles.selectTrigger} ${compact ? connectionStyles.selectTriggerCompact : ''}`}
+                aria-label={ariaLabel}
+                aria-haspopup="listbox"
+                aria-expanded={isOpen}
+                onClick={() => isOpen ? setIsOpen(false) : openMenu()}
+                onKeyDown={handleKeyDown}
+            >
+                <span className={connectionStyles.selectValue}>
+                    {selectedOption?.label}
+                </span>
+                <RiArrowDownSLine
+                    size={18}
+                    className={`${connectionStyles.selectChevron} ${isOpen ? connectionStyles.selectChevronOpen : ''}`}
+                />
+            </button>
+            {isOpen && createPortal(
+                <div
+                    ref={menuRef}
+                    className={connectionStyles.selectMenu}
+                    role="listbox"
+                    aria-label={ariaLabel}
+                    style={{
+                        left: menuPosition.left,
+                        width: menuPosition.width,
+                        maxHeight: menuPosition.maxHeight,
+                        ...(menuPosition.openAbove
+                            ? { bottom: window.innerHeight - menuPosition.top }
+                            : { top: menuPosition.top }),
+                    }}
+                >
+                    {options.map((option, index) => {
+                        const selected = option.value === value;
+                        return (
+                            <button
+                                key={option.value}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                className={`${connectionStyles.selectOption} ${index === activeIndex ? connectionStyles.selectOptionActive : ''} ${selected ? connectionStyles.selectOptionSelected : ''}`}
+                                onMouseEnter={() => setActiveIndex(index)}
+                                onClick={() => chooseOption(option)}
+                            >
+                                <span className={connectionStyles.selectOptionLabel}>
+                                    {option.label}
+                                </span>
+                                {selected && (
+                                    <RiCheckLine
+                                        size={16}
+                                        className={connectionStyles.selectOptionCheck}
+                                    />
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>,
+                document.body,
+            )}
+        </div>
+    );
+};
+
+const updatePortValue = (
+    rawValue: string,
+    setter: React.Dispatch<React.SetStateAction<number>>,
+) => {
+    if (!/^\d{0,5}$/.test(rawValue)) return;
+    if (rawValue === '') {
+        setter(0);
+        return;
+    }
+    const nextValue = Number(rawValue);
+    if (nextValue <= 65535) setter(nextValue);
+};
+
+const preventNonNumericPortKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.key.length !== 1
+    ) {
+        return;
+    }
+    if (!/^\d$/.test(event.key)) event.preventDefault();
+};
 
 export const ConnectionWindow: React.FC = () => {
     // Parse connection ID from URL
@@ -26,9 +242,16 @@ export const ConnectionWindow: React.FC = () => {
     const [databaseName, setDatabaseName] = useState('');
     const [credentialId, setCredentialId] = useState<string | undefined>();
     const [sslMode, setSslMode] = useState('');
+    const [sshEnabled, setSshEnabled] = useState(false);
+    const [sshHost, setSshHost] = useState('');
+    const [sshPort, setSshPort] = useState(22);
+    const [sshUsername, setSshUsername] = useState('');
+    const [sshKeyId, setSshKeyId] = useState<string | undefined>();
+    const [sshHostKeyPolicy, setSshHostKeyPolicy] = useState<'strict' | 'accept-new'>('strict');
 
     // Credential List
     const [credentials, setCredentials] = useState<Credential[]>([]);
+    const [sshKeys, setSshKeys] = useState<SshKey[]>([]);
 
     // UI State
     const [isLoading, setIsLoading] = useState(false);
@@ -39,14 +262,6 @@ export const ConnectionWindow: React.FC = () => {
     const resetStatus = () => {
         setTestSuccess(null);
     };
-
-    // Initial Load
-    useEffect(() => {
-        fetchCredentials();
-        if (connectionId) {
-            loadConnection(parseInt(connectionId));
-        }
-    }, [connectionId]);
 
     // Update default port
     useEffect(() => {
@@ -60,14 +275,62 @@ export const ConnectionWindow: React.FC = () => {
         }
     }, [dbType, connectionId]);
 
-    const fetchCredentials = async () => {
+    const fetchCredentials = useCallback(async () => {
         try {
             const creds = await invoke<Credential[]>('list_credentials');
             setCredentials(creds);
         } catch (e) {
             console.error(e);
         }
-    };
+    }, []);
+
+    const fetchSshKeys = useCallback(async () => {
+        try {
+            setSshKeys(await invoke<SshKey[]>('list_ssh_keys'));
+        } catch (e) {
+            console.error(e);
+        }
+    }, []);
+
+    const refreshVaultItems = useCallback(async () => {
+        await Promise.all([fetchCredentials(), fetchSshKeys()]);
+    }, [fetchCredentials, fetchSshKeys]);
+
+    // Initial data load.
+    useEffect(() => {
+        void refreshVaultItems();
+        if (connectionId) {
+            void loadConnection(parseInt(connectionId));
+        }
+    }, [connectionId, refreshVaultItems]);
+
+    // Refresh immediately after the vault changes, and also when this window
+    // regains focus in case the event occurred before its listener was ready.
+    useEffect(() => {
+        let disposed = false;
+        let unlistenVaultChange: (() => void) | undefined;
+        const refresh = () => {
+            if (!disposed) void refreshVaultItems();
+        };
+        const unlistenPromise = listen('vault-changed', refresh);
+        unlistenPromise.then((unlisten) => {
+            if (disposed) unlisten();
+            else unlistenVaultChange = unlisten;
+        });
+
+        const refreshWhenVisible = () => {
+            if (document.visibilityState === 'visible') refresh();
+        };
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refreshWhenVisible);
+
+        return () => {
+            disposed = true;
+            unlistenVaultChange?.();
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refreshWhenVisible);
+        };
+    }, [refreshVaultItems]);
 
     const loadConnection = async (id: number) => {
         try {
@@ -81,6 +344,12 @@ export const ConnectionWindow: React.FC = () => {
                 setDatabaseName(target.database_name || '');
                 setCredentialId(target.credential_id);
                 setSslMode(target.ssl_mode || '');
+                setSshEnabled(Boolean(target.ssh_enabled));
+                setSshHost(target.ssh_host || '');
+                setSshPort(target.ssh_port || 22);
+                setSshUsername(target.ssh_username || '');
+                setSshKeyId(target.ssh_key_id);
+                setSshHostKeyPolicy(target.ssh_host_key_policy || 'strict');
             }
         } catch (e) {
             console.error(e);
@@ -88,37 +357,24 @@ export const ConnectionWindow: React.FC = () => {
         }
     };
 
-    const buildConnectionString = (): string => {
-        if (dbType === 'sqlite') {
-            return `sqlite://${host}`;
-        }
-
-        let url = `${dbType}://`;
-
-        // Get credentials if selected
-        if (credentialId) {
-            const cred = credentials.find(c => c.id === credentialId);
-            if (cred) {
-                url += `${cred.username}@`;
-            }
-        }
-        url += `${host}:${port}`;
-        if (databaseName) url += `/${databaseName}`;
-        if (sslMode) url += `?sslmode=${sslMode}`;
-
-        return url;
-    };
-
     const handleTestConnection = async () => {
         setIsTesting(true);
         setTestSuccess(null);
 
         try {
-            const tempConnStr = buildConnectionString();
-            // Pass credentialId separately so backend can inject password securely
-            await invoke('verify_connection', {
-                connectionString: tempConnStr,
-                credentialId: credentialId
+            await invoke('verify_connection_config', {
+                dbType,
+                host,
+                port,
+                databaseName: databaseName || null,
+                credentialId: credentialId || null,
+                sslMode: sslMode || null,
+                sshEnabled,
+                sshHost: sshEnabled ? sshHost : null,
+                sshPort: sshEnabled ? sshPort : null,
+                sshUsername: sshEnabled ? sshUsername : null,
+                sshKeyId: sshEnabled ? sshKeyId || null : null,
+                sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
             });
             setTestSuccess(true);
         } catch (e) {
@@ -134,8 +390,13 @@ export const ConnectionWindow: React.FC = () => {
     };
 
     const handleSave = async () => {
-        if (!name || !host) {
-            openErrorWindow('Validation Error', 'Name and Host are required');
+        if (!name || !host || (sshEnabled && (!sshHost || !sshUsername || !sshKeyId))) {
+            openErrorWindow(
+                'Validation Error',
+                sshEnabled
+                    ? 'Name, database host, SSH host, SSH username, and a vaulted SSH key are required'
+                    : 'Name and Host are required'
+            );
             return;
         }
 
@@ -151,7 +412,13 @@ export const ConnectionWindow: React.FC = () => {
                     port,
                     databaseName: databaseName || null,
                     credentialId: credentialId || null,
-                    sslMode: sslMode || null
+                    sslMode: sslMode || null,
+                    sshEnabled,
+                    sshHost: sshEnabled ? sshHost : null,
+                    sshPort: sshEnabled ? sshPort : null,
+                    sshUsername: sshEnabled ? sshUsername : null,
+                    sshKeyId: sshEnabled ? sshKeyId || null : null,
+                    sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
                 });
             } else {
                 await invoke('save_connection', {
@@ -161,7 +428,13 @@ export const ConnectionWindow: React.FC = () => {
                     port,
                     databaseName: databaseName || null,
                     credentialId: credentialId || null,
-                    sslMode: sslMode || null
+                    sslMode: sslMode || null,
+                    sshEnabled,
+                    sshHost: sshEnabled ? sshHost : null,
+                    sshPort: sshEnabled ? sshPort : null,
+                    sshUsername: sshEnabled ? sshUsername : null,
+                    sshKeyId: sshEnabled ? sshKeyId || null : null,
+                    sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
                 });
             }
             // Close window on success
@@ -181,7 +454,7 @@ export const ConnectionWindow: React.FC = () => {
     };
 
     const handleOpenVault = () => {
-        openVaultWindow();
+        void openVaultWindow();
     };
 
     return (
@@ -198,7 +471,7 @@ export const ConnectionWindow: React.FC = () => {
                 {connectionId ? 'Edit Connection' : 'New Connection'}
             </h2>
 
-            <div style={{ flex: 1, overflowY: 'auto' }}>
+            <div className={connectionStyles.formScroll}>
                 {/* Database Type */}
                 <div style={{ marginBottom: '1.5rem' }}>
                     <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.5rem', display: 'block' }}>
@@ -264,9 +537,16 @@ export const ConnectionWindow: React.FC = () => {
                         <div style={{ flex: 1 }}>
                             <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>Port</label>
                             <input
-                                type="number"
-                                value={port}
-                                onChange={e => { setPort(parseInt(e.target.value) || 0); resetStatus(); }}
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                maxLength={5}
+                                value={port || ''}
+                                onKeyDown={preventNonNumericPortKey}
+                                onChange={e => {
+                                    updatePortValue(e.target.value, setPort);
+                                    resetStatus();
+                                }}
                                 style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
                             />
                         </div>
@@ -338,19 +618,119 @@ export const ConnectionWindow: React.FC = () => {
                                     Open Vault
                                 </button>
                             </div>
-                            <select
+                            <ConnectionSelect
                                 value={credentialId || ''}
-                                onChange={e => setCredentialId(e.target.value || undefined)}
-                                style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                            >
-                                <option value="">No credentials</option>
-                                {credentials.map(cred => (
-                                    <option key={cred.id} value={cred.id}>🔑 {cred.name} ({cred.username})</option>
-                                ))}
-                            </select>
+                                onChange={value => {
+                                    setCredentialId(value || undefined);
+                                    resetStatus();
+                                }}
+                                ariaLabel="Credentials"
+                                options={[
+                                    { value: '', label: 'No credentials' },
+                                    ...credentials.map(credential => ({
+                                        value: credential.id,
+                                        label: `🔑 ${credential.name} (${credential.username})`,
+                                    })),
+                                ]}
+                            />
                             <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-tertiary)' }}>
                                 Manage your usernames and passwords securely in the Vault.
                             </div>
+                        </div>
+
+                        <div style={{
+                            marginBottom: '1.5rem',
+                            padding: '1rem',
+                            border: `1px solid ${sshEnabled ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                            borderRadius: 8,
+                            background: 'var(--bg-secondary)'
+                        }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', fontWeight: 600 }}>
+                                <input
+                                    type="checkbox"
+                                    checked={sshEnabled}
+                                    onChange={e => { setSshEnabled(e.target.checked); resetStatus(); }}
+                                />
+                                Connect through an SSH tunnel
+                            </label>
+
+                            {sshEnabled && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginTop: '1rem' }}>
+                                    <div style={{ display: 'flex', gap: '0.75rem' }}>
+                                        <div style={{ flex: 2 }}>
+                                            <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Server</label>
+                                            <input value={sshHost} onChange={e => { setSshHost(e.target.value); resetStatus(); }} placeholder="bastion.example.com" style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }} />
+                                        </div>
+                                        <div style={{ flex: 1 }}>
+                                            <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Port</label>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                pattern="[0-9]*"
+                                                maxLength={5}
+                                                value={sshPort || ''}
+                                                onKeyDown={preventNonNumericPortKey}
+                                                onChange={e => {
+                                                    updatePortValue(e.target.value, setSshPort);
+                                                    resetStatus();
+                                                }}
+                                                style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
+                                            />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Username</label>
+                                        <input value={sshUsername} onChange={e => { setSshUsername(e.target.value); resetStatus(); }} placeholder="ubuntu" style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }} />
+                                    </div>
+                                    <div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                                            <label style={{ fontSize: '0.78rem' }}>Private Key</label>
+                                            <button onClick={handleOpenVault} style={{ border: 0, background: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}>Manage SSH keys</button>
+                                        </div>
+                                        <ConnectionSelect
+                                            compact
+                                            value={sshKeyId || ''}
+                                            onChange={value => {
+                                                setSshKeyId(value || undefined);
+                                                resetStatus();
+                                            }}
+                                            ariaLabel="Private SSH key"
+                                            options={[
+                                                { value: '', label: 'Select a vaulted SSH key' },
+                                                ...sshKeys.map(key => ({
+                                                    value: key.id,
+                                                    label: `🔐 ${key.name}`,
+                                                })),
+                                            ]}
+                                        />
+                                    </div>
+                                    <div>
+                                        <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>Host-key verification</label>
+                                        <ConnectionSelect
+                                            compact
+                                            value={sshHostKeyPolicy}
+                                            onChange={value => {
+                                                setSshHostKeyPolicy(value as 'strict' | 'accept-new');
+                                                resetStatus();
+                                            }}
+                                            ariaLabel="Host-key verification"
+                                            options={[
+                                                {
+                                                    value: 'strict',
+                                                    label: 'Strict — host must already be trusted',
+                                                },
+                                                {
+                                                    value: 'accept-new',
+                                                    label: 'Trust on first use — reject changed keys',
+                                                },
+                                            ]}
+                                        />
+                                    </div>
+                                    <div style={{ fontSize: '0.76rem', color: 'var(--text-tertiary)', lineHeight: 1.4 }}>
+                                        Database Host above is resolved from the SSH server. Private keys remain in the OS vault; host identities are checked through OpenSSH known_hosts.
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </>
                 )}

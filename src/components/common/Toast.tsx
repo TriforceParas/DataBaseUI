@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { RiCloseLine, RiCheckboxCircleLine, RiErrorWarningLine, RiInformationLine } from 'react-icons/ri';
-import { open } from '@tauri-apps/plugin-shell';
+import { revealItemInDir } from '@tauri-apps/plugin-opener';
 
 export interface ToastMessage {
     id: string;
@@ -49,7 +49,7 @@ const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
         if (toast.filePath) {
             try {
                 // Open parent directory with file selected
-                await open(toast.filePath);
+                await revealItemInDir(toast.filePath);
             } catch (e) {
                 console.error('Failed to open file:', e);
             }

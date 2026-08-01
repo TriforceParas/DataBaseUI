@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-verify-connection-config"
+description = "Enables the verify_connection_config command without any pre-configured scope."
+commands.allow = ["verify_connection_config"]
+
+[[permission]]
+identifier = "deny-verify-connection-config"
+description = "Denies the verify_connection_config command without any pre-configured scope."
+commands.deny = ["verify_connection_config"]

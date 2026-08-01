@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "vault-window",
+  "description": "Permissions for credential and SSH-key vault management.",
+  "windows": ["vault-window"],
+  "permissions": [
+    "core:default",
+    "allow-list-credentials",
+    "allow-save-credential",
+    "allow-update-credential",
+    "allow-delete-credential",
+    "allow-list-ssh-keys",
+    "allow-save-ssh-key",
+    "allow-delete-ssh-key"
+  ]
+}

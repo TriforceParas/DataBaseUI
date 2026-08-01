@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-table-filters"
+description = "Enables the get_table_filters command without any pre-configured scope."
+commands.allow = ["get_table_filters"]
+
+[[permission]]
+identifier = "deny-get-table-filters"
+description = "Denies the get_table_filters command without any pre-configured scope."
+commands.deny = ["get_table_filters"]

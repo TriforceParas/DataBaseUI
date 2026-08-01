@@ -26,9 +26,6 @@ import {
 export const listConnections = () =>
     invoke<Connection[]>('list_connections');
 
-export const verifyConnection = (connectionString: string, credentialId?: string) =>
-    invoke<void>('verify_connection', { connectionString, credentialId });
-
 export const saveConnection = (name: string, connectionString: string) =>
     invoke<number>('save_connection', { name, connectionString });
 
@@ -38,8 +35,8 @@ export const updateConnection = (id: number, name: string, connectionString: str
 export const deleteConnection = (id: number) =>
     invoke<void>('delete_connection', { id });
 
-export const openConnectionWindow = (connectionId: number, username?: string, password?: string) =>
-    invoke<void>('open_connection_window', { connectionId, username, password });
+export const openConnectionWindow = (connectionId: number) =>
+    invoke<void>('open_connection_window', { connectionId, username: null, password: null });
 
 // ============================================================================
 // Session Management
@@ -47,6 +44,9 @@ export const openConnectionWindow = (connectionId: number, username?: string, pa
 
 export const createSession = (connectionId: number, databaseName?: string) =>
     invoke<string>('create_session', { connectionId, databaseName });
+
+export const closeSession = (sessionId: string) =>
+    invoke<void>('close_session', { sessionId });
 
 // ============================================================================
 // Schema & Data Operations

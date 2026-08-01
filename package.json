@@ -6,43 +6,56 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:dev": "tsc && vite build --emptyOutDir false",
+    "build:dev:linux": "tsc && vite build --outDir /tmp/databaseui-dist --emptyOutDir",
+    "desktop:dev:linux": "bun run build:dev:linux && CARGO_TARGET_DIR=/tmp/databaseui-tauri-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 tauri dev --config src-tauri/tauri.linux-dev.conf.json",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "security:audit": "bun audit && cd src-tauri && cargo audit --ignore RUSTSEC-2023-0071"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@monaco-editor/react": "^4.7.0",
-    "@tauri-apps/api": "^2.9.1",
-    "@tauri-apps/plugin-dialog": "^2.4.2",
-    "@tauri-apps/plugin-fs": "^2.4.4",
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/plugin-dialog": "^2.7.2",
+    "@tauri-apps/plugin-fs": "^2.5.1",
     "@tauri-apps/plugin-opener": "^2",
     "@tauri-apps/plugin-process": "^2.3.1",
-    "@tauri-apps/plugin-shell": "^2.3.3",
-    "@tauri-apps/plugin-updater": "^2.9.0",
+    "@tauri-apps/plugin-updater": "^2.10.1",
     "@types/dagre": "^0.7.53",
     "@xyflow/react": "^12.10.0",
     "dagre": "^0.8.5",
     "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",
+    "monaco-editor": "^0.55.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-icons": "^5.5.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.9.6",
+    "@tauri-apps/cli": "^2.11.4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^4.6.0",
-    "@vitest/coverage-v8": "^4.0.16",
-    "jsdom": "^27.3.0",
+    "@vitejs/plugin-react": "^6.0.4",
+    "@vitest/coverage-v8": "^4.1.10",
+    "jsdom": "^30.0.0",
     "typescript": "~5.8.3",
-    "vite": "^7.0.4",
-    "vitest": "^4.0.16"
+    "vite": "^8.1.5",
+    "vitest": "^4.1.10"
+  },
+  "overrides": {
+    "@babel/core": "7.29.7",
+    "dompurify": "3.4.12",
+    "lodash": "4.18.1",
+    "picomatch": "4.0.5",
+    "postcss": "8.5.24",
+    "rollup": "4.62.3",
+    "ws": "8.21.1"
   }
 }

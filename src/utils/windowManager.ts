@@ -6,6 +6,7 @@
  */
 
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { invoke } from '@tauri-apps/api/core';
 
 export const openConnectionWindow = async (connectionId?: number) => {
     const label = connectionId ? `connection-${connectionId}` : 'connection-new';
@@ -51,19 +52,7 @@ export const openVaultWindow = async () => {
 };
 
 export const openErrorWindow = async (title: string, message: string) => {
-    const label = `error-${Date.now()}`;
-    const encodedMessage = encodeURIComponent(message);
-    const encodedTitle = encodeURIComponent(title);
-
-    new WebviewWindow(label, {
-        url: `/?window=error&title=${encodedTitle}&message=${encodedMessage}`,
-        title: 'Connection Error',
-        width: 450,
-        height: 300,
-        resizable: false,
-        center: true,
-        alwaysOnTop: true
-    });
+    await invoke('open_error_window', { title, message });
 };
 
 export const openCredentialPromptWindow = async (connectionId: number, name: string) => {

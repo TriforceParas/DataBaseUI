@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-execute-query"
+description = "Enables the execute_query command without any pre-configured scope."
+commands.allow = ["execute_query"]
+
+[[permission]]
+identifier = "deny-execute-query"
+description = "Denies the execute_query command without any pre-configured scope."
+commands.deny = ["execute_query"]

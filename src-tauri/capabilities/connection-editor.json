@@ -1,0 +1,20 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "connection-editor",
+  "description": "Permissions for creating and editing connection metadata.",
+  "windows": ["connection-new", "connection-*"],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-set-focus",
+    "core:window:allow-close",
+    "allow-list-connections",
+    "allow-list-credentials",
+    "allow-list-ssh-keys",
+    "allow-verify-connection-config",
+    "allow-save-connection",
+    "allow-update-connection",
+    "allow-open-error-window",
+    "dialog:allow-open"
+  ]
+}

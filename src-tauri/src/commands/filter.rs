@@ -12,8 +12,6 @@ pub struct FilterCondition {
     pub value: String,
 }
 
-
-
 /// Save filters for a specific table
 #[tauri::command]
 pub async fn save_table_filters(
@@ -23,8 +21,26 @@ pub async fn save_table_filters(
     table_name: String,
     filters: Vec<FilterCondition>,
 ) -> Result<(), String> {
+    if connection_id <= 0
+        || database_name.len() > 256
+        || table_name.is_empty()
+        || table_name.len() > 256
+        || filters.len() > 50
+        || filters.iter().any(|filter| {
+            filter.id.len() > 128
+                || filter.column.is_empty()
+                || filter.column.len() > 256
+                || filter.operator.len() > 32
+                || filter.value.len() > 64 * 1024
+        })
+    {
+        return Err("Invalid or oversized filter configuration".to_string());
+    }
     let filters_json = serde_json::to_string(&filters)
         .map_err(|e| format!("Failed to serialize filters: {}", e))?;
+    if filters_json.len() > 1024 * 1024 {
+        return Err("Filter configuration exceeds the 1 MiB safety limit".to_string());
+    }
 
     sqlx::query(
         "INSERT INTO table_filters (connection_id, database_name, table_name, filters_json, updated_at)
@@ -53,7 +69,7 @@ pub async fn get_table_filters(
 ) -> Result<Vec<FilterCondition>, String> {
     let row = sqlx::query(
         "SELECT filters_json FROM table_filters 
-         WHERE connection_id = ? AND database_name = ? AND table_name = ?"
+         WHERE connection_id = ? AND database_name = ? AND table_name = ?",
     )
     .bind(connection_id)
     .bind(&database_name)
@@ -83,7 +99,7 @@ pub async fn delete_table_filters(
 ) -> Result<(), String> {
     sqlx::query(
         "DELETE FROM table_filters 
-         WHERE connection_id = ? AND database_name = ? AND table_name = ?"
+         WHERE connection_id = ? AND database_name = ? AND table_name = ?",
     )
     .bind(connection_id)
     .bind(&database_name)

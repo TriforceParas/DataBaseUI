@@ -2,6 +2,22 @@ use crate::db::AppState;
 use crate::models::{TableTag, Tag};
 use tauri::State;
 
+fn validate_tag(name: &str, color: &str) -> Result<(), String> {
+    let valid_color = color.len() == 7
+        && color.starts_with('#')
+        && color[1..]
+            .chars()
+            .all(|character| character.is_ascii_hexdigit());
+    if name.trim().is_empty()
+        || name.len() > 128
+        || name.chars().any(char::is_control)
+        || !valid_color
+    {
+        return Err("Invalid tag name or color".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn create_tag(
     state: State<'_, AppState>,
@@ -10,6 +26,7 @@ pub async fn create_tag(
     connection_id: Option<i64>,
     database_name: Option<String>,
 ) -> Result<i64, String> {
+    validate_tag(&name, &color)?;
     let result = sqlx::query(
         "INSERT INTO tags (name, color, connection_id, database_name) VALUES (?, ?, ?, ?)",
     )
@@ -30,6 +47,7 @@ pub async fn update_tag(
     name: String,
     color: String,
 ) -> Result<(), String> {
+    validate_tag(&name, &color)?;
     sqlx::query("UPDATE tags SET name = ?, color = ? WHERE id = ?")
         .bind(name)
         .bind(color)
@@ -66,7 +84,7 @@ pub async fn get_tags(
 ) -> Result<Vec<Tag>, String> {
     // Show only tags that exactly match the connection_id AND database_name
     // No fallback to NULL - tags are strictly per-database per-connection
-    let query_str = "SELECT id, name, color, connection_id, database_name FROM tags 
+    let query_str = "SELECT id, name, color, connection_id, database_name FROM tags
         WHERE connection_id = ? AND database_name = ?
         ORDER BY name ASC";
 

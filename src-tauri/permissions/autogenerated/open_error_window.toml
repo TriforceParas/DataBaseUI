@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-error-window"
+description = "Enables the open_error_window command without any pre-configured scope."
+commands.allow = ["open_error_window"]
+
+[[permission]]
+identifier = "deny-open-error-window"
+description = "Denies the open_error_window command without any pre-configured scope."
+commands.deny = ["open_error_window"]

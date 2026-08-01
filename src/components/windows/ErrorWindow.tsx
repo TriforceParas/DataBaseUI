@@ -1,13 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { invoke } from '@tauri-apps/api/core';
 import { RiErrorWarningLine } from 'react-icons/ri';
 
 export const ErrorWindow: React.FC = () => {
-    // We'll pass error details via URL params for simplicity 
-    // (since it's a separate window, passing complex objects is harder without state management or event bus)
-    const params = new URLSearchParams(window.location.search);
-    const title = params.get('title') || 'Error';
-    const message = params.get('message') || 'An unexpected error occurred.';
+    const [title, setTitle] = useState('Error');
+    const [message, setMessage] = useState('An unexpected error occurred.');
+
+    useEffect(() => {
+        invoke<{ title: string; message: string } | null>('take_window_error')
+            .then((payload) => {
+                if (payload) {
+                    setTitle(payload.title);
+                    setMessage(payload.message);
+                }
+            })
+            .catch(() => {});
+    }, []);
 
     const handleClose = () => {
         getCurrentWindow().close();
@@ -36,7 +45,7 @@ export const ErrorWindow: React.FC = () => {
 
             <div style={{ flex: 1, padding: '1.5rem', overflowY: 'auto' }}>
                 <p style={{ margin: 0, lineHeight: 1.5, fontSize: '0.95rem' }}>
-                    {decodeURIComponent(message)}
+                    {message}
                 </p>
             </div>
 

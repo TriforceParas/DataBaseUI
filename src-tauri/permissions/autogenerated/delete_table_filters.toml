@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-table-filters"
+description = "Enables the delete_table_filters command without any pre-configured scope."
+commands.allow = ["delete_table_filters"]
+
+[[permission]]
+identifier = "deny-delete-table-filters"
+description = "Denies the delete_table_filters command without any pre-configured scope."
+commands.deny = ["delete_table_filters"]

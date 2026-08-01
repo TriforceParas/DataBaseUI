@@ -3,6 +3,18 @@ use crate::models::{SavedFunction, SavedQuery};
 use sqlx::{Pool, Sqlite};
 use tauri::State;
 
+const MAX_SAVED_SQL_BYTES: usize = 5 * 1024 * 1024;
+
+fn validate_saved_item(name: &str, content: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.len() > 256 {
+        return Err("Saved item name must be between 1 and 256 characters".to_string());
+    }
+    if content.len() > MAX_SAVED_SQL_BYTES {
+        return Err("Saved SQL exceeds the 5 MiB safety limit".to_string());
+    }
+    Ok(())
+}
+
 // Helper for saving items (query or function)
 async fn insert_saved_item(
     db: &Pool<Sqlite>,
@@ -13,6 +25,10 @@ async fn insert_saved_item(
     connection_id: i64,
     database_name: Option<&str>,
 ) -> Result<i64, String> {
+    validate_saved_item(name, content)?;
+    if connection_id <= 0 {
+        return Err("Invalid connection ID".to_string());
+    }
     let sql = format!(
         "INSERT INTO {} (name, {}, connection_id, database_name) VALUES (?, ?, ?, ?)",
         table, content_col
@@ -48,6 +64,7 @@ async fn update_saved_item(
     name: &str,
     content: &str,
 ) -> Result<(), String> {
+    validate_saved_item(name, content)?;
     let sql = format!(
         "UPDATE {} SET name = ?, {} = ? WHERE id = ?",
         table, content_col

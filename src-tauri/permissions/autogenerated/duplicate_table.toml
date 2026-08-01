@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-duplicate-table"
+description = "Enables the duplicate_table command without any pre-configured scope."
+commands.allow = ["duplicate_table"]
+
+[[permission]]
+identifier = "deny-duplicate-table"
+description = "Denies the duplicate_table command without any pre-configured scope."
+commands.deny = ["duplicate_table"]

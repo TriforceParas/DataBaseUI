@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-drop-table"
+description = "Enables the drop_table command without any pre-configured scope."
+commands.allow = ["drop_table"]
+
+[[permission]]
+identifier = "deny-drop-table"
+description = "Denies the drop_table command without any pre-configured scope."
+commands.deny = ["drop_table"]

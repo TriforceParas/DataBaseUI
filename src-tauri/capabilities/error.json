@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "error-window",
+  "description": "Read-once access to the error assigned to this window.",
+  "windows": ["error-*"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "allow-take-window-error"
+  ]
+}

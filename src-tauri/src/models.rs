@@ -6,23 +6,36 @@ use sqlx::FromRow;
 pub struct Connection {
     pub id: i64,
     pub name: String,
-    pub db_type: String,              // "mysql", "postgres", "sqlite"
+    pub db_type: String, // "mysql", "postgres", "sqlite"
     pub host: String,
     pub port: i32,
     pub database_name: Option<String>,
     pub credential_id: Option<String>, // Reference to keyring entry
     pub ssl_mode: Option<String>,
+    pub ssh_enabled: bool,
+    pub ssh_host: Option<String>,
+    pub ssh_port: Option<i32>,
+    pub ssh_username: Option<String>,
+    pub ssh_key_id: Option<String>,
+    pub ssh_host_key_policy: Option<String>,
     pub created_at: String,
 }
-
-
 
 /// Credential entry - stored in app DB, actual password in OS keyring
 #[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
 pub struct Credential {
-    pub id: String,           // UUID
-    pub name: String,         // Display name
-    pub username: String,     // Username (not sensitive)
+    pub id: String,       // UUID
+    pub name: String,     // Display name
+    pub username: String, // Username (not sensitive)
+    pub created_at: String,
+}
+
+/// SSH key metadata. Private key contents exist only in the OS keyring.
+#[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
+pub struct SshKey {
+    pub id: String,
+    pub name: String,
+    pub public_key_fingerprint: Option<String>,
     pub created_at: String,
 }
 

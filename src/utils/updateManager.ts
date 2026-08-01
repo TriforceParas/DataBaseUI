@@ -30,7 +30,7 @@ export const checkForUpdates = async (): Promise<Update | null> => {
                 await updateWindow.setFocus();
             } else {
                 updateWindow = new WebviewWindow(label, {
-                    url: `index.html?window=update-notification&current=${currentVersion}&new=${newVersion}`,
+                    url: `index.html?window=update-notification&current=${encodeURIComponent(currentVersion)}&new=${encodeURIComponent(newVersion)}`,
                     title: 'Update Available',
                     width: 800,
                     height: 200,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-apply-batch-changes"
+description = "Enables the apply_batch_changes command without any pre-configured scope."
+commands.allow = ["apply_batch_changes"]
+
+[[permission]]
+identifier = "deny-apply-batch-changes"
+description = "Denies the apply_batch_changes command without any pre-configured scope."
+commands.deny = ["apply_batch_changes"]

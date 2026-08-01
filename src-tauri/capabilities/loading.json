@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "loading-window",
+  "description": "Display-only loading window.",
+  "windows": ["loading-window"],
+  "permissions": ["core:default"]
+}

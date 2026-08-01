@@ -58,12 +58,19 @@ const TabIcon = ({ tab, color }: { tab: TabItem; color?: string }) => {
 };
 
 function SortableTab({ tab, isActive, onClick, onClose, onDoubleClick, color }: { tab: TabItem, isActive: boolean, onClick: () => void, onClose: (e: any, id: string) => void, onDoubleClick?: () => void, color?: string }) {
-    const { attributes, listeners, setNodeRef, transform, transition } = useSortable({ id: tab.id });
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
     const [isHovered, setIsHovered] = useState(false);
     const [isCloseHovered, setIsCloseHovered] = useState(false);
+    const dragTransform = transform
+        ? {
+            ...transform,
+            scaleX: 1,
+            scaleY: 1,
+        }
+        : null;
 
     const style = {
-        transform: CSS.Transform.toString(transform),
+        transform: CSS.Transform.toString(dragTransform),
         transition,
         cursor: 'pointer',
         padding: '0.5rem 1rem',
@@ -77,7 +84,10 @@ function SortableTab({ tab, isActive, onClick, onClose, onDoubleClick, color }: 
         justifyContent: 'space-between',
         color: isActive ? 'var(--text-primary)' : (isHovered ? 'var(--text-primary)' : 'var(--text-secondary)'),
         userSelect: 'none' as const,
-        height: '100%'
+        height: '100%',
+        minHeight: '100%',
+        boxSizing: 'border-box' as const,
+        opacity: isDragging ? 0.82 : 1,
     };
     return (
         <div

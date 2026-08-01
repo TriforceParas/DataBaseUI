@@ -1,51 +1,158 @@
 use crate::commands::credential::{build_connection_string, get_password_from_keyring};
-use crate::db::AppState;
+use crate::commands::ssh::tunnel_for_connection;
+use crate::db::{AppState, PoolWrapper};
 use crate::models::{Connection, Credential};
 use sqlx::{AnyConnection, Connection as SqlxConnection};
 use tauri::State;
+use zeroize::Zeroizing;
 
+fn validate_network_host(host: &str, field: &str) -> Result<(), String> {
+    if host.is_empty()
+        || host.len() > 253
+        || host.starts_with('-')
+        || !host
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':' | '[' | ']'))
+    {
+        return Err(format!("Invalid {field}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Result<(), String> {
+    if connection.name.trim().is_empty() || connection.name.len() > 128 {
+        return Err("Connection name must be between 1 and 128 characters".to_string());
+    }
+    if !matches!(connection.db_type.as_str(), "mysql" | "postgres" | "sqlite") {
+        return Err("Unsupported database type".to_string());
+    }
+    if !(1..=65535).contains(&connection.port) && connection.db_type != "sqlite" {
+        return Err("Database port must be between 1 and 65535".to_string());
+    }
+    if connection.db_type == "sqlite" {
+        if connection.host.trim().is_empty()
+            || connection.host.len() > 4096
+            || connection.host.chars().any(char::is_control)
+        {
+            return Err("Invalid SQLite database path".to_string());
+        }
+    } else {
+        validate_network_host(&connection.host, "database host")?;
+    }
+    if connection
+        .database_name
+        .as_deref()
+        .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
+    {
+        return Err("Invalid database name".to_string());
+    }
+    if connection.ssl_mode.as_deref().is_some_and(|mode| {
+        mode.len() > 32
+            || !mode
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    }) {
+        return Err("Invalid SSL mode".to_string());
+    }
+    if connection.ssh_enabled {
+        validate_network_host(
+            connection.ssh_host.as_deref().unwrap_or_default(),
+            "SSH host",
+        )?;
+        if !(1..=65535).contains(&connection.ssh_port.unwrap_or(22)) {
+            return Err("SSH port must be between 1 and 65535".to_string());
+        }
+        if connection
+            .ssh_username
+            .as_deref()
+            .unwrap_or_default()
+            .is_empty()
+            || connection
+                .ssh_key_id
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty()
+        {
+            return Err("SSH username and vaulted key are required".to_string());
+        }
+        if !matches!(
+            connection
+                .ssh_host_key_policy
+                .as_deref()
+                .unwrap_or("strict"),
+            "strict" | "accept-new" | ""
+        ) {
+            return Err("Unsupported SSH host-key policy".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Test an unsaved connection, including its SSH tunnel configuration.
 #[tauri::command]
-pub async fn verify_connection(
+#[allow(clippy::too_many_arguments)]
+pub async fn verify_connection_config(
     state: State<'_, AppState>,
-    connection_string: String,
-    credential_id: Option<String>
+    db_type: String,
+    host: String,
+    port: i32,
+    database_name: Option<String>,
+    credential_id: Option<String>,
+    ssl_mode: Option<String>,
+    ssh_enabled: bool,
+    ssh_host: Option<String>,
+    ssh_port: Option<i32>,
+    ssh_username: Option<String>,
+    ssh_key_id: Option<String>,
+    ssh_host_key_policy: Option<String>,
 ) -> Result<(), String> {
-    let mut final_conn_string = connection_string;
-
-    // If credential_id is provided, fetch credentials and inject into connection string
-    if let Some(cred_id) = credential_id {
-        // Parse ID (handling potential string wrapping)
-        let cred: Credential = sqlx::query_as::<_, Credential>(
-            "SELECT id, name, username, datetime(created_at) as created_at FROM credentials WHERE id = ?"
+    let (username, password) = if let Some(id) = credential_id {
+        let credential: Credential = sqlx::query_as(
+            "SELECT id, name, username, datetime(created_at) as created_at
+             FROM credentials WHERE id = ?",
         )
-        .bind(&cred_id)
+        .bind(id)
         .fetch_one(&state.db)
         .await
         .map_err(|e| format!("Credential not found: {}", e))?;
-        
-        let password = get_password_from_keyring(&cred.id)?;
-        
-        if let Some(protocol_end) = final_conn_string.find("://") {
-             let split_idx = protocol_end + 3;
-             let (protocol_part, rest) = final_conn_string.split_at(split_idx);
-             
-             if rest.contains('@') {
-                 if let Some(at_idx) = rest.find('@') {
-                     let (user_part, host_part) = rest.split_at(at_idx);
-                     // host_part starts with '@'
-                     final_conn_string = format!("{}{}:{}{}", protocol_part, user_part, password, host_part);
-                 }
-             } else {
-                // No username in string? Just prepend username:password@
-                final_conn_string = format!("{}{}:{}@{}", protocol_part, cred.username, password, rest);
-             }
-        }
-    }
+        let password = get_password_from_keyring(&credential.id)?;
+        (
+            Some(Zeroizing::new(credential.username)),
+            Some(Zeroizing::new(password)),
+        )
+    } else {
+        (None, None)
+    };
 
-    <AnyConnection as SqlxConnection>::connect(&final_conn_string)
-        .await
-        .map_err(|e| format!("Failed to connect: {}", e))
-        .map(|_| ())
+    let connection = Connection {
+        id: 0,
+        name: "Connection test".into(),
+        db_type,
+        host,
+        port,
+        database_name,
+        credential_id: None,
+        ssl_mode,
+        ssh_enabled,
+        ssh_host,
+        ssh_port,
+        ssh_username,
+        ssh_key_id,
+        ssh_host_key_policy,
+        created_at: String::new(),
+    };
+    validate_connection_config_fields(&connection)?;
+    let (database_host, database_port, _tunnel) = tunnel_for_connection(&connection).await?;
+    let url = Zeroizing::new(build_connection_string(
+        &connection.db_type,
+        &database_host,
+        database_port,
+        connection.database_name.as_deref(),
+        username.as_ref().map(|value| value.as_str()),
+        password.as_ref().map(|value| value.as_str()),
+        connection.ssl_mode.as_deref(),
+    )?);
+    PoolWrapper::new(url.as_str()).await.map(|_| ())
 }
 
 /// Verify connection using stored connection metadata and credentials
@@ -54,8 +161,43 @@ pub async fn verify_connection_by_id(
     state: State<'_, AppState>,
     connection_id: i64,
 ) -> Result<(), String> {
-    let connection_string = get_connection_string_internal(&state, connection_id, None).await?;
-    verify_connection(state, connection_string, None).await
+    let conn: Connection = sqlx::query_as(
+        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode,
+         ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy,
+         datetime(created_at) as created_at FROM connections WHERE id = ?",
+    )
+    .bind(connection_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|e| format!("Connection not found: {}", e))?;
+    validate_connection_config_fields(&conn)?;
+    let (username, password) = if let Some(id) = &conn.credential_id {
+        let credential: Credential = sqlx::query_as(
+            "SELECT id, name, username, datetime(created_at) as created_at
+             FROM credentials WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(|e| format!("Credential not found: {}", e))?;
+        (
+            Some(Zeroizing::new(credential.username)),
+            Some(Zeroizing::new(get_password_from_keyring(&credential.id)?)),
+        )
+    } else {
+        (None, None)
+    };
+    let (database_host, database_port, _tunnel) = tunnel_for_connection(&conn).await?;
+    let url = Zeroizing::new(build_connection_string(
+        &conn.db_type,
+        &database_host,
+        database_port,
+        conn.database_name.as_deref(),
+        username.as_ref().map(|value| value.as_str()),
+        password.as_ref().map(|value| value.as_str()),
+        conn.ssl_mode.as_deref(),
+    )?);
+    PoolWrapper::new(url.as_str()).await.map(|_| ())
 }
 
 /// Verify connection using stored metadata but manual credentials
@@ -66,42 +208,69 @@ pub async fn verify_connection_manual(
     username: String,
     password: String,
 ) -> Result<(), String> {
+    let password = Zeroizing::new(password);
     // Fetch connection metadata
     let conn: Connection = sqlx::query_as::<_, Connection>(
-        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode, datetime(created_at) as created_at FROM connections WHERE id = ?"
+        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode,
+         ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy,
+         datetime(created_at) as created_at FROM connections WHERE id = ?",
     )
     .bind(connection_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| format!("Connection not found: {}", e))?;
+    validate_connection_config_fields(&conn)?;
+    if username.trim().is_empty()
+        || username.len() > 256
+        || username.chars().any(char::is_control)
+        || password.len() > 64 * 1024
+    {
+        return Err("Invalid manual credentials".to_string());
+    }
 
-    let connection_string = build_connection_string(
+    let (database_host, database_port, _tunnel) = tunnel_for_connection(&conn).await?;
+    let connection_string = Zeroizing::new(build_connection_string(
         &conn.db_type,
-        &conn.host,
-        conn.port,
+        &database_host,
+        database_port,
         conn.database_name.as_deref(),
         Some(&username),
-        Some(&password),
+        Some(password.as_str()),
         conn.ssl_mode.as_deref(),
-    );
+    )?);
 
-    <AnyConnection as SqlxConnection>::connect(&connection_string)
+    <AnyConnection as SqlxConnection>::connect(connection_string.as_str())
         .await
         .map_err(|e| format!("Failed to connect: {}", e))
         .map(|_| ())
 }
 
 /// Build connection string from connection ID by fetching metadata and credentials
-async fn get_connection_string_internal(state: &AppState, connection_id: i64, database_name: Option<String>) -> Result<String, String> {
+async fn get_connection_string_internal(
+    state: &AppState,
+    connection_id: i64,
+    database_name: Option<String>,
+) -> Result<String, String> {
     // Fetch connection metadata
     let conn: Connection = sqlx::query_as::<_, Connection>(
-        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode, datetime(created_at) as created_at FROM connections WHERE id = ?"
+        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode,
+         ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy,
+         datetime(created_at) as created_at FROM connections WHERE id = ?",
     )
     .bind(connection_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| format!("Connection not found: {}", e))?;
-    
+    validate_connection_config_fields(&conn)?;
+
+    let selected_database = database_name.or(conn.database_name.clone());
+    if let Some(existing) = state
+        .sessions
+        .find_session(connection_id, selected_database.as_deref())
+    {
+        return Ok(existing);
+    }
+
     // If credential_id is set, fetch credentials
     let (username, password) = if let Some(cred_id) = &conn.credential_id {
         // Fetch credential from DB
@@ -112,23 +281,32 @@ async fn get_connection_string_internal(state: &AppState, connection_id: i64, da
         .fetch_one(&state.db)
         .await
         .map_err(|e| format!("Credential not found: {}", e))?;
-        
+
         // Get password from keyring
         let password = get_password_from_keyring(&cred.id)?;
-        (Some(cred.username), Some(password))
+        (
+            Some(Zeroizing::new(cred.username)),
+            Some(Zeroizing::new(password)),
+        )
     } else {
         (None, None)
     };
-    
-    Ok(build_connection_string(
+
+    let (database_host, database_port, tunnel) = tunnel_for_connection(&conn).await?;
+    let connection_string = Zeroizing::new(build_connection_string(
         &conn.db_type,
-        &conn.host,
-        conn.port,
-        database_name.or(conn.database_name).as_deref(),
-        username.as_deref(),
-        password.as_deref(),
+        &database_host,
+        database_port,
+        selected_database.as_deref(),
+        username.as_ref().map(|value| value.as_str()),
+        password.as_ref().map(|value| value.as_str()),
         conn.ssl_mode.as_deref(),
-    ))
+    )?);
+
+    let pool = PoolWrapper::new(connection_string.as_str()).await?;
+    Ok(state
+        .sessions
+        .create_session(connection_id, selected_database, pool, tunnel))
 }
 
 /// Tauri command: Get connection string by connection ID
@@ -137,33 +315,12 @@ pub async fn get_connection_string(
     state: State<'_, AppState>,
     connection_id: i64,
     database_name: Option<String>,
-    username: Option<String>,
-    password: Option<String>,
 ) -> Result<String, String> {
-    if let (Some(u), Some(p)) = (username, password) {
-        // Build with manual creds
-        let conn: Connection = sqlx::query_as::<_, Connection>(
-            "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode, datetime(created_at) as created_at FROM connections WHERE id = ?"
-        )
-        .bind(connection_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| format!("Connection not found: {}", e))?;
-
-        return Ok(build_connection_string(
-            &conn.db_type,
-            &conn.host,
-            conn.port,
-            database_name.or(conn.database_name).as_deref(),
-            Some(&u),
-            Some(&p),
-            conn.ssl_mode.as_deref(),
-        ));
-    }
     get_connection_string_internal(&state, connection_id, database_name).await
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn save_connection(
     state: State<'_, AppState>,
     name: String,
@@ -173,9 +330,36 @@ pub async fn save_connection(
     database_name: Option<String>,
     credential_id: Option<String>,
     ssl_mode: Option<String>,
+    ssh_enabled: bool,
+    ssh_host: Option<String>,
+    ssh_port: Option<i32>,
+    ssh_username: Option<String>,
+    ssh_key_id: Option<String>,
+    ssh_host_key_policy: Option<String>,
 ) -> Result<i64, String> {
+    let candidate = Connection {
+        id: 0,
+        name: name.clone(),
+        db_type: db_type.clone(),
+        host: host.clone(),
+        port,
+        database_name: database_name.clone(),
+        credential_id: credential_id.clone(),
+        ssl_mode: ssl_mode.clone(),
+        ssh_enabled,
+        ssh_host: ssh_host.clone(),
+        ssh_port,
+        ssh_username: ssh_username.clone(),
+        ssh_key_id: ssh_key_id.clone(),
+        ssh_host_key_policy: ssh_host_key_policy.clone(),
+        created_at: String::new(),
+    };
+    validate_connection_config_fields(&candidate)?;
     let result = sqlx::query(
-        "INSERT INTO connections (name, db_type, host, port, database_name, credential_id, ssl_mode) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO connections (
+            name, db_type, host, port, database_name, credential_id, ssl_mode,
+            ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&name)
     .bind(&db_type)
@@ -184,6 +368,12 @@ pub async fn save_connection(
     .bind(&database_name)
     .bind(&credential_id)
     .bind(&ssl_mode)
+    .bind(ssh_enabled)
+    .bind(&ssh_host)
+    .bind(ssh_port)
+    .bind(&ssh_username)
+    .bind(&ssh_key_id)
+    .bind(&ssh_host_key_policy)
     .execute(&state.db)
     .await
     .map_err(|e| format!("Failed to save connection: {}", e))?;
@@ -194,7 +384,9 @@ pub async fn save_connection(
 #[tauri::command]
 pub async fn list_connections(state: State<'_, AppState>) -> Result<Vec<Connection>, String> {
     sqlx::query_as::<_, Connection>(
-        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode, datetime(created_at) as created_at FROM connections ORDER BY created_at DESC",
+        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode,
+         ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy,
+         datetime(created_at) as created_at FROM connections ORDER BY created_at DESC",
     )
     .fetch_all(&state.db)
     .await
@@ -212,6 +404,7 @@ pub async fn delete_connection(state: State<'_, AppState>, id: i64) -> Result<()
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn update_connection(
     state: State<'_, AppState>,
     id: i64,
@@ -222,9 +415,36 @@ pub async fn update_connection(
     database_name: Option<String>,
     credential_id: Option<String>,
     ssl_mode: Option<String>,
+    ssh_enabled: bool,
+    ssh_host: Option<String>,
+    ssh_port: Option<i32>,
+    ssh_username: Option<String>,
+    ssh_key_id: Option<String>,
+    ssh_host_key_policy: Option<String>,
 ) -> Result<(), String> {
+    let candidate = Connection {
+        id,
+        name: name.clone(),
+        db_type: db_type.clone(),
+        host: host.clone(),
+        port,
+        database_name: database_name.clone(),
+        credential_id: credential_id.clone(),
+        ssl_mode: ssl_mode.clone(),
+        ssh_enabled,
+        ssh_host: ssh_host.clone(),
+        ssh_port,
+        ssh_username: ssh_username.clone(),
+        ssh_key_id: ssh_key_id.clone(),
+        ssh_host_key_policy: ssh_host_key_policy.clone(),
+        created_at: String::new(),
+    };
+    validate_connection_config_fields(&candidate)?;
     sqlx::query(
-        "UPDATE connections SET name = ?, db_type = ?, host = ?, port = ?, database_name = ?, credential_id = ?, ssl_mode = ? WHERE id = ?"
+        "UPDATE connections SET name = ?, db_type = ?, host = ?, port = ?,
+         database_name = ?, credential_id = ?, ssl_mode = ?, ssh_enabled = ?,
+         ssh_host = ?, ssh_port = ?, ssh_username = ?, ssh_key_id = ?,
+         ssh_host_key_policy = ? WHERE id = ?",
     )
     .bind(&name)
     .bind(&db_type)
@@ -233,6 +453,12 @@ pub async fn update_connection(
     .bind(&database_name)
     .bind(&credential_id)
     .bind(&ssl_mode)
+    .bind(ssh_enabled)
+    .bind(&ssh_host)
+    .bind(ssh_port)
+    .bind(&ssh_username)
+    .bind(&ssh_key_id)
+    .bind(&ssh_host_key_policy)
     .bind(id)
     .execute(&state.db)
     .await

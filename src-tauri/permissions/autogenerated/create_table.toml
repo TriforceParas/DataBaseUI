@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-table"
+description = "Enables the create_table command without any pre-configured scope."
+commands.allow = ["create_table"]
+
+[[permission]]
+identifier = "deny-create-table"
+description = "Denies the create_table command without any pre-configured scope."
+commands.deny = ["create_table"]

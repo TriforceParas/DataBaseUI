@@ -3,18 +3,12 @@ import { Connection } from '../types';
 
 /**
  * Get the connection string for a connection by ID.
- * This fetches credentials from the keyring and builds the full connection string.
+ * Returns an opaque backend session ID. Credentials never enter JavaScript.
  */
 export async function getConnectionString(connectionId: number, databaseName?: string): Promise<string> {
-    const params = new URLSearchParams(window.location.search);
-    const u = params.get('u');
-    const p = params.get('p');
-
     return await invoke<string>('get_connection_string', {
         connectionId,
-        databaseName,
-        username: u,
-        password: p
+        databaseName
     });
 }
 

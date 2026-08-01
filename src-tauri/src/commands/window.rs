@@ -1,36 +1,106 @@
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use crate::db::{AppState, WindowError};
+use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use uuid::Uuid;
+
+#[tauri::command]
+pub fn report_frontend_error(message: String) -> Result<(), String> {
+    const MAX_ERROR_LENGTH: usize = 8_192;
+    if message.is_empty() || message.len() > MAX_ERROR_LENGTH {
+        return Err("Invalid frontend error report".to_string());
+    }
+
+    let sanitized: String = message
+        .chars()
+        .filter(|character| *character == '\n' || *character == '\t' || !character.is_control())
+        .collect();
+    eprintln!("[frontend error]\n{sanitized}");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn open_error_window<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    title: String,
+    message: String,
+) -> Result<(), String> {
+    if title.is_empty() || title.len() > 256 || message.len() > 64 * 1024 {
+        return Err("Invalid error message".to_string());
+    }
+    let label = format!("error-{}", Uuid::new_v4());
+    state.store_window_error(label.clone(), title, message);
+    let result = WebviewWindowBuilder::new(
+        &app,
+        &label,
+        WebviewUrl::App("index.html?window=error".into()),
+    )
+    .title("Application Error")
+    .inner_size(450.0, 300.0)
+    .resizable(false)
+    .always_on_top(true)
+    .center()
+    .build();
+    if let Err(error) = result {
+        let _ = state.take_window_error(&label);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn take_window_error(
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<WindowError>, String> {
+    Ok(state.take_window_error(window.label()))
+}
 
 #[tauri::command]
 pub async fn open_connection_window<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
     connection_id: i64,
     username: Option<String>,
     password: Option<String>,
 ) -> Result<(), String> {
+    if connection_id <= 0 {
+        return Err("Invalid connection ID".to_string());
+    }
+    if username.as_deref().is_some_and(|value| value.len() > 256)
+        || password
+            .as_deref()
+            .is_some_and(|value| value.len() > 64 * 1024)
+        || username.is_some() != password.is_some()
+    {
+        return Err("Invalid manual credentials".to_string());
+    }
     // Use timestamp to generate unique window labels, allowing multiple windows per connection
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let label = format!("connection-{}-{}", connection_id, timestamp);
-    
-    let mut url = format!("index.html?connection_id={}", connection_id);
+    let label = format!("workspace-{}-{}", connection_id, timestamp);
+
+    let url = format!("index.html?connection_id={}", connection_id);
     if let (Some(u), Some(p)) = (username, password) {
-        url.push_str(&format!("&u={}&p={}", u, p));
+        state.store_manual_credentials(label.clone(), u, p);
     }
 
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+    let build_result = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title("Connection")
         .inner_size(1200.0, 800.0)
         .min_inner_size(1000.0, 700.0)
         .decorations(false)
         .maximized(true)
-        .build()
-        .map_err(|e: tauri::Error| e.to_string())?;
+        .build();
+
+    if let Err(error) = build_result {
+        let _ = state.take_manual_credentials(&label);
+        return Err(error.to_string());
+    }
 
     Ok(())
 }
-
 
 #[tauri::command]
 pub async fn open_loading_window<R: tauri::Runtime>(

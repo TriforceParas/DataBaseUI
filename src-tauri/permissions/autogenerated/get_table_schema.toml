@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-table-schema"
+description = "Enables the get_table_schema command without any pre-configured scope."
+commands.allow = ["get_table_schema"]
+
+[[permission]]
+identifier = "deny-get-table-schema"
+description = "Denies the get_table_schema command without any pre-configured scope."
+commands.deny = ["get_table_schema"]

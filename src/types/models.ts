@@ -15,12 +15,25 @@ export interface Connection {
     database_name?: string;
     credential_id?: string;
     ssl_mode?: string;
+    ssh_enabled?: boolean;
+    ssh_host?: string;
+    ssh_port?: number;
+    ssh_username?: string;
+    ssh_key_id?: string;
+    ssh_host_key_policy?: 'strict' | 'accept-new';
 }
 
 export interface Credential {
     id: string;
     name: string;
     username: string;
+}
+
+export interface SshKey {
+    id: string;
+    name: string;
+    public_key_fingerprint?: string;
+    created_at: string;
 }
 
 export interface Tag {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-function"
+description = "Enables the delete_function command without any pre-configured scope."
+commands.allow = ["delete_function"]
+
+[[permission]]
+identifier = "deny-delete-function"
+description = "Denies the delete_function command without any pre-configured scope."
+commands.deny = ["delete_function"]

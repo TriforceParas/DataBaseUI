@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-schema"
+description = "Enables the export_schema command without any pre-configured scope."
+commands.allow = ["export_schema"]
+
+[[permission]]
+identifier = "deny-export-schema"
+description = "Denies the export_schema command without any pre-configured scope."
+commands.deny = ["export_schema"]

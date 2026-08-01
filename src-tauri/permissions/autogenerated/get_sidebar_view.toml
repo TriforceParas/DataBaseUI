@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-sidebar-view"
+description = "Enables the get_sidebar_view command without any pre-configured scope."
+commands.allow = ["get_sidebar_view"]
+
+[[permission]]
+identifier = "deny-get-sidebar-view"
+description = "Denies the get_sidebar_view command without any pre-configured scope."
+commands.deny = ["get_sidebar_view"]

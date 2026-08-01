@@ -1,22 +1,28 @@
 import React, { useState, useEffect } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { emit } from '@tauri-apps/api/event';
 
-import { Credential } from '../../types';
+import { Credential, SshKey } from '../../types';
 import { RiDeleteBin7Line, RiKey2Line, RiAddLine, RiShieldKeyholeLine, RiSearchLine } from 'react-icons/ri';
 
 export const VaultWindow: React.FC = () => {
     const [credentials, setCredentials] = useState<Credential[]>([]);
+    const [sshKeys, setSshKeys] = useState<SshKey[]>([]);
     const [isAdding, setIsAdding] = useState(false);
+    const [isAddingSsh, setIsAddingSsh] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
 
     // New Credential Form
     const [newName, setNewName] = useState('');
     const [newUsername, setNewUsername] = useState('');
     const [newPassword, setNewPassword] = useState('');
+    const [newSshKeyName, setNewSshKeyName] = useState('');
+    const [newPrivateKey, setNewPrivateKey] = useState('');
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         fetchCredentials();
+        fetchSshKeys();
     }, []);
 
     const fetchCredentials = async () => {
@@ -25,6 +31,14 @@ export const VaultWindow: React.FC = () => {
             setCredentials(creds);
         } catch (e) {
             console.error("Failed to fetch credentials", e);
+        }
+    };
+
+    const fetchSshKeys = async () => {
+        try {
+            setSshKeys(await invoke<SshKey[]>('list_ssh_keys'));
+        } catch (e) {
+            console.error("Failed to fetch SSH keys", e);
         }
     };
 
@@ -46,10 +60,43 @@ export const VaultWindow: React.FC = () => {
             setNewName('');
             setNewUsername('');
             setNewPassword('');
-            fetchCredentials();
+            await fetchCredentials();
+            await emit('vault-changed');
         } catch (e) {
             setError(typeof e === 'string' ? e : "Failed to save");
             console.error(e);
+        }
+    };
+
+    const handleSaveSshKey = async () => {
+        if (!newSshKeyName.trim() || !newPrivateKey.includes('PRIVATE KEY')) {
+            setError("Enter a name and a valid OpenSSH/PEM private key");
+            return;
+        }
+        setError(null);
+        try {
+            await invoke('save_ssh_key', {
+                name: newSshKeyName,
+                privateKey: newPrivateKey,
+            });
+            setIsAddingSsh(false);
+            setNewSshKeyName('');
+            setNewPrivateKey('');
+            await fetchSshKeys();
+            await emit('vault-changed');
+        } catch (e) {
+            setError(typeof e === 'string' ? e : "Failed to save SSH key");
+        }
+    };
+
+    const handleDeleteSshKey = async (id: string, name: string) => {
+        if (!confirm(`Delete SSH key "${name}" from the OS vault?`)) return;
+        try {
+            await invoke('delete_ssh_key', { id });
+            await fetchSshKeys();
+            await emit('vault-changed');
+        } catch (e) {
+            setError(typeof e === 'string' ? e : "Failed to delete SSH key");
         }
     };
 
@@ -57,7 +104,8 @@ export const VaultWindow: React.FC = () => {
         if (confirm(`Are you sure you want to delete credential "${name}"?`)) {
             try {
                 await invoke('delete_credential', { id });
-                fetchCredentials();
+                await fetchCredentials();
+                await emit('vault-changed');
             } catch (e) {
                 console.error("Failed to delete", e);
             }
@@ -131,7 +179,7 @@ export const VaultWindow: React.FC = () => {
                         />
                     </div>
                     <button
-                        onClick={() => setIsAdding(true)}
+                        onClick={() => { setIsAdding(true); setIsAddingSsh(false); }}
                         style={{
                             background: '#3182ce',
                             color: 'white',
@@ -147,6 +195,21 @@ export const VaultWindow: React.FC = () => {
                         }}
                     >
                         <RiAddLine size={18} /> Add New
+                    </button>
+                    <button
+                        onClick={() => { setIsAddingSsh(true); setIsAdding(false); }}
+                        style={{
+                            background: '#805ad5',
+                            color: 'white',
+                            border: 'none',
+                            borderRadius: '6px',
+                            padding: '0 1rem',
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            fontSize: '0.9rem'
+                        }}
+                    >
+                        Add SSH Key
                     </button>
                 </div>
 
@@ -169,7 +232,41 @@ export const VaultWindow: React.FC = () => {
 
                 {/* List or Form */}
                 <div style={{ flex: 1 }}>
-                    {isAdding ? (
+                    {isAddingSsh ? (
+                        <div style={{
+                            background: '#2d3748',
+                            borderRadius: '8px',
+                            padding: '1.5rem',
+                            border: '1px solid #805ad5'
+                        }}>
+                            <h3 style={{ marginTop: 0 }}>New SSH Private Key</h3>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                <input
+                                    type="text"
+                                    placeholder="Friendly name, e.g. Production Bastion"
+                                    value={newSshKeyName}
+                                    onChange={e => setNewSshKeyName(e.target.value)}
+                                    style={{ padding: '0.65rem', borderRadius: 4, border: '1px solid #4a5568', background: '#1a1b1e', color: 'white' }}
+                                />
+                                <textarea
+                                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                                    value={newPrivateKey}
+                                    onChange={e => setNewPrivateKey(e.target.value)}
+                                    rows={10}
+                                    spellCheck={false}
+                                    style={{ padding: '0.65rem', borderRadius: 4, border: '1px solid #4a5568', background: '#1a1b1e', color: 'white', fontFamily: 'monospace', resize: 'vertical' }}
+                                />
+                                <div style={{ fontSize: '0.78rem', color: '#a0aec0' }}>
+                                    The private key is stored only in your operating system credential vault. Vaulted keys must currently be unencrypted.
+                                </div>
+                                {error && <div style={{ color: '#fc8181' }}>{error}</div>}
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+                                    <button onClick={() => { setIsAddingSsh(false); setNewPrivateKey(''); }} style={{ padding: '0.6rem 1rem', background: 'transparent', border: '1px solid #4a5568', color: '#cbd5e0', borderRadius: 4 }}>Cancel</button>
+                                    <button onClick={handleSaveSshKey} style={{ padding: '0.6rem 1rem', background: '#6b46c1', border: 'none', color: 'white', borderRadius: 4, fontWeight: 600 }}>Store in Vault</button>
+                                </div>
+                            </div>
+                        </div>
+                    ) : isAdding ? (
                         <div style={{
                             background: '#2d3748',
                             borderRadius: '8px',
@@ -289,7 +386,33 @@ export const VaultWindow: React.FC = () => {
                                 </div>
                             ))}
 
-                            {filteredCreds.length === 0 && (
+                            {sshKeys.map(key => (
+                                <div key={key.id} style={{
+                                    background: '#2d3748',
+                                    borderRadius: '8px',
+                                    padding: '1rem',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    border: '1px solid #553c9a'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                                        <RiKey2Line size={22} color="#b794f4" />
+                                        <div>
+                                            <div style={{ fontWeight: 600 }}>{key.name}</div>
+                                            <div style={{ fontSize: '0.78rem', color: '#b794f4' }}>SSH private key · OS vault</div>
+                                        </div>
+                                    </div>
+                                    <button
+                                        onClick={() => handleDeleteSshKey(key.id, key.name)}
+                                        style={{ background: 'rgba(245,101,101,.1)', color: '#fc8181', border: 'none', padding: '0.5rem', borderRadius: 6 }}
+                                    >
+                                        <RiDeleteBin7Line size={18} />
+                                    </button>
+                                </div>
+                            ))}
+
+                            {filteredCreds.length === 0 && sshKeys.length === 0 && (
                                 <div style={{ textAlign: 'center', padding: '3rem', color: '#718096' }}>
                                     <RiShieldKeyholeLine size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} />
                                     <div>No credentials found in vault.</div>

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-close-loading-window"
+description = "Enables the close_loading_window command without any pre-configured scope."
+commands.allow = ["close_loading_window"]
+
+[[permission]]
+identifier = "deny-close-loading-window"
+description = "Denies the close_loading_window command without any pre-configured scope."
+commands.deny = ["close_loading_window"]

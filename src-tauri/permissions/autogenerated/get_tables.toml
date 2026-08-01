@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-tables"
+description = "Enables the get_tables command without any pre-configured scope."
+commands.allow = ["get_tables"]
+
+[[permission]]
+identifier = "deny-get-tables"
+description = "Denies the get_tables command without any pre-configured scope."
+commands.deny = ["get_tables"]

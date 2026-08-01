@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { TagManager } from './TagManager';
 import { ConfirmModal } from '../modals/ConfirmModal';
 import { DatabaseManagementModal } from '../modals/DatabaseManagementModal';
-import { DndContext, useDraggable, useDroppable, DragEndEvent, DragStartEvent, DragOverlay, useSensor, useSensors, PointerSensor, KeyboardSensor, pointerWithin } from '@dnd-kit/core';
+import { DndContext, useDraggable, useDroppable, DragEndEvent, DragStartEvent, DragOverlay, useSensor, useSensors, PointerSensor, KeyboardSensor, pointerWithin, Modifier } from '@dnd-kit/core';
 import { Portal } from '../common/Portal';
 import { ContextMenu } from '../common/ContextMenu';
 
@@ -59,6 +59,13 @@ const DraggableTableItem = ({
     tagColor?: string;
     tagName?: string;
 }) => {
+    const nameRef = useRef<HTMLSpanElement>(null);
+    const [isNameHovered, setIsNameHovered] = useState(false);
+    const marqueeFrameRef = useRef<number | null>(null);
+    const marqueeDirectionRef = useRef<1 | -1>(1);
+    const marqueePreviousTimeRef = useRef(0);
+    const marqueePauseUntilRef = useRef(0);
+    const marqueePositionRef = useRef(0);
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
         id: `table-${table}`,
         data: { tableName: table, fromTagId }
@@ -67,6 +74,91 @@ const DraggableTableItem = ({
     const itemStyle: React.CSSProperties = {
         ...style,
         opacity: isDragging ? 0.3 : 1,
+    };
+
+    const stopNameMarquee = useCallback((resetPosition: boolean) => {
+        if (marqueeFrameRef.current !== null) {
+            cancelAnimationFrame(marqueeFrameRef.current);
+            marqueeFrameRef.current = null;
+        }
+        marqueePreviousTimeRef.current = 0;
+        marqueeDirectionRef.current = 1;
+
+        const name = nameRef.current;
+        if (name && resetPosition) {
+            marqueePositionRef.current = 0;
+            name.scrollLeft = 0;
+        }
+    }, []);
+
+    const startNameMarquee = useCallback(() => {
+        const name = nameRef.current;
+        if (
+            !name ||
+            name.scrollWidth <= name.clientWidth
+        ) {
+            return;
+        }
+
+        stopNameMarquee(false);
+        marqueePositionRef.current = name.scrollLeft;
+        marqueePauseUntilRef.current = performance.now() + 450;
+
+        const animate = (timestamp: number) => {
+            const currentName = nameRef.current;
+            if (!currentName) return;
+
+            if (timestamp < marqueePauseUntilRef.current) {
+                marqueePreviousTimeRef.current = timestamp;
+                marqueeFrameRef.current = requestAnimationFrame(animate);
+                return;
+            }
+
+            const previousTime = marqueePreviousTimeRef.current || timestamp;
+            const elapsedSeconds = Math.min(0.05, (timestamp - previousTime) / 1000);
+            marqueePreviousTimeRef.current = timestamp;
+            const maximumScroll = Math.max(
+                0,
+                currentName.scrollWidth - currentName.clientWidth,
+            );
+            // Keep an unrounded logical position. WebKitGTK may expose
+            // scrollLeft as an integer, so repeatedly adding a sub-pixel value
+            // directly to the element can otherwise remain stuck at zero.
+            marqueePositionRef.current +=
+                marqueeDirectionRef.current * 30 * elapsedSeconds;
+
+            if (marqueePositionRef.current >= maximumScroll) {
+                marqueePositionRef.current = maximumScroll;
+                marqueeDirectionRef.current = -1;
+                marqueePauseUntilRef.current = timestamp + 650;
+            } else if (marqueePositionRef.current <= 0) {
+                marqueePositionRef.current = 0;
+                marqueeDirectionRef.current = 1;
+                marqueePauseUntilRef.current = timestamp + 650;
+            }
+            currentName.scrollLeft = marqueePositionRef.current;
+
+            marqueeFrameRef.current = requestAnimationFrame(animate);
+        };
+
+        marqueeFrameRef.current = requestAnimationFrame(animate);
+    }, [stopNameMarquee]);
+
+    useEffect(
+        () => () => stopNameMarquee(false),
+        [stopNameMarquee],
+    );
+
+    const handleNameMouseEnter = () => {
+        setIsNameHovered(true);
+        // Wait for the full-width marquee span to replace the ellipsized text
+        // before measuring its scrollable width.
+        marqueeFrameRef.current = requestAnimationFrame(startNameMarquee);
+    };
+
+    const handleNameMouseLeave = () => {
+        setIsNameHovered(false);
+        stopNameMarquee(true);
     };
 
     return (
@@ -79,10 +171,20 @@ const DraggableTableItem = ({
             onClick={onClick}
             onContextMenu={onContextMenu}
         >
-            <div title={tagName} style={{ display: 'flex', alignItems: 'center' }}>
+            <div title={tagName} className={styles.sidebarItemIcon}>
                 <Icons.Table size={14} color={tagColor} style={{ marginRight: '0.5rem', opacity: tagColor ? 1 : 0.7 }} />
             </div>
-            {table}
+            <span
+                ref={nameRef}
+                className={`${styles.sidebarItemName} ${isNameHovered ? styles.sidebarItemNameMarquee : ''}`}
+                title={table}
+                onMouseEnter={handleNameMouseEnter}
+                onMouseLeave={handleNameMouseLeave}
+            >
+                {isNameHovered ? (
+                    <span className={styles.sidebarItemNameText}>{table}</span>
+                ) : table}
+            </span>
         </div>
     );
 };
@@ -290,7 +392,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const [showTagManager, setShowTagManager] = useState(false);
     const [editingTag, setEditingTag] = useState<Tag | undefined>(undefined);
     const [confirmModal, setConfirmModal] = useState<{ tag: Tag } | null>(null);
-    const [activeDragItem, setActiveDragItem] = useState<string | null>(null);
+    const [activeDragItem, setActiveDragItem] = useState<{
+        id: string;
+        tableName: string;
+        width: number;
+        height: number;
+    } | null>(null);
 
     // Expansion State - persists during session
     const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['az-tables', 'tag-untagged']));
@@ -335,6 +442,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
         useSensor(KeyboardSensor, {} as any)
     );
+    const restrictTableDragToVerticalAxis: Modifier = ({ transform }) => ({
+        ...transform,
+        x: 0,
+    });
 
     // Track ongoing requests and debounce to prevent rapid re-fetches
     const fetchTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -409,7 +520,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }, [connection.id, connection.database_name, sessionId, refreshTrigger, searchQuery, fetchSidebarView]);
 
     const handleDragStart = (event: DragStartEvent) => {
-        setActiveDragItem(event.active.id as string);
+        const initialRect = event.active.rect.current.initial;
+        const activeId = String(event.active.id);
+        setActiveDragItem({
+            id: activeId,
+            tableName:
+                String(event.active.data.current?.tableName ?? '') ||
+                activeId.replace(/^table-/, ''),
+            width: initialRect?.width ?? 220,
+            height: initialRect?.height ?? 32,
+        });
     };
 
     const handleDragEnd = async (event: DragEndEvent) => {
@@ -483,6 +603,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 fetchSidebarView(true);
             }
         }
+    };
+
+    const handleDragCancel = () => {
+        setActiveDragItem(null);
     };
 
     const { groups, untagged, databases: availableDatabases } = viewData;
@@ -752,8 +876,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <DndContext
                         onDragStart={handleDragStart}
                         onDragEnd={handleDragEnd}
+                        onDragCancel={handleDragCancel}
                         sensors={sensors}
                         collisionDetection={pointerWithin}
+                        modifiers={[restrictTableDragToVerticalAxis]}
                     >
                         {groups.map(g => (
                             <TagGroup
@@ -777,28 +903,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             onToggle={() => toggleSection('tag-untagged')}
                             onTableContextMenu={(e, table) => handleContextMenu(e, 'table', table)}
                         />
-                        <DragOverlay>
-                            {activeDragItem ? (
-                                <div style={{
-                                    padding: '4px 8px',
-                                    backgroundColor: 'var(--bg-tertiary)',
-                                    borderRadius: '4px',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    color: 'var(--text-primary)',
-                                    boxShadow: '0 5px 15px rgba(0,0,0,0.25)',
-                                    opacity: 0.9,
-                                    cursor: 'grabbing'
-                                }}>
-                                    <Icons.Table size={14} style={{ marginRight: '0.5rem', opacity: 0.7 }} />
-                                    {(() => {
-                                        // Parse ID: table-{name} or {tagId}-{name}
-                                        const parts = activeDragItem.split('-');
-                                        return parts.length > 1 ? parts.slice(1).join('-') : activeDragItem;
-                                    })()}
-                                </div>
-                            ) : null}
-                        </DragOverlay>
+                        <Portal>
+                            <DragOverlay
+                                adjustScale={false}
+                                dropAnimation={null}
+                                zIndex={2500}
+                            >
+                                {activeDragItem ? (
+                                    <div
+                                        className={`${styles.sidebarItem} ${styles.sidebarDragOverlay}`}
+                                        style={{
+                                            width: activeDragItem.width,
+                                            minWidth: activeDragItem.width,
+                                            maxWidth: activeDragItem.width,
+                                            height: activeDragItem.height,
+                                            minHeight: activeDragItem.height,
+                                            maxHeight: activeDragItem.height,
+                                        }}
+                                    >
+                                        <div className={styles.sidebarItemIcon}>
+                                            <Icons.Table size={14} style={{ marginRight: '0.5rem', opacity: 0.7 }} />
+                                        </div>
+                                        <span className={styles.sidebarDragOverlayName}>
+                                            {activeDragItem.tableName}
+                                        </span>
+                                    </div>
+                                ) : null}
+                            </DragOverlay>
+                        </Portal>
                     </DndContext>
                 )}
             </div>

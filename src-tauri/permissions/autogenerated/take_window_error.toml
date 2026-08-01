@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-window-error"
+description = "Enables the take_window_error command without any pre-configured scope."
+commands.allow = ["take_window_error"]
+
+[[permission]]
+identifier = "deny-take-window-error"
+description = "Denies the take_window_error command without any pre-configured scope."
+commands.deny = ["take_window_error"]

@@ -1,8 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react';
-import Editor, { OnMount } from '@monaco-editor/react';
+import Editor, { loader, OnMount } from '@monaco-editor/react';
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
+import 'monaco-editor/esm/vs/basic-languages/sql/sql.contribution.js';
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
 import { THEMES } from '../../utils/themeUtils';
 import styles from '../../styles/MainLayout.module.css';
 import { RiPlayLine, RiArrowDownSLine, RiFileCopyLine, RiDownloadLine, RiSaveLine, RiFunctions } from 'react-icons/ri';
+
+// Bundle Monaco and its worker with the application. The default React loader
+// downloads executable code from a public CDN, which violates the production
+// CSP and makes the editor depend on network availability.
+(self as any).MonacoEnvironment = {
+    getWorker: () => new EditorWorker(),
+};
+loader.config({ monaco });
 
 interface QueryEditorProps {
     value: string;

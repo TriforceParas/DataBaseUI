@@ -29,6 +29,18 @@ dist-ssr
 .env.production
 .env.development
 .env.local
+.env.*
+!.env.example
+
+# Private keys and signing material (public keys may be committed explicitly)
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
 
 # Rust / Tauri
 src-tauri/target/
@@ -47,3 +59,4 @@ Desktop.ini
 
 *.txt
 coverage/
+ideas/

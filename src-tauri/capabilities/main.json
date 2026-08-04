@@ -9,11 +9,21 @@
     "core:window:allow-set-focus",
     "core:window:allow-center",
     "allow-list-connections",
+    "allow-export-connection-profiles",
+    "allow-import-connection-profiles",
     "allow-delete-connection",
     "allow-verify-connection-by-id",
     "allow-open-connection-window",
     "allow-open-error-window",
     "allow-report-frontend-error",
-    "updater:allow-check"
+    "updater:allow-check",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "fs:allow-read-text-file",
+    "fs:allow-write-text-file",
+    {
+      "identifier": "fs:scope",
+      "allow": ["$DOCUMENT/**", "$DOWNLOAD/**"]
+    }
   ]
 }

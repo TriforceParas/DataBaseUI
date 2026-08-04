@@ -98,12 +98,14 @@ pub fn split_sql_statements(sql: &str, support_backslash_escape: bool) -> Vec<St
 
 /// Escapes a SQL identifier (table name, column name) for safe use in queries.
 /// - MySQL uses backticks: `table_name`
-/// - PostgreSQL and SQLite use double quotes: "table_name"
+/// - SQL Server uses brackets: [table_name]
+/// - PostgreSQL, SQLite, and Oracle use double quotes: "table_name"
 ///
 /// Internal quotes are doubled to escape them.
 pub fn escape_identifier(name: &str, db_type: &str) -> String {
     match db_type {
         "mysql" => format!("`{}`", name.replace('`', "``")),
+        "mssql" => format!("[{}]", name.replace(']', "]]")),
         _ => format!("\"{}\"", name.replace('"', "\"\"")), // postgres/sqlite
     }
 }
@@ -121,6 +123,10 @@ mod tests {
         assert_eq!(
             escape_identifier("users\" DROP TABLE x", "postgres"),
             "\"users\"\" DROP TABLE x\""
+        );
+        assert_eq!(
+            escape_identifier("users] DROP TABLE x", "mssql"),
+            "[users]] DROP TABLE x]"
         );
     }
 

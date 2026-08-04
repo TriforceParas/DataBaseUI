@@ -9,6 +9,7 @@ import { useCallback } from 'react';
 import { type QueryResult, type SystemLog, type Tab } from '../types/index';
 import { saveExportFile } from '../utils/screenshotHelper';
 import { generateDataText } from '../utils/dataHandlers';
+import { writeProtectedClipboard } from '../utils/sensitiveData';
 
 interface UsePersistenceActionsProps {
     activeTab: Tab | undefined;
@@ -123,7 +124,7 @@ export const usePersistenceActions = ({
             if (!data || indices.length === 0) return;
             const text = generateDataText(format, data, indices);
             try {
-                await navigator.clipboard.writeText(text);
+                await writeProtectedClipboard(text, data.columns);
             } catch (e) {
                 console.error(e);
             }

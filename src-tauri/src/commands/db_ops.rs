@@ -7,9 +7,9 @@ use crate::services::filter_sql::{build_order_by, build_where_clause, SortState}
 #[cfg(test)]
 use crate::services::query_policy::is_read_only_statement;
 use crate::services::query_policy::{
-    account_query_result, is_read_only_query, MAX_QUERY_BYTES, MAX_QUERY_STATEMENTS,
-    QUERY_BUDGET_OVERRIDE_CONFIRMATION, RELAXED_QUERY_RESULT_BYTES, RELAXED_QUERY_RESULT_ROWS,
-    RELAXED_QUERY_TIMEOUT_SECONDS,
+    account_query_result, is_read_only_query, query_safety_confirmation, MAX_QUERY_BYTES,
+    MAX_QUERY_STATEMENTS, QUERY_BUDGET_OVERRIDE_CONFIRMATION, RELAXED_QUERY_RESULT_BYTES,
+    RELAXED_QUERY_RESULT_ROWS, RELAXED_QUERY_TIMEOUT_SECONDS,
 };
 use crate::services::schema_sql::{generate_create_table_sql, ForeignKeyInput};
 #[cfg(test)]
@@ -28,6 +28,82 @@ pub struct TableDataResponse {
 
 const MAX_SCHEMA_IMPORT_FILES: usize = 1_000;
 const MAX_SCHEMA_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
+fn mssql_cell_to_string(value: &tiberius::ColumnData<'_>) -> String {
+    use tiberius::ColumnData;
+
+    match value {
+        ColumnData::U8(value) => value.map(|value| value.to_string()),
+        ColumnData::I16(value) => value.map(|value| value.to_string()),
+        ColumnData::I32(value) => value.map(|value| value.to_string()),
+        ColumnData::I64(value) => value.map(|value| value.to_string()),
+        ColumnData::F32(value) => value.map(|value| value.to_string()),
+        ColumnData::F64(value) => value.map(|value| value.to_string()),
+        ColumnData::Bit(value) => value.map(|value| value.to_string()),
+        ColumnData::String(value) => value.as_ref().map(|value| value.to_string()),
+        ColumnData::Guid(value) => value.map(|value| value.to_string()),
+        ColumnData::Binary(value) => value.as_ref().map(|bytes| {
+            bytes
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        }),
+        ColumnData::Numeric(value) => value.map(|value| value.to_string()),
+        ColumnData::Xml(value) => value.as_ref().map(|value| format!("{value:?}")),
+        ColumnData::DateTime(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::SmallDateTime(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::Time(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::Date(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::DateTime2(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::DateTimeOffset(value) => value.map(|value| format!("{value:?}")),
+    }
+    .unwrap_or_else(|| "NULL".to_string())
+}
+
+fn mssql_rows_to_result(rows: Vec<tiberius::Row>) -> QueryResult {
+    let columns = rows
+        .first()
+        .map(|row| {
+            row.columns()
+                .iter()
+                .map(|column| column.name().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    let rows = rows
+        .iter()
+        .map(|row| {
+            row.cells()
+                .map(|(_, value)| mssql_cell_to_string(value))
+                .collect()
+        })
+        .collect();
+    QueryResult { columns, rows }
+}
+
+fn oracle_select_result(
+    connection: &oracle::Connection,
+    statement: &str,
+) -> Result<QueryResult, String> {
+    let result_set = connection
+        .query(statement, &[])
+        .map_err(|_| "Oracle query failed".to_string())?;
+    let columns = result_set
+        .column_info()
+        .iter()
+        .map(|column| column.name().to_string())
+        .collect();
+    let mut result_rows = Vec::new();
+    for row in result_set {
+        let row = row.map_err(|_| "Failed to read an Oracle query row".to_string())?;
+        result_rows.push(row.sql_values().iter().map(ToString::to_string).collect());
+    }
+    Ok(QueryResult {
+        columns,
+        rows: result_rows,
+    })
+}
+
 fn safe_export_filename(table_name: &str, index: usize) -> String {
     let sanitized: String = table_name
         .chars()
@@ -62,11 +138,7 @@ pub async fn export_schema(
         .await
         .map_err(|e| e.to_string())?;
 
-    let db_type = match pool {
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-        PoolWrapper::Sqlite(_) => "sqlite",
-    };
+    let db_type = pool.engine_name();
 
     let tables = get_tables(state.clone(), connection_string.clone()).await?;
 
@@ -235,6 +307,13 @@ pub async fn import_schema(
                                     }
                                 }
                             }
+                            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+                                log.push_str(&format!(
+                                    "Skipped {}: schema import is not available for this engine yet\n",
+                                    filename
+                                ));
+                                file_error = true;
+                            }
                         }
 
                         if !file_error {
@@ -391,6 +470,7 @@ pub async fn execute_query(
     connection_string: String,
     query: String,
     budget_override_confirmation: Option<String>,
+    safety_confirmation: Option<String>,
 ) -> Result<Vec<QueryResult>, String> {
     if query.trim().is_empty() {
         return Err("Query cannot be empty".to_string());
@@ -429,6 +509,14 @@ pub async fn execute_query(
             "This connection is read-only; only explicitly read-only SQL statements are allowed"
                 .to_string(),
         );
+    }
+    if let Some(required) = query_safety_confirmation(&query, mysql, &policy.environment) {
+        if safety_confirmation.as_deref() != Some(required.phrase) {
+            return Err(format!(
+                "QUERY_SAFETY_CONFIRMATION_REQUIRED|{}|{}",
+                required.phrase, required.reason
+            ));
+        }
     }
 
     match pool {
@@ -528,6 +616,99 @@ pub async fn execute_query(
             }
             Ok(results)
         }
+        PoolWrapper::Mssql(client) => {
+            let statements = split_sql_statements(&query, false);
+            if statements.len() > MAX_QUERY_STATEMENTS {
+                return Err("A query batch cannot exceed 100 statements".to_string());
+            }
+            let mut client = client.lock().await;
+            let mut results = Vec::new();
+            let mut total_rows = 0usize;
+            let mut total_bytes = 0usize;
+            for statement in statements {
+                let result_sets = tokio::time::timeout(
+                    std::time::Duration::from_secs(query_timeout_seconds),
+                    async {
+                        client
+                            .simple_query(statement)
+                            .await
+                            .map_err(|_| "SQL Server query failed".to_string())?
+                            .into_results()
+                            .await
+                            .map_err(|_| "Failed to read SQL Server query results".to_string())
+                    },
+                )
+                .await
+                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))??;
+                if result_sets.is_empty() {
+                    results.push(QueryResult {
+                        columns: vec![],
+                        rows: vec![],
+                    });
+                } else {
+                    for rows in result_sets {
+                        let result = mssql_rows_to_result(rows);
+                        account_query_result(
+                            &result,
+                            &mut total_rows,
+                            &mut total_bytes,
+                            row_limit,
+                            result_byte_limit,
+                        )?;
+                        results.push(result);
+                    }
+                }
+            }
+            Ok(results)
+        }
+        PoolWrapper::Oracle(connection) => {
+            let statements = split_sql_statements(&query, false);
+            if statements.len() > MAX_QUERY_STATEMENTS {
+                return Err("A query batch cannot exceed 100 statements".to_string());
+            }
+            let read_only_statements: Vec<bool> = statements
+                .iter()
+                .map(|statement| is_read_only_query(statement, false))
+                .collect();
+            let connection = connection.clone();
+            let task = tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let mut results = Vec::new();
+                for (statement, read_only) in statements.iter().zip(read_only_statements) {
+                    if read_only {
+                        results.push(oracle_select_result(&connection, statement)?);
+                    } else {
+                        connection
+                            .execute(statement, &[])
+                            .map_err(|_| "Oracle statement failed".to_string())?;
+                        results.push(QueryResult {
+                            columns: vec![],
+                            rows: vec![],
+                        });
+                    }
+                }
+                Ok::<_, String>(results)
+            });
+            let results =
+                tokio::time::timeout(std::time::Duration::from_secs(query_timeout_seconds), task)
+                    .await
+                    .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
+                    .map_err(|_| "Oracle query worker failed".to_string())??;
+            let mut total_rows = 0usize;
+            let mut total_bytes = 0usize;
+            for result in &results {
+                account_query_result(
+                    result,
+                    &mut total_rows,
+                    &mut total_bytes,
+                    row_limit,
+                    result_byte_limit,
+                )?;
+            }
+            Ok(results)
+        }
     }
 }
 
@@ -556,6 +737,43 @@ pub async fn get_columns(
                 .map(|row| row.try_get(0).unwrap_or_default())
                 .collect();
             Ok(columns)
+        }
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let rows = client
+                .query(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @P1 ORDER BY ORDINAL_POSITION",
+                    &[&table_name],
+                )
+                .await
+                .map_err(|_| "Failed to fetch SQL Server columns".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read SQL Server columns".to_string())?;
+            Ok(rows
+                .iter()
+                .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                .collect())
+        }
+        PoolWrapper::Oracle(connection) => {
+            let connection = connection.clone();
+            tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let rows = connection
+                    .query_as::<String>(
+                        "SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :1 ORDER BY COLUMN_ID",
+                        &[&table_name.to_uppercase()],
+                    )
+                    .map_err(|_| "Failed to fetch Oracle columns".to_string())?;
+                rows.map(|row| {
+                    row.map_err(|_| "Failed to read an Oracle column name".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .map_err(|_| "Oracle column discovery worker failed".to_string())?
         }
         PoolWrapper::Postgres(p) => {
             let query = "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = 'public'";
@@ -631,6 +849,38 @@ pub async fn get_tables(
                 .map(|row| row.try_get(0).unwrap_or_default())
                 .collect();
             Ok(tables)
+        }
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let rows = client
+                .simple_query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")
+                .await
+                .map_err(|_| "Failed to fetch SQL Server tables".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read SQL Server tables".to_string())?;
+            Ok(rows
+                .iter()
+                .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                .collect())
+        }
+        PoolWrapper::Oracle(connection) => {
+            let connection = connection.clone();
+            tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let rows = connection
+                    .query_as::<String>(
+                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
+                        &[],
+                    )
+                    .map_err(|_| "Failed to fetch Oracle tables".to_string())?;
+                rows.map(|row| row.map_err(|_| "Failed to read an Oracle table name".to_string()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .map_err(|_| "Oracle table discovery worker failed".to_string())?
         }
     }
 }
@@ -836,6 +1086,63 @@ pub async fn get_table_schema(
             }
             Ok(schema)
         }
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let rows = client
+                .query(
+                    "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.IS_NULLABLE, CAST(c.COLUMN_DEFAULT AS NVARCHAR(MAX)), CASE WHEN pk.COLUMN_NAME IS NULL THEN 0 ELSE 1 END, COLUMNPROPERTY(OBJECT_ID(c.TABLE_SCHEMA + '.' + c.TABLE_NAME), c.COLUMN_NAME, 'IsIdentity') FROM INFORMATION_SCHEMA.COLUMNS c LEFT JOIN (SELECT ku.TABLE_SCHEMA, ku.TABLE_NAME, ku.COLUMN_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE ku ON tc.CONSTRAINT_NAME = ku.CONSTRAINT_NAME AND tc.TABLE_SCHEMA = ku.TABLE_SCHEMA WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY') pk ON pk.TABLE_SCHEMA = c.TABLE_SCHEMA AND pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME WHERE c.TABLE_NAME = @P1 ORDER BY c.ORDINAL_POSITION",
+                    &[&table_name],
+                )
+                .await
+                .map_err(|_| "Failed to fetch SQL Server table schema".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read SQL Server table schema".to_string())?;
+            Ok(rows
+                .iter()
+                .map(|row| ColumnSchema {
+                    name: row.get::<&str, _>(0).unwrap_or_default().to_string(),
+                    type_name: row.get::<&str, _>(1).unwrap_or_default().to_string(),
+                    is_nullable: row.get::<&str, _>(2) == Some("YES"),
+                    default_value: row.get::<&str, _>(3).map(str::to_string),
+                    is_primary_key: row.get::<i32, _>(4).unwrap_or_default() == 1,
+                    is_auto_increment: row.get::<i32, _>(5).unwrap_or_default() == 1,
+                    is_unique: false,
+                    foreign_key: None,
+                })
+                .collect())
+        }
+        PoolWrapper::Oracle(connection) => {
+            let connection = connection.clone();
+            tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let rows = connection
+                    .query(
+                        "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE, c.DATA_DEFAULT, c.IDENTITY_COLUMN, CASE WHEN pk.COLUMN_NAME IS NULL THEN 'NO' ELSE 'YES' END FROM USER_TAB_COLUMNS c LEFT JOIN (SELECT cols.TABLE_NAME, cols.COLUMN_NAME FROM USER_CONSTRAINTS cons JOIN USER_CONS_COLUMNS cols ON cons.CONSTRAINT_NAME = cols.CONSTRAINT_NAME WHERE cons.CONSTRAINT_TYPE = 'P') pk ON pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME WHERE c.TABLE_NAME = :1 ORDER BY c.COLUMN_ID",
+                        &[&table_name.to_uppercase()],
+                    )
+                    .map_err(|_| "Failed to fetch Oracle table schema".to_string())?;
+                let mut schema = Vec::new();
+                for row in rows {
+                    let row = row.map_err(|_| "Failed to read an Oracle schema row".to_string())?;
+                    schema.push(ColumnSchema {
+                        name: row.get::<_, String>(0).unwrap_or_default(),
+                        type_name: row.get::<_, String>(1).unwrap_or_default(),
+                        is_nullable: row.get::<_, String>(2).unwrap_or_default() == "Y",
+                        default_value: row.get::<_, Option<String>>(3).unwrap_or_default(),
+                        is_auto_increment: row.get::<_, Option<String>>(4).unwrap_or_default().as_deref() == Some("YES"),
+                        is_primary_key: row.get::<_, String>(5).unwrap_or_default() == "YES",
+                        is_unique: false,
+                        foreign_key: None,
+                    });
+                }
+                Ok(schema)
+            })
+            .await
+            .map_err(|_| "Oracle schema discovery worker failed".to_string())?
+        }
     }
 }
 
@@ -857,6 +1164,9 @@ pub async fn truncate_table(
                 .await
                 .map_err(|e| format!("Failed to truncate table: {}", e))?;
             Ok(())
+        }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Table truncation is not available for this database engine yet".to_string())
         }
         PoolWrapper::Postgres(p) => {
             let query = format!(
@@ -914,6 +1224,9 @@ pub async fn drop_table(
                 .await
                 .map_err(|e| format!("Failed to drop table: {}", e))?;
             Ok(())
+        }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Dropping tables is not available for this database engine yet".to_string())
         }
     }
 }
@@ -976,6 +1289,9 @@ pub async fn duplicate_table(
                 .map_err(|e| format!("Failed to duplicate table: {}", e))?;
             Ok(())
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Duplicating tables is not available for this database engine yet".to_string())
+        }
     }
 }
 
@@ -1000,6 +1316,21 @@ pub async fn get_databases(
                 .collect();
             Ok(dbs)
         }
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let rows = client
+                .simple_query("SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name")
+                .await
+                .map_err(|_| "Failed to fetch SQL Server databases".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read SQL Server databases".to_string())?;
+            Ok(rows
+                .iter()
+                .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                .collect())
+        }
+        PoolWrapper::Oracle(_) => Ok(vec![]),
         PoolWrapper::Postgres(p) => {
             // Added ::TEXT cast to fix PostgreSQL type issue
             let rows = sqlx::query("SELECT datname::TEXT FROM pg_database WHERE datistemplate = false AND datallowconn = true")
@@ -1059,6 +1390,9 @@ pub async fn create_database(
         }
         PoolWrapper::Sqlite(_) => {
             Err("SQLite does not support creating databases via SQL".to_string())
+        }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Creating databases is not available for this database engine yet".to_string())
         }
     }
 }
@@ -1122,6 +1456,9 @@ pub async fn duplicate_database(
             // Copy file?
             Err("Duplicate database not supported for SQLite in this mode".to_string())
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Duplicating databases is not available for this database engine yet".to_string())
+        }
     }
 }
 
@@ -1137,11 +1474,7 @@ pub async fn create_table(
         .await
         .map_err(|e| e.to_string())?;
 
-    let db_type = match pool {
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-        PoolWrapper::Sqlite(_) => "sqlite",
-    };
+    let db_type = pool.engine_name();
 
     let sql = generate_create_table_sql(&table_name, &columns, &foreign_keys, db_type)?;
 
@@ -1164,6 +1497,9 @@ pub async fn create_table(
                 .execute(&p)
                 .await
                 .map_err(|e| format!("Failed to create table: {}", e))?;
+        }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            return Err("Creating tables is not available for this database engine yet".to_string())
         }
     }
 
@@ -1205,6 +1541,9 @@ pub async fn delete_database(
         }
         PoolWrapper::Sqlite(_) => {
             Err("SQLite does not support deleting databases via SQL".to_string())
+        }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            Err("Deleting databases is not available for this database engine yet".to_string())
         }
     }
 }
@@ -1484,6 +1823,100 @@ pub async fn get_table_data(
                 data: result_data,
                 total_count: count_row.0,
             })
+        }
+        PoolWrapper::Mssql(client) => {
+            let (where_clause, values) = build_where_clause(&filters, "mssql")?;
+            if !where_clause.is_empty() || !values.is_empty() {
+                return Err(
+                    "Grid filters are not available for SQL Server in this release; use the SQL editor for filtered queries"
+                        .to_string(),
+                );
+            }
+            let escaped_table = escape_identifier(&table_name, "mssql");
+            let order_by = build_order_by(&sort, "mssql")?;
+            let order_by = if order_by.is_empty() {
+                "ORDER BY (SELECT NULL)".to_string()
+            } else {
+                order_by
+            };
+            let data_query = format!(
+                "SELECT * FROM {escaped_table} {order_by} OFFSET {offset} ROWS FETCH NEXT {page_size} ROWS ONLY"
+            );
+            let count_query = format!("SELECT COUNT_BIG(*) AS row_count FROM {escaped_table}");
+            let mut client = client.lock().await;
+            let data_rows = client
+                .simple_query(data_query)
+                .await
+                .map_err(|_| "Failed to fetch SQL Server table data".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read SQL Server table data".to_string())?;
+            let mut data = mssql_rows_to_result(data_rows);
+            if data.columns.is_empty() {
+                let column_rows = client
+                    .query(
+                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = @P1 ORDER BY ORDINAL_POSITION",
+                        &[&table_name],
+                    )
+                    .await
+                    .map_err(|_| "Failed to fetch SQL Server columns".to_string())?
+                    .into_first_result()
+                    .await
+                    .map_err(|_| "Failed to read SQL Server columns".to_string())?;
+                data.columns = column_rows
+                    .iter()
+                    .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                    .collect();
+            }
+            let count_rows = client
+                .simple_query(count_query)
+                .await
+                .map_err(|_| "Failed to count SQL Server table rows".to_string())?
+                .into_first_result()
+                .await
+                .map_err(|_| "Failed to read the SQL Server row count".to_string())?;
+            let total_count = count_rows
+                .first()
+                .and_then(|row| row.get::<i64, _>(0))
+                .unwrap_or_default();
+            Ok(TableDataResponse { data, total_count })
+        }
+        PoolWrapper::Oracle(connection) => {
+            let (where_clause, values) = build_where_clause(&filters, "oracle")?;
+            if !where_clause.is_empty() || !values.is_empty() {
+                return Err(
+                    "Grid filters are not available for Oracle in this release; use the SQL editor for filtered queries"
+                        .to_string(),
+                );
+            }
+            let escaped_table = escape_identifier(&table_name, "oracle");
+            let order_by = build_order_by(&sort, "oracle")?;
+            let data_query = format!(
+                "SELECT * FROM {escaped_table} {order_by} OFFSET {offset} ROWS FETCH NEXT {page_size} ROWS ONLY"
+            );
+            let count_query = format!("SELECT COUNT(*) FROM {escaped_table}");
+            let connection = connection.clone();
+            tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let mut data = oracle_select_result(&connection, &data_query)?;
+                if data.columns.is_empty() {
+                    let rows = connection
+                        .query_as::<String>(
+                            "SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :1 ORDER BY COLUMN_ID",
+                            &[&table_name.to_uppercase()],
+                        )
+                        .map_err(|_| "Failed to fetch Oracle columns".to_string())?;
+                    data.columns = rows.filter_map(Result::ok).collect();
+                }
+                let total_count = connection
+                    .query_row_as::<i64>(&count_query, &[])
+                    .map_err(|_| "Failed to count Oracle table rows".to_string())?;
+                Ok(TableDataResponse { data, total_count })
+            })
+            .await
+            .map_err(|_| "Oracle table data worker failed".to_string())?
         }
     }
 }

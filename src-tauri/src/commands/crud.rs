@@ -132,6 +132,7 @@ async fn count_target_rows(
                 .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
                 .map(|count| count.max(0) as u64)
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => None,
     }
 }
 
@@ -197,6 +198,7 @@ async fn table_metadata_counts(pool: &PoolWrapper, table_name: &str) -> (u64, u6
             .max(0) as u64;
             (constraint_count, trigger_count)
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => (0, 0),
     }
 }
 
@@ -407,11 +409,7 @@ pub async fn update_record(
         .await
         .map_err(|e| e.to_string())?;
 
-    let db_type = match pool {
-        PoolWrapper::Sqlite(_) => "sqlite",
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-    };
+    let db_type = pool.engine_name();
 
     let pg_types = if let PoolWrapper::Postgres(p) = &pool {
         Some(get_postgres_column_types(p, &table_name).await)
@@ -452,6 +450,9 @@ pub async fn update_record(
             let res = query.execute(&p).await.map_err(|e| e.to_string())?;
             res.rows_affected()
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            return Err("Grid writes are not available for this database engine yet".to_string())
+        }
     };
 
     Ok(rows_affected)
@@ -467,11 +468,7 @@ pub async fn delete_record(
     let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
-    let db_type = match pool {
-        PoolWrapper::Sqlite(_) => "sqlite",
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-    };
+    let db_type = pool.engine_name();
 
     let pg_types = if let PoolWrapper::Postgres(p) = &pool {
         Some(get_postgres_column_types(p, &table_name).await)
@@ -506,6 +503,9 @@ pub async fn delete_record(
             let res = query.execute(&p).await.map_err(|e| e.to_string())?;
             res.rows_affected()
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            return Err("Grid writes are not available for this database engine yet".to_string())
+        }
     };
 
     Ok(rows_affected)
@@ -521,11 +521,7 @@ pub async fn insert_record(
     let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
-    let db_type = match pool {
-        PoolWrapper::Sqlite(_) => "sqlite",
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-    };
+    let db_type = pool.engine_name();
 
     let pg_types = if let PoolWrapper::Postgres(p) = &pool {
         Some(get_postgres_column_types(p, &table_name).await)
@@ -560,6 +556,9 @@ pub async fn insert_record(
             let res = query.execute(&p).await.map_err(|e| e.to_string())?;
             res.rows_affected()
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+            return Err("Grid writes are not available for this database engine yet".to_string())
+        }
     };
 
     Ok(rows_affected)
@@ -584,11 +583,7 @@ pub async fn preview_batch_changes(
     let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
-    let db_type = match &pool {
-        PoolWrapper::Sqlite(_) => "sqlite",
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-    };
+    let db_type = pool.engine_name();
 
     let mut schema_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut operations = Vec::with_capacity(changes.len());
@@ -764,11 +759,7 @@ pub async fn apply_batch_changes(
     let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
-    let db_type = match pool {
-        PoolWrapper::Sqlite(_) => "sqlite",
-        PoolWrapper::Mysql(_) => "mysql",
-        PoolWrapper::Postgres(_) => "postgres",
-    };
+    let db_type = pool.engine_name();
 
     // Transactional Execution
     match pool {
@@ -984,6 +975,9 @@ pub async fn apply_batch_changes(
             tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
             Ok(total_affected)
         }
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(
+            "Transactional grid changes are not available for this database engine yet".to_string(),
+        ),
     }
 }
 async fn get_postgres_column_types(

@@ -36,6 +36,20 @@ export interface ConnectionConfigInput {
 
 export const listConnections = () => invokeCommand<Connection[]>('list_connections');
 
+export interface ConnectionProfileImportResult {
+    imported: number;
+    relinked_credentials: number;
+    relinked_tls_profiles: number;
+    relinked_ssh_keys: number;
+    needs_secret_relink: number;
+}
+
+export const exportConnectionProfiles = (connectionIds?: number[]) =>
+    invokeCommand<string>('export_connection_profiles', { connectionIds: connectionIds ?? null });
+
+export const importConnectionProfiles = (content: string, relinkVaultItems: boolean) =>
+    invokeCommand<ConnectionProfileImportResult>('import_connection_profiles', { content, relinkVaultItems });
+
 export const saveConnectionProfile = (name: string, config: ConnectionConfigInput) =>
     invokeCommand<number>('save_connection', { name, ...config });
 

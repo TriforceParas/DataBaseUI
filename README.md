@@ -37,9 +37,10 @@ Never accidentally break production data again.
 
 - **Seamless Switching**: Switch between different databases within the same connection instantly via the sidebar dropdown.
 - **Connection Isolation**: Workspace state is strictly scoped to the active database to prevent cross-contamination.
-- **Broad Support**: Connect to PostgreSQL, MySQL, and SQLite databases.
+- **Broad Support**: Full existing workflows for PostgreSQL, MySQL, and SQLite, plus SQL Server and Oracle connectivity, metadata/schema browsing, paginated read grids, and SQL execution. Unsupported SQL Server/Oracle write workflows are capability-gated while their adapters are completed.
 - **Secure Cloud Connections**: Use provider presets, verified TLS certificate profiles, vaulted credentials, SSH keys/passphrases, or SSH-agent authentication.
 - **Connection Guardrails**: Per-profile environment labels, read-only enforcement, bounded timeouts/results, staged diagnostics, health checks, and reconnect backoff.
+- **Safe Profile Sharing**: Import/export versioned connection metadata without secrets or vault IDs, with optional exact-name re-linking to vault items already on the local machine.
 
 ### 🛠️ Developer Tools
 
@@ -59,7 +60,8 @@ Never accidentally break production data again.
 
 - **Backend (Desktop)**:
     - **Core**: Tauri (Rust)
-    - **Database Driver**: `sqlx` (Async, type-safe SQL)
+- **Database Driver**: `sqlx` (Async, type-safe SQL)
+- **Additional Drivers**: Tiberius for SQL Server and rust-oracle/OCI for Oracle
     - **Local Store**: SQLite (for app configuration, tags, and saved changes).
 
 ---
@@ -71,6 +73,7 @@ Never accidentally break production data again.
 - Bun 1.3.14
 - Rust (latest stable)
 - Tauri's platform prerequisites for your operating system
+- Oracle Instant Client 11.2 or newer when using Oracle connections (not required for the other engines)
 - VS Code (Recommended) with Tauri + rust-analyzer extensions.
 
 ### Installation

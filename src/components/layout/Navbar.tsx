@@ -3,10 +3,8 @@ import styles from '../../styles/MainLayout.module.css';
 import { Icons } from '../../assets/icons';
 import { WindowControls } from './WindowControls';
 import { Portal } from '../common/Portal';
-import { type Connection, type DbType, type SessionHealth } from '../../types';
-import { DiMysql } from 'react-icons/di';
-import { BiLogoPostgresql } from 'react-icons/bi';
-import { SiSqlite } from 'react-icons/si';
+import { type Connection, type SessionHealth } from '../../types';
+import { DatabaseIcon } from '../common';
 
 interface NavbarProps {
     sidebarOpen: boolean;
@@ -106,19 +104,6 @@ export const Navbar: React.FC<NavbarProps> = ({
         } else {
             setIsSearchActive(false);
             onSearchChange('');
-        }
-    };
-
-    const getDbIcon = (dbType: DbType, size: number = 14) => {
-        switch (dbType) {
-            case 'mysql':
-                return <DiMysql size={size} color="#00758F" />;
-            case 'postgres':
-                return <BiLogoPostgresql size={size} color="#336791" />;
-            case 'sqlite':
-                return <SiSqlite size={Math.round(size * 0.85)} color="#003B57" />;
-            default:
-                return <DiMysql size={size} color="#00758F" />;
         }
     };
 
@@ -290,7 +275,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                             flexShrink: 0,
                                         }}
                                     >
-                                        {getDbIcon(connection.db_type, 18)}
+                                        <DatabaseIcon dbType={connection.db_type} size={18} />
                                     </div>
                                     <Icons.ChevronDown size={12} style={{ opacity: 0.7 }} />
                                 </button>
@@ -361,7 +346,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                                     }}
                                                 >
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                        {getDbIcon(conn.db_type, 16)}
+                                                        <DatabaseIcon dbType={conn.db_type} size={16} />
                                                         <span>{conn.name}</span>
                                                     </div>
                                                     {conn.id === connection.id && <Icons.Check size={14} />}
@@ -508,7 +493,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                     >
                         {connection.environment.toUpperCase()}
                     </span>
-                    <div style={{ pointerEvents: 'none', display: 'flex' }}>{getDbIcon(connection.db_type, 16)}</div>
+                    <div style={{ pointerEvents: 'none', display: 'flex' }}>
+                        <DatabaseIcon dbType={connection.db_type} size={16} />
+                    </div>
                     <span
                         data-tauri-drag-region
                         style={{

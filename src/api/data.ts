@@ -36,8 +36,18 @@ export const getColumns = (connectionString: string, tableName: string) =>
 export const getTableSchema = (connectionString: string, tableName: string) =>
     invokeCommand<ColumnSchema[]>('get_table_schema', { connectionString, tableName });
 
-export const executeQuery = (connectionString: string, query: string, budgetOverrideConfirmation?: string) =>
-    invokeCommand<QueryResult[]>('execute_query', { connectionString, query, budgetOverrideConfirmation });
+export const executeQuery = (
+    connectionString: string,
+    query: string,
+    budgetOverrideConfirmation?: string,
+    safetyConfirmation?: string
+) =>
+    invokeCommand<QueryResult[]>('execute_query', {
+        connectionString,
+        query,
+        budgetOverrideConfirmation,
+        ...(safetyConfirmation === undefined ? {} : { safetyConfirmation }),
+    });
 
 export const truncateTable = (connectionString: string, tableName: string) =>
     invokeCommand<void>('truncate_table', { connectionString, tableName });

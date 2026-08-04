@@ -4,6 +4,7 @@ import { GridHeader } from './GridHeader';
 import { GridRow } from './GridRow';
 import { ContextMenu } from './ContextMenu';
 import styles from '../../styles/DataGrid.module.css';
+import { writeProtectedClipboard } from '../../utils/sensitiveData';
 
 interface DataGridProps {
     data: QueryResult | null;
@@ -215,10 +216,18 @@ export const DataGrid: React.FC<DataGridProps> = ({
     };
 
     const handleCopy = async () => {
-        const data = getSelectedCellsData();
-        if (data) {
+        const clipboardText = getSelectedCellsData();
+        if (clipboardText && data) {
             try {
-                await navigator.clipboard.writeText(data);
+                const selectedColumns = Array.from(
+                    new Set(
+                        Array.from(selectedCells)
+                            .map((id) => Number(id.split(':')[1]))
+                            .filter((index) => Number.isInteger(index) && index >= 0 && index < colCount)
+                            .map((index) => data.columns[index])
+                    )
+                );
+                await writeProtectedClipboard(clipboardText, selectedColumns);
             } catch (e) {
                 console.error('Failed to copy:', e);
             }

@@ -17,6 +17,8 @@ pub fn run() {
             // Connection
             commands::connection::save_connection,
             commands::connection::list_connections,
+            commands::connection::export_connection_profiles,
+            commands::connection::import_connection_profiles,
             commands::connection::verify_connection_config,
             commands::connection::diagnose_connection_config,
             commands::connection::cancel_connection_diagnostics,

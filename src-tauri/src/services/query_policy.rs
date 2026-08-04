@@ -7,6 +7,14 @@ pub(crate) const RELAXED_QUERY_TIMEOUT_SECONDS: u64 = 15 * 60;
 pub(crate) const RELAXED_QUERY_RESULT_ROWS: usize = 100_000;
 pub(crate) const RELAXED_QUERY_RESULT_BYTES: usize = 100 * 1024 * 1024;
 pub(crate) const QUERY_BUDGET_OVERRIDE_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
+pub(crate) const DESTRUCTIVE_QUERY_CONFIRMATION: &str = "EXECUTE DESTRUCTIVE QUERY";
+pub(crate) const PRODUCTION_QUERY_CONFIRMATION: &str = "RUN WRITE ON PRODUCTION";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct QuerySafetyConfirmation {
+    pub phrase: &'static str,
+    pub reason: String,
+}
 
 fn result_size_bytes(result: &QueryResult) -> usize {
     result
@@ -40,10 +48,7 @@ pub(crate) fn account_query_result(
     Ok(())
 }
 
-/// Conservative lexical gate for read-only sessions. Database-level read-only
-/// settings provide the second enforcement layer, including writes hidden in
-/// functions or engine-specific syntax.
-pub(crate) fn is_read_only_statement(statement: &str) -> bool {
+fn statement_words(statement: &str) -> Vec<String> {
     #[derive(Clone, Copy)]
     enum Mode {
         Normal,
@@ -117,6 +122,14 @@ pub(crate) fn is_read_only_statement(statement: &str) -> bool {
         words.push(current);
     }
 
+    words
+}
+
+/// Conservative lexical gate for read-only sessions. Database-level read-only
+/// settings provide the second enforcement layer, including writes hidden in
+/// functions or engine-specific syntax.
+pub(crate) fn is_read_only_statement(statement: &str) -> bool {
+    let words = statement_words(statement);
     let Some(first) = words.first().map(String::as_str) else {
         return false;
     };
@@ -152,6 +165,67 @@ pub(crate) fn is_read_only_statement(statement: &str) -> bool {
         .any(|word| WRITE_KEYWORDS.contains(&word.as_str()))
 }
 
+fn destructive_statement_reason(statement: &str) -> Option<&'static str> {
+    let words = statement_words(statement);
+    if words
+        .iter()
+        .any(|word| matches!(word.as_str(), "DROP" | "TRUNCATE"))
+    {
+        return Some(
+            "The query contains destructive DDL that can remove an object or all of its rows.",
+        );
+    }
+    if words.iter().any(|word| word == "ALTER") {
+        return Some("The query changes database schema and may lock or rewrite an object.");
+    }
+    if words.iter().any(|word| word == "MERGE") {
+        return Some("MERGE can update, insert, or delete many rows and requires explicit review.");
+    }
+    for (index, word) in words.iter().enumerate() {
+        if matches!(word.as_str(), "UPDATE" | "DELETE") {
+            let after_write = &words[index + 1..];
+            let where_position = after_write.iter().position(|word| word == "WHERE");
+            if where_position.is_none() {
+                return Some("The query contains an UPDATE or DELETE without a WHERE clause.");
+            }
+            let after_where = &after_write[where_position.unwrap_or_default() + 1..];
+            if after_where.first().is_some_and(|word| word == "TRUE")
+                || matches!(after_where, [first, second, ..] if first == "1" && second == "1")
+            {
+                return Some("The query uses a broad WHERE condition that may affect every row.");
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn query_safety_confirmation(
+    query: &str,
+    mysql: bool,
+    environment: &str,
+) -> Option<QuerySafetyConfirmation> {
+    let statements = split_sql_statements(query, mysql);
+    for statement in &statements {
+        if let Some(reason) = destructive_statement_reason(statement) {
+            return Some(QuerySafetyConfirmation {
+                phrase: DESTRUCTIVE_QUERY_CONFIRMATION,
+                reason: reason.to_string(),
+            });
+        }
+    }
+    if environment == "production"
+        && statements
+            .iter()
+            .any(|statement| !is_read_only_statement(statement))
+    {
+        return Some(QuerySafetyConfirmation {
+            phrase: PRODUCTION_QUERY_CONFIRMATION,
+            reason: "This query writes to a Production connection.".to_string(),
+        });
+    }
+    None
+}
+
 pub(crate) fn is_read_only_query(query: &str, mysql: bool) -> bool {
     split_sql_statements(query, mysql)
         .iter()
@@ -161,7 +235,10 @@ pub(crate) fn is_read_only_query(query: &str, mysql: bool) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{account_query_result, is_read_only_statement};
+    use super::{
+        account_query_result, is_read_only_statement, query_safety_confirmation,
+        DESTRUCTIVE_QUERY_CONFIRMATION, PRODUCTION_QUERY_CONFIRMATION,
+    };
     use crate::models::QueryResult;
 
     #[test]
@@ -195,5 +272,32 @@ mod tests {
         let mut rows = 0;
         let mut bytes = 0;
         assert!(account_query_result(&result, &mut rows, &mut bytes, 10, 5).is_err());
+    }
+
+    #[test]
+    fn destructive_queries_require_an_explicit_phrase() {
+        let unbounded =
+            query_safety_confirmation("UPDATE users SET active = 0", false, "development")
+                .expect("unbounded update should be detected");
+        assert_eq!(unbounded.phrase, DESTRUCTIVE_QUERY_CONFIRMATION);
+        assert!(query_safety_confirmation(
+            "UPDATE users SET active = 0 WHERE id = 42",
+            false,
+            "development"
+        )
+        .is_none());
+        assert!(query_safety_confirmation("DROP TABLE users", false, "test").is_some());
+    }
+
+    #[test]
+    fn production_writes_require_a_separate_confirmation() {
+        let risk = query_safety_confirmation(
+            "UPDATE users SET active = 0 WHERE id = 42",
+            false,
+            "production",
+        )
+        .expect("production write should require confirmation");
+        assert_eq!(risk.phrase, PRODUCTION_QUERY_CONFIRMATION);
+        assert!(query_safety_confirmation("SELECT * FROM users", false, "production").is_none());
     }
 }

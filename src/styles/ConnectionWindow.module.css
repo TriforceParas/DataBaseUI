@@ -60,6 +60,11 @@
     border-color: var(--accent-primary);
 }
 
+.selectTriggerDisabled {
+    cursor: not-allowed;
+    opacity: 0.58;
+}
+
 .selectValue {
     display: block;
     min-width: 0;
@@ -121,6 +126,11 @@
 .selectOptionSelected {
     color: var(--accent-primary);
     font-weight: 600;
+}
+
+.selectOption:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
 }
 
 .selectOptionLabel {

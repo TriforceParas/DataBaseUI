@@ -3,7 +3,8 @@ use crate::commands::ssh::tunnel_for_connection;
 use crate::commands::tls::get_tls_material;
 use crate::db::{AppState, NewSession, PoolWrapper};
 use crate::models::{Connection, Credential};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +21,62 @@ const CONNECTION_SELECT: &str =
      connect_timeout_seconds, query_timeout_seconds, query_row_limit,
      query_result_limit_bytes, idle_timeout_seconds,
      ssh_timeout_seconds, cloud_provider, datetime(created_at) AS created_at";
+
+const CONNECTION_PROFILE_BUNDLE_VERSION: u32 = 1;
+const MAX_CONNECTION_PROFILE_IMPORT_BYTES: usize = 1024 * 1024;
+const MAX_CONNECTION_PROFILE_COUNT: usize = 1_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultLinkHints {
+    credential_name: Option<String>,
+    tls_certificate_name: Option<String>,
+    ssh_key_name: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SanitizedConnectionProfile {
+    name: String,
+    db_type: String,
+    host: String,
+    port: i32,
+    database_name: Option<String>,
+    ssl_mode: Option<String>,
+    ssh_enabled: bool,
+    ssh_host: Option<String>,
+    ssh_port: Option<i32>,
+    ssh_username: Option<String>,
+    ssh_host_key_policy: Option<String>,
+    ssh_auth_method: String,
+    environment: String,
+    read_only: bool,
+    connect_timeout_seconds: i32,
+    query_timeout_seconds: i32,
+    query_row_limit: i32,
+    query_result_limit_bytes: i32,
+    idle_timeout_seconds: i32,
+    ssh_timeout_seconds: i32,
+    cloud_provider: Option<String>,
+    vault_link_hints: VaultLinkHints,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConnectionProfileBundle {
+    format: String,
+    version: u32,
+    profiles: Vec<SanitizedConnectionProfile>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ConnectionProfileImportResult {
+    pub imported: usize,
+    pub relinked_credentials: usize,
+    pub relinked_tls_profiles: usize,
+    pub relinked_ssh_keys: usize,
+    pub needs_secret_relink: usize,
+}
 
 fn validate_network_host(host: &str, field: &str) -> Result<(), String> {
     if host.is_empty()
@@ -48,6 +105,8 @@ fn validate_ssl_mode(db_type: &str, ssl_mode: Option<&str>) -> Result<(), String
             mode,
             "disabled" | "preferred" | "required" | "verify_ca" | "verify_identity"
         ),
+        "mssql" => matches!(mode, "required" | "trust-server-certificate"),
+        "oracle" => matches!(mode, "required" | "disabled"),
         "sqlite" => false,
         _ => false,
     };
@@ -62,7 +121,10 @@ pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Resu
     if connection.name.trim().is_empty() || connection.name.len() > 128 {
         return Err("Connection name must be between 1 and 128 characters".to_string());
     }
-    if !matches!(connection.db_type.as_str(), "mysql" | "postgres" | "sqlite") {
+    if !matches!(
+        connection.db_type.as_str(),
+        "mysql" | "postgres" | "sqlite" | "mssql" | "oracle"
+    ) {
         return Err("Unsupported database type".to_string());
     }
     if !(1..=65535).contains(&connection.port) && connection.db_type != "sqlite" {
@@ -85,6 +147,14 @@ pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Resu
     {
         return Err("Invalid database name".to_string());
     }
+    if connection.db_type == "oracle"
+        && connection
+            .database_name
+            .as_deref()
+            .map_or(true, |name| name.trim().is_empty())
+    {
+        return Err("Oracle service name is required".to_string());
+    }
     validate_ssl_mode(&connection.db_type, connection.ssl_mode.as_deref())?;
 
     if let Some(id) = &connection.credential_id {
@@ -92,8 +162,11 @@ pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Resu
     }
     if let Some(id) = &connection.tls_certificate_id {
         Uuid::parse_str(id).map_err(|_| "Invalid TLS certificate profile ID".to_string())?;
-        if connection.db_type == "sqlite" {
-            return Err("SQLite connections do not use TLS certificate profiles".to_string());
+        if matches!(connection.db_type.as_str(), "sqlite" | "mssql" | "oracle") {
+            return Err(format!(
+                "{} connections do not use DB+ PEM certificate profiles",
+                connection.db_type
+            ));
         }
     }
 
@@ -119,13 +192,22 @@ pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Resu
     if let Some(provider) = connection.cloud_provider.as_deref() {
         if !matches!(
             provider,
-            "aws-rds" | "cloud-sql" | "azure" | "neon" | "supabase" | "planetscale"
+            "aws-rds"
+                | "cloud-sql"
+                | "azure"
+                | "neon"
+                | "supabase"
+                | "planetscale"
+                | "oracle-cloud"
         ) {
             return Err("Unsupported cloud preset".to_string());
         }
         let verifies_identity = matches!(
             (connection.db_type.as_str(), connection.ssl_mode.as_deref()),
-            ("postgres", Some("verify-full")) | ("mysql", Some("verify_identity"))
+            ("postgres", Some("verify-full"))
+                | ("mysql", Some("verify_identity"))
+                | ("mssql", Some("required"))
+                | ("oracle", Some("required"))
         );
         if !verifies_identity {
             return Err(
@@ -206,6 +288,83 @@ pub(crate) async fn credentials_for_connection(
     ))
 }
 
+async fn insert_connection_record<'executor, Executor>(
+    database: Executor,
+    connection: &Connection,
+) -> Result<i64, String>
+where
+    Executor: sqlx::Executor<'executor, Database = sqlx::Sqlite>,
+{
+    let result = sqlx::query(
+        "INSERT INTO connections (
+            name, db_type, host, port, database_name, credential_id, ssl_mode,
+            tls_certificate_id, ssh_enabled, ssh_host, ssh_port, ssh_username,
+            ssh_key_id, ssh_host_key_policy, ssh_auth_method, environment, read_only,
+            connect_timeout_seconds, query_timeout_seconds, query_row_limit,
+            query_result_limit_bytes, idle_timeout_seconds,
+            ssh_timeout_seconds, cloud_provider
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(connection.name.trim())
+    .bind(&connection.db_type)
+    .bind(&connection.host)
+    .bind(connection.port)
+    .bind(&connection.database_name)
+    .bind(&connection.credential_id)
+    .bind(&connection.ssl_mode)
+    .bind(&connection.tls_certificate_id)
+    .bind(connection.ssh_enabled)
+    .bind(&connection.ssh_host)
+    .bind(connection.ssh_port)
+    .bind(&connection.ssh_username)
+    .bind(&connection.ssh_key_id)
+    .bind(&connection.ssh_host_key_policy)
+    .bind(&connection.ssh_auth_method)
+    .bind(&connection.environment)
+    .bind(connection.read_only)
+    .bind(connection.connect_timeout_seconds)
+    .bind(connection.query_timeout_seconds)
+    .bind(connection.query_row_limit)
+    .bind(connection.query_result_limit_bytes)
+    .bind(connection.idle_timeout_seconds)
+    .bind(connection.ssh_timeout_seconds)
+    .bind(&connection.cloud_provider)
+    .execute(database)
+    .await
+    .map_err(|_| "Failed to save imported connection profile".to_string())?;
+    Ok(result.last_insert_rowid())
+}
+
+async fn vault_item_name(
+    database: &sqlx::SqlitePool,
+    table: &str,
+    id: Option<&str>,
+) -> Option<String> {
+    let id = id?;
+    let query = format!("SELECT name FROM {table} WHERE id = ?");
+    sqlx::query_scalar(&query)
+        .bind(id)
+        .fetch_optional(database)
+        .await
+        .ok()
+        .flatten()
+}
+
+async fn vault_item_id(
+    database: &sqlx::SqlitePool,
+    table: &str,
+    name: Option<&str>,
+) -> Option<String> {
+    let name = name?;
+    let query = format!("SELECT id FROM {table} WHERE name = ? ORDER BY created_at DESC LIMIT 1");
+    sqlx::query_scalar(&query)
+        .bind(name)
+        .fetch_optional(database)
+        .await
+        .ok()
+        .flatten()
+}
+
 pub(crate) async fn connect_pool(
     state: &AppState,
     connection: &Connection,
@@ -215,20 +374,31 @@ pub(crate) async fn connect_pool(
 ) -> Result<(PoolWrapper, Option<Arc<Mutex<Child>>>), String> {
     let tls = get_tls_material(state, connection.tls_certificate_id.as_deref()).await?;
     let (database_host, database_port, tunnel) = tunnel_for_connection(connection).await?;
-    let url = Zeroizing::new(build_connection_string(
-        &connection.db_type,
-        &database_host,
-        database_port,
-        selected_database,
-        username.map(|value| value.as_str()),
-        password.map(|value| value.as_str()),
-        connection.ssl_mode.as_deref(),
-    )?);
+    let url = if matches!(connection.db_type.as_str(), "mssql" | "oracle") {
+        None
+    } else {
+        Some(Zeroizing::new(build_connection_string(
+            &connection.db_type,
+            &database_host,
+            database_port,
+            selected_database,
+            username.map(|value| value.as_str()),
+            password.map(|value| value.as_str()),
+            connection.ssl_mode.as_deref(),
+        )?))
+    };
 
     let mut last_error = "Database connection failed".to_string();
     for attempt in 0..3 {
         match PoolWrapper::new(
-            url.as_str(),
+            url.as_ref().map(|value| value.as_str()),
+            &connection.db_type,
+            &database_host,
+            database_port,
+            selected_database,
+            username.map(|value| value.as_str()),
+            password.map(|value| value.as_str()),
+            connection.ssl_mode.as_deref(),
             &tls,
             connection.connect_timeout_seconds as u64,
             connection.idle_timeout_seconds as u64,
@@ -899,44 +1069,9 @@ pub async fn save_connection(
     );
     candidate.name = name;
     validate_connection_config_fields(&candidate)?;
-    let result = sqlx::query(
-        "INSERT INTO connections (
-            name, db_type, host, port, database_name, credential_id, ssl_mode,
-            tls_certificate_id, ssh_enabled, ssh_host, ssh_port, ssh_username,
-            ssh_key_id, ssh_host_key_policy, ssh_auth_method, environment, read_only,
-            connect_timeout_seconds, query_timeout_seconds, query_row_limit,
-            query_result_limit_bytes, idle_timeout_seconds,
-            ssh_timeout_seconds, cloud_provider
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    )
-    .bind(candidate.name.trim())
-    .bind(&candidate.db_type)
-    .bind(&candidate.host)
-    .bind(candidate.port)
-    .bind(&candidate.database_name)
-    .bind(&candidate.credential_id)
-    .bind(&candidate.ssl_mode)
-    .bind(&candidate.tls_certificate_id)
-    .bind(candidate.ssh_enabled)
-    .bind(&candidate.ssh_host)
-    .bind(candidate.ssh_port)
-    .bind(&candidate.ssh_username)
-    .bind(&candidate.ssh_key_id)
-    .bind(&candidate.ssh_host_key_policy)
-    .bind(&candidate.ssh_auth_method)
-    .bind(&candidate.environment)
-    .bind(candidate.read_only)
-    .bind(candidate.connect_timeout_seconds)
-    .bind(candidate.query_timeout_seconds)
-    .bind(candidate.query_row_limit)
-    .bind(candidate.query_result_limit_bytes)
-    .bind(candidate.idle_timeout_seconds)
-    .bind(candidate.ssh_timeout_seconds)
-    .bind(&candidate.cloud_provider)
-    .execute(&state.db)
-    .await
-    .map_err(|error| format!("Failed to save connection: {error}"))?;
-    Ok(result.last_insert_rowid())
+    insert_connection_record(&state.db, &candidate)
+        .await
+        .map_err(|_| "Failed to save connection".to_string())
 }
 
 #[tauri::command]
@@ -946,6 +1081,240 @@ pub async fn list_connections(state: State<'_, AppState>) -> Result<Vec<Connecti
         .fetch_all(&state.db)
         .await
         .map_err(|error| format!("Failed to list connections: {error}"))
+}
+
+/// Export connection metadata through an allowlisted schema. Vault identifiers and
+/// secret material are deliberately impossible to represent in this format.
+#[tauri::command]
+pub async fn export_connection_profiles(
+    state: State<'_, AppState>,
+    connection_ids: Option<Vec<i64>>,
+) -> Result<String, String> {
+    let selected: Option<HashSet<i64>> = connection_ids
+        .filter(|ids| !ids.is_empty())
+        .map(|ids| ids.into_iter().collect());
+    if selected.as_ref().is_some_and(|ids| {
+        ids.len() > MAX_CONNECTION_PROFILE_COUNT || ids.iter().any(|id| *id <= 0)
+    }) {
+        return Err("Connection export selection is invalid or too large".to_string());
+    }
+
+    let connections = list_connections(state.clone()).await?;
+    let connections: Vec<_> = connections
+        .into_iter()
+        .filter(|connection| {
+            selected
+                .as_ref()
+                .map_or(true, |ids| ids.contains(&connection.id))
+        })
+        .collect();
+    if let Some(selected) = &selected {
+        if connections.len() != selected.len() {
+            return Err("One or more selected connections no longer exist".to_string());
+        }
+    }
+
+    let mut profiles = Vec::with_capacity(connections.len());
+    for connection in connections {
+        let vault_link_hints = VaultLinkHints {
+            credential_name: vault_item_name(
+                &state.db,
+                "credentials",
+                connection.credential_id.as_deref(),
+            )
+            .await,
+            tls_certificate_name: vault_item_name(
+                &state.db,
+                "tls_certificates",
+                connection.tls_certificate_id.as_deref(),
+            )
+            .await,
+            ssh_key_name: vault_item_name(&state.db, "ssh_keys", connection.ssh_key_id.as_deref())
+                .await,
+        };
+        profiles.push(SanitizedConnectionProfile {
+            name: connection.name,
+            db_type: connection.db_type,
+            host: connection.host,
+            port: connection.port,
+            database_name: connection.database_name,
+            ssl_mode: connection.ssl_mode,
+            ssh_enabled: connection.ssh_enabled,
+            ssh_host: connection.ssh_host,
+            ssh_port: connection.ssh_port,
+            ssh_username: connection.ssh_username,
+            ssh_host_key_policy: connection.ssh_host_key_policy,
+            ssh_auth_method: connection.ssh_auth_method,
+            environment: connection.environment,
+            read_only: connection.read_only,
+            connect_timeout_seconds: connection.connect_timeout_seconds,
+            query_timeout_seconds: connection.query_timeout_seconds,
+            query_row_limit: connection.query_row_limit,
+            query_result_limit_bytes: connection.query_result_limit_bytes,
+            idle_timeout_seconds: connection.idle_timeout_seconds,
+            ssh_timeout_seconds: connection.ssh_timeout_seconds,
+            cloud_provider: connection.cloud_provider,
+            vault_link_hints,
+        });
+    }
+
+    serde_json::to_string_pretty(&ConnectionProfileBundle {
+        format: "dbplus.connection-profiles".to_string(),
+        version: CONNECTION_PROFILE_BUNDLE_VERSION,
+        profiles,
+    })
+    .map_err(|_| "Failed to serialize connection profiles".to_string())
+}
+
+/// Import sanitized profiles. Relinking is opt-in and resolves only exact local
+/// vault display names; bundle data can never create or replace vault secrets.
+#[tauri::command]
+pub async fn import_connection_profiles(
+    state: State<'_, AppState>,
+    content: String,
+    relink_vault_items: bool,
+) -> Result<ConnectionProfileImportResult, String> {
+    if content.is_empty() || content.len() > MAX_CONNECTION_PROFILE_IMPORT_BYTES {
+        return Err("Connection profile bundle must be between 1 byte and 1 MiB".to_string());
+    }
+    let bundle: ConnectionProfileBundle = serde_json::from_str(&content)
+        .map_err(|_| "Connection profile bundle is invalid".to_string())?;
+    if bundle.format != "dbplus.connection-profiles"
+        || bundle.version != CONNECTION_PROFILE_BUNDLE_VERSION
+    {
+        return Err("Unsupported connection profile bundle format or version".to_string());
+    }
+    if bundle.profiles.is_empty() || bundle.profiles.len() > MAX_CONNECTION_PROFILE_COUNT {
+        return Err(
+            "Connection profile bundle must contain between 1 and 1000 profiles".to_string(),
+        );
+    }
+
+    let mut used_names: HashSet<String> = list_connections(state.clone())
+        .await?
+        .into_iter()
+        .map(|connection| connection.name.to_lowercase())
+        .collect();
+    let mut candidates = Vec::with_capacity(bundle.profiles.len());
+    let mut result = ConnectionProfileImportResult {
+        imported: 0,
+        relinked_credentials: 0,
+        relinked_tls_profiles: 0,
+        relinked_ssh_keys: 0,
+        needs_secret_relink: 0,
+    };
+
+    for profile in bundle.profiles {
+        for hint in [
+            profile.vault_link_hints.credential_name.as_deref(),
+            profile.vault_link_hints.tls_certificate_name.as_deref(),
+            profile.vault_link_hints.ssh_key_name.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if hint.is_empty() || hint.len() > 128 || hint.chars().any(char::is_control) {
+                return Err("Connection profile contains an invalid vault link hint".to_string());
+            }
+        }
+
+        let credential_id = if relink_vault_items {
+            vault_item_id(
+                &state.db,
+                "credentials",
+                profile.vault_link_hints.credential_name.as_deref(),
+            )
+            .await
+        } else {
+            None
+        };
+        let tls_certificate_id = if relink_vault_items {
+            vault_item_id(
+                &state.db,
+                "tls_certificates",
+                profile.vault_link_hints.tls_certificate_name.as_deref(),
+            )
+            .await
+        } else {
+            None
+        };
+        let ssh_key_id = if relink_vault_items {
+            vault_item_id(
+                &state.db,
+                "ssh_keys",
+                profile.vault_link_hints.ssh_key_name.as_deref(),
+            )
+            .await
+        } else {
+            None
+        };
+        result.relinked_credentials += usize::from(credential_id.is_some());
+        result.relinked_tls_profiles += usize::from(tls_certificate_id.is_some());
+        result.relinked_ssh_keys += usize::from(ssh_key_id.is_some());
+        let needs_relink = (profile.vault_link_hints.credential_name.is_some()
+            && credential_id.is_none())
+            || (profile.vault_link_hints.tls_certificate_name.is_some()
+                && tls_certificate_id.is_none())
+            || (profile.vault_link_hints.ssh_key_name.is_some() && ssh_key_id.is_none());
+        result.needs_secret_relink += usize::from(needs_relink);
+
+        let base_name = profile.name.trim();
+        let mut imported_name = base_name.to_string();
+        let mut suffix = 2;
+        while used_names.contains(&imported_name.to_lowercase()) {
+            imported_name = format!("{base_name} (imported {suffix})");
+            suffix += 1;
+        }
+        used_names.insert(imported_name.to_lowercase());
+
+        let ssh_enabled =
+            profile.ssh_enabled && (profile.ssh_auth_method == "agent" || ssh_key_id.is_some());
+        let candidate = Connection {
+            id: 0,
+            name: imported_name,
+            db_type: profile.db_type,
+            host: profile.host,
+            port: profile.port,
+            database_name: profile.database_name,
+            credential_id,
+            ssl_mode: profile.ssl_mode,
+            tls_certificate_id,
+            ssh_enabled,
+            ssh_host: profile.ssh_host,
+            ssh_port: profile.ssh_port,
+            ssh_username: profile.ssh_username,
+            ssh_key_id,
+            ssh_host_key_policy: profile.ssh_host_key_policy,
+            ssh_auth_method: profile.ssh_auth_method,
+            environment: profile.environment,
+            read_only: profile.read_only,
+            connect_timeout_seconds: profile.connect_timeout_seconds,
+            query_timeout_seconds: profile.query_timeout_seconds,
+            query_row_limit: profile.query_row_limit,
+            query_result_limit_bytes: profile.query_result_limit_bytes,
+            idle_timeout_seconds: profile.idle_timeout_seconds,
+            ssh_timeout_seconds: profile.ssh_timeout_seconds,
+            cloud_provider: profile.cloud_provider,
+            created_at: String::new(),
+        };
+        validate_connection_config_fields(&candidate)?;
+        candidates.push(candidate);
+    }
+
+    let mut transaction = state
+        .db
+        .begin()
+        .await
+        .map_err(|_| "Failed to start connection profile import".to_string())?;
+    for candidate in &candidates {
+        insert_connection_record(&mut *transaction, candidate).await?;
+        result.imported += 1;
+    }
+    transaction
+        .commit()
+        .await
+        .map_err(|_| "Failed to commit connection profile import".to_string())?;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1065,7 +1434,10 @@ pub async fn update_connection(
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_connection_config_fields, Connection};
+    use super::{
+        validate_connection_config_fields, Connection, ConnectionProfileBundle,
+        SanitizedConnectionProfile, VaultLinkHints, CONNECTION_PROFILE_BUNDLE_VERSION,
+    };
 
     fn valid_connection() -> Connection {
         Connection {
@@ -1119,5 +1491,67 @@ mod tests {
         connection.ssh_username = Some("deploy".into());
         connection.ssh_auth_method = "agent".into();
         assert!(validate_connection_config_fields(&connection).is_ok());
+    }
+
+    #[test]
+    fn sql_server_and_oracle_profiles_use_engine_specific_tls_rules() {
+        let mut connection = valid_connection();
+        connection.db_type = "mssql".into();
+        connection.port = 1433;
+        connection.ssl_mode = Some("required".into());
+        connection.cloud_provider = Some("azure".into());
+        assert!(validate_connection_config_fields(&connection).is_ok());
+
+        connection.db_type = "oracle".into();
+        connection.port = 1521;
+        connection.database_name = Some("FREEPDB1".into());
+        connection.cloud_provider = Some("oracle-cloud".into());
+        assert!(validate_connection_config_fields(&connection).is_ok());
+        connection.database_name = None;
+        assert!(validate_connection_config_fields(&connection).is_err());
+    }
+
+    #[test]
+    fn sanitized_profile_schema_rejects_secret_fields() {
+        let profile = SanitizedConnectionProfile {
+            name: "Imported".into(),
+            db_type: "postgres".into(),
+            host: "db.example.com".into(),
+            port: 5432,
+            database_name: Some("app".into()),
+            ssl_mode: Some("verify-full".into()),
+            ssh_enabled: false,
+            ssh_host: None,
+            ssh_port: None,
+            ssh_username: None,
+            ssh_host_key_policy: Some("strict".into()),
+            ssh_auth_method: "key".into(),
+            environment: "development".into(),
+            read_only: true,
+            connect_timeout_seconds: 15,
+            query_timeout_seconds: 120,
+            query_row_limit: 10_000,
+            query_result_limit_bytes: 10 * 1024 * 1024,
+            idle_timeout_seconds: 600,
+            ssh_timeout_seconds: 10,
+            cloud_provider: None,
+            vault_link_hints: VaultLinkHints {
+                credential_name: Some("Local login".into()),
+                tls_certificate_name: None,
+                ssh_key_name: None,
+            },
+        };
+        let bundle = ConnectionProfileBundle {
+            format: "dbplus.connection-profiles".into(),
+            version: CONNECTION_PROFILE_BUNDLE_VERSION,
+            profiles: vec![profile],
+        };
+        let serialized = serde_json::to_string(&bundle).unwrap();
+        assert!(!serialized.contains("credential_id"));
+        assert!(!serialized.contains("password"));
+
+        let mut value: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+        value["profiles"][0]["password"] = serde_json::Value::String("must-not-import".into());
+        assert!(serde_json::from_value::<ConnectionProfileBundle>(value).is_err());
     }
 }

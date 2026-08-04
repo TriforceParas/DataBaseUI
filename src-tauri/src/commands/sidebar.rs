@@ -92,6 +92,38 @@ pub async fn get_sidebar_view(
                       vec![]
                   }
              }
+        },
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let tables = match client
+                .simple_query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")
+                .await
+            {
+                Ok(stream) => match stream.into_first_result().await {
+                    Ok(rows) => rows
+                        .iter()
+                        .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                        .collect(),
+                    Err(_) => vec![],
+                },
+                Err(_) => vec![],
+            };
+            tables
+        },
+        PoolWrapper::Oracle(connection) => {
+            let connection = connection.clone();
+            tokio::task::spawn_blocking(move || {
+                let connection = connection
+                    .lock()
+                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                let rows = connection
+                    .query_as::<String>("SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME", &[])
+                    .map_err(|_| "Failed to fetch Oracle tables".to_string())?;
+                rows.map(|row| row.map_err(|_| "Failed to read an Oracle table name".to_string()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .map_err(|_| "Oracle table discovery worker failed".to_string())??
         }
     };
 
@@ -146,6 +178,24 @@ pub async fn get_sidebar_view(
             // For SQLite, the "database" is the file name itself (host)
             vec![host.clone()]
         }
+        PoolWrapper::Mssql(client) => {
+            let mut client = client.lock().await;
+            let databases = match client
+                .simple_query("SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name")
+                .await
+            {
+                Ok(stream) => match stream.into_first_result().await {
+                    Ok(rows) => rows
+                        .iter()
+                        .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
+                        .collect(),
+                    Err(_) => vec![],
+                },
+                Err(_) => vec![],
+            };
+            databases
+        }
+        PoolWrapper::Oracle(_) => effective_db_name.clone().into_iter().collect(),
     };
 
     // 6. Fetch Tags & TableTags

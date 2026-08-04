@@ -8,6 +8,7 @@ import {
     type PendingChange,
     type PaginationState,
     type ColumnSchema,
+    type DbType,
 } from '../../types/index';
 import { FilterModal } from '../modals/FilterModal';
 import { countEnabledConditions } from '../../features/filters/filterModel';
@@ -28,7 +29,7 @@ interface TableTabViewProps {
     // Filter State
     filters: FilterGroup;
     onFiltersChange: (filters: FilterGroup) => void;
-    dbType: 'postgres' | 'mysql' | 'sqlite';
+    dbType: DbType;
 
     // Actions
     onInsertRow: () => void;

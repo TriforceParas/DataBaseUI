@@ -25,6 +25,7 @@ import {
 } from '../hooks';
 import { ErrorSummaryModal } from './modals/ErrorSummaryModal';
 import { WorkspaceProviders, type WorkspaceContextValue } from '../features/workspace/WorkspaceContext';
+import { supportsEngineCapability, type EngineCapability } from '../features/connections/engineCapabilities';
 
 interface MainInterfaceProps {
     connection: Connection;
@@ -95,17 +96,25 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
     const [showEditWindow, setShowEditWindow] = useState(false);
 
     const { toasts, addToast, dismissToast } = useToast();
-    const guardWrite = <T extends (...args: never[]) => unknown>(action: T): T =>
-        connection.read_only
-            ? (((..._args: Parameters<T>) => {
-                  addToast(
-                      'Read-only connection',
-                      'DB+ blocked this write before it reached the database.',
-                      undefined,
-                      'info'
-                  );
-              }) as T)
-            : action;
+    const guardWrite = <T extends (...args: never[]) => unknown>(
+        action: T,
+        capability: Extract<EngineCapability, 'gridWrite' | 'schemaWrite'> = 'gridWrite'
+    ): T => {
+        if (!connection.read_only && supportsEngineCapability(connection.db_type, capability)) {
+            return action;
+        }
+        return ((..._args: Parameters<T>) => {
+            const isReadOnly = connection.read_only;
+            addToast(
+                isReadOnly ? 'Read-only connection' : 'Action unavailable',
+                isReadOnly
+                    ? 'DB+ blocked this write before it reached the database.'
+                    : `${capability === 'schemaWrite' ? 'Schema changes' : 'Grid editing'} are not yet supported for this database engine. You can still browse data and use the SQL editor.`,
+                undefined,
+                'info'
+            );
+        }) as T;
+    };
 
     const registry = useDatabaseRegistry(connection, sessionId);
     const { tables, savedConnections, tags, tableTags, refreshTrigger, fetchTables } = registry;
@@ -706,7 +715,7 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             closeTab,
             pinTab,
             handleDragEnd,
-            handleAddTableTab: guardWrite(() => handleAddTableTab(currentDbName)),
+            handleAddTableTab: guardWrite(() => handleAddTableTab(currentDbName), 'schemaWrite'),
             handleAddQuery,
             handleOpenLogs,
             handleOpenEditWindow: guardWrite(handleOpenInsertSidebar),
@@ -714,10 +723,10 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             onRefresh: handleRefresh,
             onTableClick: handleTableClick,
             onGetTableSchema: handleGetTableSchema,
-            onEditTableSchema: guardWrite(handleEditTableSchema),
-            onDuplicateTable: guardWrite(handleDuplicateTable),
-            onTruncateTable: guardWrite(handleTruncateTable),
-            onDropTable: guardWrite(handleDropTable),
+            onEditTableSchema: guardWrite(handleEditTableSchema, 'schemaWrite'),
+            onDuplicateTable: guardWrite(handleDuplicateTable, 'schemaWrite'),
+            onTruncateTable: guardWrite(handleTruncateTable, 'schemaWrite'),
+            onDropTable: guardWrite(handleDropTable, 'schemaWrite'),
             savedQueries,
             savedFunctions,
             onQueryClick: handleOpenSavedQuery,
@@ -792,10 +801,10 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             cancelActiveChangeOperation,
             tableConfirmModal,
             setTableConfirmModal,
-            confirmTableOperation: guardWrite(confirmTableOperation),
+            confirmTableOperation: guardWrite(confirmTableOperation, 'schemaWrite'),
             duplicateTableModal,
             setDuplicateTableModal,
-            confirmDuplicateTable: guardWrite(confirmDuplicateTable),
+            confirmDuplicateTable: guardWrite(confirmDuplicateTable, 'schemaWrite'),
             saveModal,
             setSaveModal,
             saveQuery: handleSaveQuery,

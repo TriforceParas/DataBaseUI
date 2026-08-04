@@ -1,10 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
-import { BiLogoPostgresql } from 'react-icons/bi';
-import { DiMysql } from 'react-icons/di';
-import { SiSqlite } from 'react-icons/si';
 import { CiFloppyDisk } from 'react-icons/ci';
 import { IoFlaskOutline } from 'react-icons/io5';
 import { RiFolderOpenLine, RiShieldCheckLine } from 'react-icons/ri';
@@ -18,7 +16,10 @@ import {
     type TlsCertificate,
 } from '../../types';
 import { openErrorWindow, openVaultWindow } from '../../utils/windowManager';
+import { DatabaseIcon } from '../common';
+import { getEngineDefinition, supportsEngineCapability } from '../../features/connections/engineCapabilities';
 import * as api from '../../api';
+import styles from '../../styles/ConnectionWindow.module.css';
 
 type CloudPreset = {
     id: string;
@@ -112,6 +113,42 @@ const CLOUD_PRESETS: CloudPreset[] = [
         sslMode: 'verify_identity',
         hint: 'Use the generated PlanetScale host and a dedicated vaulted credential.',
     },
+    {
+        id: 'aws-rds:mssql',
+        provider: 'aws-rds',
+        label: 'AWS RDS · SQL Server',
+        dbType: 'mssql',
+        port: 1433,
+        sslMode: 'required',
+        hint: 'Use the RDS endpoint and keep certificate verification enabled.',
+    },
+    {
+        id: 'azure:mssql',
+        provider: 'azure',
+        label: 'Azure SQL Database',
+        dbType: 'mssql',
+        port: 1433,
+        sslMode: 'required',
+        hint: 'Use the complete *.database.windows.net server name and the target database.',
+    },
+    {
+        id: 'aws-rds:oracle',
+        provider: 'aws-rds',
+        label: 'AWS RDS · Oracle',
+        dbType: 'oracle',
+        port: 1521,
+        sslMode: 'required',
+        hint: 'Enter the RDS Oracle service name and configure Oracle Net TLS in the installed client.',
+    },
+    {
+        id: 'oracle-cloud:oracle',
+        provider: 'oracle-cloud',
+        label: 'Oracle Cloud Database',
+        dbType: 'oracle',
+        port: 1521,
+        sslMode: 'required',
+        hint: 'Enter the service name from the OCI connection details; wallet authentication remains a follow-up.',
+    },
 ];
 
 const inputStyle: React.CSSProperties = {
@@ -153,6 +190,166 @@ const Field = ({ label, children }: { label: string; children: React.ReactNode }
         {children}
     </label>
 );
+
+interface SelectOption {
+    value: string;
+    label: string;
+    disabled?: boolean;
+}
+
+interface ThemedSelectProps {
+    value: string;
+    options: SelectOption[];
+    onChange: (value: string) => void;
+    ariaLabel: string;
+    disabled?: boolean;
+}
+
+const ThemedSelect = ({ value, options, onChange, ariaLabel, disabled = false }: ThemedSelectProps) => {
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
+    const [open, setOpen] = useState(false);
+    const [activeIndex, setActiveIndex] = useState(0);
+    const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
+    const selectedIndex = options.findIndex((option) => option.value === value);
+    const selectedOption = options[selectedIndex] ?? options[0];
+
+    const updateMenuPosition = useCallback(() => {
+        const trigger = triggerRef.current;
+        if (!trigger) return;
+        const rect = trigger.getBoundingClientRect();
+        const viewportPadding = 8;
+        const estimatedHeight = Math.min(260, options.length * 42 + 10);
+        const spaceBelow = window.innerHeight - rect.bottom - viewportPadding;
+        const openAbove = spaceBelow < estimatedHeight && rect.top > spaceBelow;
+        const top = openAbove
+            ? Math.max(viewportPadding, rect.top - estimatedHeight - 4)
+            : Math.min(rect.bottom + 4, window.innerHeight - viewportPadding);
+        const width = Math.min(rect.width, window.innerWidth - viewportPadding * 2);
+        const left = Math.min(
+            Math.max(viewportPadding, rect.left),
+            Math.max(viewportPadding, window.innerWidth - width - viewportPadding)
+        );
+        setMenuStyle({ top, left, width, maxHeight: estimatedHeight });
+    }, [options.length]);
+
+    useEffect(() => {
+        if (!open) return;
+        updateMenuPosition();
+        const handleOutsidePointer = (event: PointerEvent) => {
+            const target = event.target as Node;
+            if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
+                setOpen(false);
+            }
+        };
+        const handleLayoutChange = () => updateMenuPosition();
+        document.addEventListener('pointerdown', handleOutsidePointer);
+        window.addEventListener('resize', handleLayoutChange);
+        window.addEventListener('scroll', handleLayoutChange, true);
+        return () => {
+            document.removeEventListener('pointerdown', handleOutsidePointer);
+            window.removeEventListener('resize', handleLayoutChange);
+            window.removeEventListener('scroll', handleLayoutChange, true);
+        };
+    }, [open, updateMenuPosition]);
+
+    useEffect(() => {
+        if (open) setActiveIndex(Math.max(0, selectedIndex));
+    }, [open, selectedIndex]);
+
+    const moveActive = (direction: 1 | -1) => {
+        if (options.length === 0) return;
+        let next = activeIndex;
+        for (let attempts = 0; attempts < options.length; attempts += 1) {
+            next = (next + direction + options.length) % options.length;
+            if (!options[next]?.disabled) {
+                setActiveIndex(next);
+                return;
+            }
+        }
+    };
+
+    const selectOption = (option: SelectOption) => {
+        if (option.disabled) return;
+        onChange(option.value);
+        setOpen(false);
+        triggerRef.current?.focus();
+    };
+
+    const menu = open
+        ? createPortal(
+              <div
+                  ref={menuRef}
+                  id={`${ariaLabel.replace(/\s+/g, '-').toLowerCase()}-options`}
+                  className={styles.selectMenu}
+                  style={menuStyle}
+                  role="listbox"
+                  aria-label={`${ariaLabel} options`}
+              >
+                  {options.map((option, index) => {
+                      const selected = option.value === value;
+                      return (
+                          <button
+                              key={option.value}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              disabled={option.disabled}
+                              className={`${styles.selectOption} ${index === activeIndex ? styles.selectOptionActive : ''} ${selected ? styles.selectOptionSelected : ''}`}
+                              onMouseEnter={() => setActiveIndex(index)}
+                              onClick={() => selectOption(option)}
+                          >
+                              <span className={styles.selectOptionLabel}>{option.label}</span>
+                              {selected && <span className={styles.selectOptionCheck}>✓</span>}
+                          </button>
+                      );
+                  })}
+              </div>,
+              document.body
+          )
+        : null;
+
+    return (
+        <div className={styles.selectRoot}>
+            <button
+                ref={triggerRef}
+                type="button"
+                role="combobox"
+                aria-label={ariaLabel}
+                aria-expanded={open}
+                aria-haspopup="listbox"
+                aria-controls={`${ariaLabel.replace(/\s+/g, '-').toLowerCase()}-options`}
+                disabled={disabled}
+                className={`${styles.selectTrigger} ${disabled ? styles.selectTriggerDisabled : ''}`}
+                onClick={() => {
+                    if (!disabled) setOpen((current) => !current);
+                }}
+                onKeyDown={(event) => {
+                    if (disabled) return;
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        if (!open) setOpen(true);
+                        else moveActive(event.key === 'ArrowDown' ? 1 : -1);
+                    } else if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (open && options[activeIndex]) selectOption(options[activeIndex]);
+                        else setOpen(true);
+                    } else if (event.key === 'Escape') {
+                        setOpen(false);
+                    } else if (event.key === 'Tab') {
+                        setOpen(false);
+                    }
+                }}
+            >
+                <span className={styles.selectValue}>{selectedOption?.label ?? 'Select an option'}</span>
+                <span className={`${styles.selectChevron} ${open ? styles.selectChevronOpen : ''}`} aria-hidden="true">
+                    ▾
+                </span>
+            </button>
+            {menu}
+        </div>
+    );
+};
 
 const boundedNumber = (raw: string, min: number, max: number, setter: (value: number) => void) => {
     if (!/^\d*$/.test(raw)) return;
@@ -199,25 +396,8 @@ export const ConnectionWindow: React.FC = () => {
     const [isSaving, setIsSaving] = useState(false);
     const [testSuccess, setTestSuccess] = useState<boolean | null>(null);
 
-    const tlsModes = useMemo(
-        () =>
-            dbType === 'postgres'
-                ? [
-                      ['disable', 'Disabled'],
-                      ['prefer', 'Prefer encrypted'],
-                      ['require', 'Require encryption'],
-                      ['verify-ca', 'Verify certificate authority'],
-                      ['verify-full', 'Verify CA + hostname'],
-                  ]
-                : [
-                      ['disabled', 'Disabled'],
-                      ['preferred', 'Prefer encrypted'],
-                      ['required', 'Require encryption'],
-                      ['verify_ca', 'Verify certificate authority'],
-                      ['verify_identity', 'Verify CA + hostname'],
-                  ],
-        [dbType]
-    );
+    const engine = getEngineDefinition(dbType);
+    const tlsModes = engine.tlsModes;
 
     const refreshVaultItems = useCallback(async () => {
         const [credentialItems, keyItems, tlsItems] = await Promise.all([
@@ -254,7 +434,7 @@ export const ConnectionWindow: React.FC = () => {
                 setPort(connection.port);
                 setDatabaseName(connection.database_name ?? '');
                 setCredentialId(connection.credential_id ?? '');
-                setSslMode(connection.ssl_mode ?? (connection.db_type === 'postgres' ? 'prefer' : 'preferred'));
+                setSslMode(connection.ssl_mode ?? getEngineDefinition(connection.db_type).tlsModes[0]?.value ?? '');
                 setTlsCertificateId(connection.tls_certificate_id ?? '');
                 setSshEnabled(Boolean(connection.ssh_enabled));
                 setSshHost(connection.ssh_host ?? '');
@@ -288,13 +468,16 @@ export const ConnectionWindow: React.FC = () => {
     };
 
     const changeDatabaseType = (type: DbType) => {
+        const nextEngine = getEngineDefinition(type);
         setDbType(type);
         setCloudPresetId('');
         setCloudProvider(undefined);
-        setPort(type === 'postgres' ? 5432 : type === 'mysql' ? 3306 : 0);
-        setSslMode(type === 'postgres' ? 'prefer' : type === 'mysql' ? 'preferred' : '');
-        if (type === 'sqlite') {
+        setPort(nextEngine.defaultPort);
+        setSslMode(nextEngine.tlsModes[0]?.value ?? '');
+        if (!nextEngine.capabilities.tlsCertificates) {
             setTlsCertificateId('');
+        }
+        if (!nextEngine.capabilities.sshTunnel) {
             setSshEnabled(false);
         }
         resetStatus();
@@ -427,57 +610,74 @@ export const ConnectionWindow: React.FC = () => {
 
             <main style={{ flex: 1, overflowY: 'auto', padding: '1.25rem 1.5rem' }}>
                 <Section title="Target and safety">
-                    <div style={{ display: 'flex', gap: 8, marginBottom: '0.9rem' }}>
-                        {(['mysql', 'postgres', 'sqlite'] as DbType[]).map((type) => (
-                            <button
-                                key={type}
-                                type="button"
-                                onClick={() => changeDatabaseType(type)}
-                                style={{
-                                    flex: 1,
-                                    border: `2px solid ${dbType === type ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                                    borderRadius: 8,
-                                    background:
-                                        dbType === type
-                                            ? 'color-mix(in srgb, var(--accent-primary) 12%, transparent)'
-                                            : 'var(--bg-tertiary)',
-                                    color: 'var(--text-primary)',
-                                    padding: 10,
-                                    cursor: 'pointer',
-                                }}
-                            >
-                                {type === 'mysql' ? (
-                                    <DiMysql size={28} />
-                                ) : type === 'postgres' ? (
-                                    <BiLogoPostgresql size={28} />
-                                ) : (
-                                    <SiSqlite size={25} />
-                                )}
-                                <div style={{ fontSize: '0.75rem', marginTop: 3 }}>
-                                    {type === 'postgres' ? 'PostgreSQL' : type === 'mysql' ? 'MySQL' : 'SQLite'}
-                                </div>
-                            </button>
-                        ))}
+                    <div
+                        style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+                            gap: 8,
+                            marginBottom: '0.9rem',
+                        }}
+                    >
+                        {(Object.keys({ mysql: 1, postgres: 1, sqlite: 1, mssql: 1, oracle: 1 }) as DbType[]).map(
+                            (type) => (
+                                <button
+                                    key={type}
+                                    type="button"
+                                    onClick={() => changeDatabaseType(type)}
+                                    style={{
+                                        flex: 1,
+                                        border: `2px solid ${dbType === type ? 'var(--accent-primary)' : 'var(--border-color)'}`,
+                                        borderRadius: 8,
+                                        background:
+                                            dbType === type
+                                                ? 'color-mix(in srgb, var(--accent-primary) 12%, transparent)'
+                                                : 'var(--bg-tertiary)',
+                                        color: 'var(--text-primary)',
+                                        padding: 10,
+                                        cursor: 'pointer',
+                                    }}
+                                >
+                                    <DatabaseIcon dbType={type} size={27} />
+                                    <div style={{ fontSize: '0.75rem', marginTop: 3 }}>
+                                        {getEngineDefinition(type).shortLabel}
+                                    </div>
+                                </button>
+                            )
+                        )}
                     </div>
                     {dbType !== 'sqlite' && (
                         <Field label="Cloud preset (optional)">
-                            <select
-                                style={inputStyle}
+                            <ThemedSelect
                                 value={cloudPresetId}
-                                onChange={(event) => applyCloudPreset(event.target.value)}
-                            >
-                                <option value="">Custom / self-hosted</option>
-                                {CLOUD_PRESETS.map((preset) => (
-                                    <option key={preset.id} value={preset.id}>
-                                        {preset.label}
-                                    </option>
-                                ))}
-                            </select>
+                                ariaLabel="Cloud preset"
+                                onChange={applyCloudPreset}
+                                options={[
+                                    { value: '', label: 'Custom / self-hosted' },
+                                    ...CLOUD_PRESETS.filter((preset) => preset.dbType === dbType).map((preset) => ({
+                                        value: preset.id,
+                                        label: preset.label,
+                                    })),
+                                ]}
+                            />
                         </Field>
                     )}
                     {presetHint && (
                         <div style={{ marginTop: 7, color: 'var(--text-tertiary)', fontSize: '0.76rem' }}>
                             {presetHint}
+                        </div>
+                    )}
+                    {engine.runtimeRequirement && (
+                        <div
+                            style={{
+                                marginTop: 8,
+                                padding: '0.65rem 0.75rem',
+                                borderRadius: 6,
+                                background: 'color-mix(in srgb, var(--accent-primary) 10%, transparent)',
+                                color: 'var(--text-secondary)',
+                                fontSize: '0.76rem',
+                            }}
+                        >
+                            <strong>{engine.shortLabel} runtime:</strong> {engine.runtimeRequirement}
                         </div>
                     )}
                     <div style={{ display: 'flex', gap: 12, marginTop: '0.9rem' }}>
@@ -494,19 +694,20 @@ export const ConnectionWindow: React.FC = () => {
                             />
                         </Field>
                         <Field label="Environment">
-                            <select
-                                style={inputStyle}
+                            <ThemedSelect
                                 value={environment}
-                                onChange={(event) => {
-                                    setEnvironment(event.target.value as ConnectionEnvironment);
+                                ariaLabel="Environment"
+                                options={[
+                                    { value: 'development', label: 'Development' },
+                                    { value: 'test', label: 'Test' },
+                                    { value: 'staging', label: 'Staging' },
+                                    { value: 'production', label: 'Production' },
+                                ]}
+                                onChange={(nextValue) => {
+                                    setEnvironment(nextValue as ConnectionEnvironment);
                                     resetStatus();
                                 }}
-                            >
-                                <option value="development">Development</option>
-                                <option value="test">Test</option>
-                                <option value="staging">Staging</option>
-                                <option value="production">Production</option>
-                            </select>
+                            />
                         </Field>
                     </div>
                     <label
@@ -602,7 +803,9 @@ export const ConnectionWindow: React.FC = () => {
                                 </Field>
                             </div>
                             <div style={{ marginTop: '0.85rem' }}>
-                                <Field label="Database name (optional)">
+                                <Field
+                                    label={`${engine.databaseFieldLabel}${dbType === 'oracle' ? '' : ' (optional)'}`}
+                                >
                                     <input
                                         style={inputStyle}
                                         value={databaseName}
@@ -611,6 +814,7 @@ export const ConnectionWindow: React.FC = () => {
                                             setDatabaseName(event.target.value);
                                             resetStatus();
                                         }}
+                                        placeholder={engine.databasePlaceholder}
                                     />
                                 </Field>
                             </div>
@@ -622,59 +826,59 @@ export const ConnectionWindow: React.FC = () => {
                     <Section title="Authentication and TLS">
                         <div style={{ display: 'flex', gap: 12 }}>
                             <Field label="Database credential">
-                                <select
-                                    style={inputStyle}
+                                <ThemedSelect
                                     value={credentialId}
-                                    onChange={(event) => {
-                                        setCredentialId(event.target.value);
+                                    ariaLabel="Database credential"
+                                    options={[
+                                        { value: '', label: 'Prompt when connecting' },
+                                        ...credentials.map((credential) => ({
+                                            value: credential.id,
+                                            label: `${credential.name} · ${credential.username}`,
+                                        })),
+                                    ]}
+                                    onChange={(nextValue) => {
+                                        setCredentialId(nextValue);
                                         resetStatus();
                                     }}
-                                >
-                                    <option value="">Prompt when connecting</option>
-                                    {credentials.map((credential) => (
-                                        <option key={credential.id} value={credential.id}>
-                                            {credential.name} · {credential.username}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </Field>
                             <Field label="TLS verification">
-                                <select
-                                    style={inputStyle}
+                                <ThemedSelect
                                     value={sslMode}
-                                    onChange={(event) => {
-                                        setSslMode(event.target.value);
+                                    ariaLabel="TLS verification"
+                                    options={tlsModes.map((mode) => ({ value: mode.value, label: mode.label }))}
+                                    onChange={(nextValue) => {
+                                        setSslMode(nextValue);
                                         setCloudProvider(undefined);
                                         setCloudPresetId('');
                                         resetStatus();
                                     }}
-                                >
-                                    {tlsModes.map(([value, label]) => (
-                                        <option key={value} value={value}>
-                                            {label}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </Field>
                         </div>
                         <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
                             <Field label="TLS certificate profile (optional)">
-                                <select
-                                    style={inputStyle}
+                                <ThemedSelect
                                     value={tlsCertificateId}
-                                    onChange={(event) => {
-                                        setTlsCertificateId(event.target.value);
+                                    disabled={!supportsEngineCapability(dbType, 'tlsCertificates')}
+                                    ariaLabel="TLS certificate profile"
+                                    options={[
+                                        {
+                                            value: '',
+                                            label: supportsEngineCapability(dbType, 'tlsCertificates')
+                                                ? 'System trust store / no client certificate'
+                                                : 'Use the engine/system trust configuration',
+                                        },
+                                        ...tlsCertificates.map((profile) => ({
+                                            value: profile.id,
+                                            label: `${profile.name}${profile.has_client_key ? ' · mTLS' : ''}`,
+                                        })),
+                                    ]}
+                                    onChange={(nextValue) => {
+                                        setTlsCertificateId(nextValue);
                                         resetStatus();
                                     }}
-                                >
-                                    <option value="">System trust store / no client certificate</option>
-                                    {tlsCertificates.map((profile) => (
-                                        <option key={profile.id} value={profile.id}>
-                                            {profile.name}
-                                            {profile.has_client_key ? ' · mTLS' : ''}
-                                        </option>
-                                    ))}
-                                </select>
+                                />
                             </Field>
                             <button
                                 type="button"
@@ -740,50 +944,51 @@ export const ConnectionWindow: React.FC = () => {
                                 </div>
                                 <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
                                     <Field label="Authentication">
-                                        <select
-                                            style={inputStyle}
+                                        <ThemedSelect
                                             value={sshAuthMethod}
-                                            onChange={(event) => {
-                                                setSshAuthMethod(event.target.value as SshAuthMethod);
+                                            ariaLabel="SSH authentication"
+                                            options={[
+                                                { value: 'key', label: 'Vaulted private key' },
+                                                { value: 'agent', label: 'ssh-agent / Pageant' },
+                                            ]}
+                                            onChange={(nextValue) => {
+                                                setSshAuthMethod(nextValue as SshAuthMethod);
                                                 resetStatus();
                                             }}
-                                        >
-                                            <option value="key">Vaulted private key</option>
-                                            <option value="agent">ssh-agent / Pageant</option>
-                                        </select>
+                                        />
                                     </Field>
                                     {sshAuthMethod === 'key' && (
                                         <Field label="Private key">
-                                            <select
-                                                style={inputStyle}
+                                            <ThemedSelect
                                                 value={sshKeyId}
-                                                onChange={(event) => {
-                                                    setSshKeyId(event.target.value);
+                                                ariaLabel="SSH private key"
+                                                options={[
+                                                    { value: '', label: 'Select a vaulted key' },
+                                                    ...sshKeys.map((key) => ({
+                                                        value: key.id,
+                                                        label: `${key.name}${key.is_encrypted ? ' · encrypted' : ''}`,
+                                                    })),
+                                                ]}
+                                                onChange={(nextValue) => {
+                                                    setSshKeyId(nextValue);
                                                     resetStatus();
                                                 }}
-                                            >
-                                                <option value="">Select a vaulted key</option>
-                                                {sshKeys.map((key) => (
-                                                    <option key={key.id} value={key.id}>
-                                                        {key.name}
-                                                        {key.is_encrypted ? ' · encrypted' : ''}
-                                                    </option>
-                                                ))}
-                                            </select>
+                                            />
                                         </Field>
                                     )}
                                     <Field label="Host-key policy">
-                                        <select
-                                            style={inputStyle}
+                                        <ThemedSelect
                                             value={sshHostKeyPolicy}
-                                            onChange={(event) => {
-                                                setSshHostKeyPolicy(event.target.value as 'strict' | 'accept-new');
+                                            ariaLabel="SSH host-key policy"
+                                            options={[
+                                                { value: 'strict', label: 'Strict (recommended)' },
+                                                { value: 'accept-new', label: 'Trust first use; reject changes' },
+                                            ]}
+                                            onChange={(nextValue) => {
+                                                setSshHostKeyPolicy(nextValue as 'strict' | 'accept-new');
                                                 resetStatus();
                                             }}
-                                        >
-                                            <option value="strict">Strict (recommended)</option>
-                                            <option value="accept-new">Trust first use; reject changes</option>
-                                        </select>
+                                        />
                                     </Field>
                                 </div>
                                 <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: 8 }}>

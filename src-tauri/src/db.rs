@@ -17,18 +17,41 @@ use std::sync::Arc;
 use std::sync::RwLock;
 use tokio::process::Child;
 use tokio::sync::Mutex;
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
 use zeroize::Zeroizing;
 
-#[derive(Clone, Debug)]
+type SqlServerClient = tiberius::Client<Compat<tokio::net::TcpStream>>;
+
+#[derive(Clone)]
 pub enum PoolWrapper {
     Mysql(Pool<MySql>),
     Postgres(Pool<Postgres>),
     Sqlite(Pool<Sqlite>),
+    Mssql(Arc<Mutex<SqlServerClient>>),
+    Oracle(Arc<std::sync::Mutex<oracle::Connection>>),
 }
 
 impl PoolWrapper {
+    pub fn engine_name(&self) -> &'static str {
+        match self {
+            PoolWrapper::Mysql(_) => "mysql",
+            PoolWrapper::Postgres(_) => "postgres",
+            PoolWrapper::Sqlite(_) => "sqlite",
+            PoolWrapper::Mssql(_) => "mssql",
+            PoolWrapper::Oracle(_) => "oracle",
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn new(
-        connection_string: &str,
+        connection_string: Option<&str>,
+        db_type: &str,
+        host: &str,
+        port: i32,
+        database_name: Option<&str>,
+        username: Option<&str>,
+        password: Option<&str>,
+        ssl_mode: Option<&str>,
         tls: &TlsMaterial,
         connect_timeout_seconds: u64,
         idle_timeout_seconds: u64,
@@ -36,7 +59,78 @@ impl PoolWrapper {
     ) -> Result<Self, String> {
         let connect_timeout = Duration::from_secs(connect_timeout_seconds);
         let idle_timeout = Duration::from_secs(idle_timeout_seconds);
-        if connection_string.starts_with("mysql") {
+        if db_type == "mssql" {
+            let username =
+                username.ok_or_else(|| "SQL Server requires a database username".to_string())?;
+            let password =
+                password.ok_or_else(|| "SQL Server requires a database password".to_string())?;
+            let mut config = tiberius::Config::new();
+            config.host(host);
+            config.port(port as u16);
+            if let Some(database_name) = database_name.filter(|value| !value.is_empty()) {
+                config.database(database_name);
+            }
+            config.authentication(tiberius::AuthMethod::sql_server(username, password));
+            config.encryption(tiberius::EncryptionLevel::Required);
+            if ssl_mode == Some("trust-server-certificate") {
+                config.trust_cert();
+            }
+            let tcp = tokio::time::timeout(
+                connect_timeout,
+                tokio::net::TcpStream::connect(config.get_addr()),
+            )
+            .await
+            .map_err(|_| {
+                format!("SQL Server connection timed out after {connect_timeout_seconds} seconds")
+            })?
+            .map_err(|_| "SQL Server network connection failed".to_string())?;
+            tcp.set_nodelay(true)
+                .map_err(|_| "Failed to configure the SQL Server network connection".to_string())?;
+            let client = tokio::time::timeout(
+                connect_timeout,
+                tiberius::Client::connect(config, tcp.compat_write()),
+            )
+            .await
+            .map_err(|_| {
+                format!("SQL Server login timed out after {connect_timeout_seconds} seconds")
+            })?
+            .map_err(|_| "SQL Server authentication or TLS negotiation failed".to_string())?;
+            Ok(PoolWrapper::Mssql(Arc::new(Mutex::new(client))))
+        } else if db_type == "oracle" {
+            let username =
+                username.ok_or_else(|| "Oracle requires a database username".to_string())?;
+            let password =
+                password.ok_or_else(|| "Oracle requires a database password".to_string())?;
+            let service_name = database_name
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "Oracle requires a service name".to_string())?;
+            let protocol = if ssl_mode == Some("required") {
+                "tcps"
+            } else {
+                "tcp"
+            };
+            let connect_string = format!("{protocol}://{host}:{port}/{service_name}");
+            let username = Zeroizing::new(username.to_string());
+            let password = Zeroizing::new(password.to_string());
+            let task = tokio::task::spawn_blocking(move || {
+                oracle::Connection::connect(username.as_str(), password.as_str(), connect_string)
+                    .map_err(|_| {
+                        "Oracle authentication, client initialization, or TLS negotiation failed"
+                            .to_string()
+                    })
+            });
+            let connection = tokio::time::timeout(connect_timeout, task)
+                .await
+                .map_err(|_| {
+                    format!("Oracle connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|_| "Oracle connection worker failed".to_string())??;
+            Ok(PoolWrapper::Oracle(Arc::new(std::sync::Mutex::new(
+                connection,
+            ))))
+        } else if connection_string.is_some_and(|value| value.starts_with("mysql")) {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing MySQL connection configuration".to_string())?;
             let mut options = MySqlConnectOptions::from_str(connection_string)
                 .map_err(|_| "Invalid MySQL connection configuration".to_string())?;
             if let Some(ca) = &tls.ca_certificate {
@@ -69,7 +163,9 @@ impl PoolWrapper {
                 })?
                 .map_err(|error| format!("MySQL connection failed: {error}"))?;
             Ok(PoolWrapper::Mysql(pool))
-        } else if connection_string.starts_with("postgres") {
+        } else if connection_string.is_some_and(|value| value.starts_with("postgres")) {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing PostgreSQL connection configuration".to_string())?;
             let mut options = PgConnectOptions::from_str(connection_string)
                 .map_err(|_| "Invalid PostgreSQL connection configuration".to_string())?;
             if let Some(ca) = &tls.ca_certificate {
@@ -105,6 +201,8 @@ impl PoolWrapper {
                 .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
             Ok(PoolWrapper::Postgres(pool))
         } else {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing SQLite connection configuration".to_string())?;
             let options = SqliteConnectOptions::from_str(connection_string)
                 .map_err(|_| "Invalid SQLite connection configuration".to_string())?;
             let pool_options = SqlitePoolOptions::new()
@@ -142,6 +240,36 @@ impl PoolWrapper {
                 PoolWrapper::Sqlite(pool) => {
                     sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
                 }
+                PoolWrapper::Mssql(client) => {
+                    let mut client = client.lock().await;
+                    let result = client
+                        .simple_query("SELECT 1")
+                        .await
+                        .map_err(|_| {
+                            sqlx::Error::Protocol("SQL Server health check failed".into())
+                        })?
+                        .into_results()
+                        .await
+                        .map(|_| ())
+                        .map_err(|_| {
+                            sqlx::Error::Protocol("SQL Server health check failed".into())
+                        });
+                    result
+                }
+                PoolWrapper::Oracle(connection) => {
+                    let connection = connection.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let connection = connection.lock().map_err(|_| {
+                            sqlx::Error::Protocol("Oracle session lock failed".into())
+                        })?;
+                        connection
+                            .query_row_as::<i32>("SELECT 1 FROM DUAL", &[])
+                            .map(|_| ())
+                            .map_err(|_| sqlx::Error::Protocol("Oracle health check failed".into()))
+                    })
+                    .await
+                    .map_err(|_| sqlx::Error::Protocol("Oracle health worker failed".into()))?
+                }
             }
         };
         tokio::time::timeout(Duration::from_secs(timeout_seconds), ping)
@@ -152,7 +280,7 @@ impl PoolWrapper {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Session {
     #[allow(dead_code)]
     pub id: String,
@@ -288,9 +416,10 @@ pub async fn get_write_connection(
     Ok(session.pool)
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct SessionPolicy {
     pub read_only: bool,
+    pub environment: String,
     pub query_timeout_seconds: u64,
     pub query_row_limit: usize,
     pub query_result_limit_bytes: usize,
@@ -303,6 +432,7 @@ pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionP
         .ok_or_else(|| "Session expired or invalid".to_string())?;
     Ok(SessionPolicy {
         read_only: session.read_only,
+        environment: session.environment,
         query_timeout_seconds: session.query_timeout_seconds,
         query_row_limit: session.query_row_limit,
         query_result_limit_bytes: session.query_result_limit_bytes,

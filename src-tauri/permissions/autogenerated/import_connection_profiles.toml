@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-connection-profiles"
+description = "Enables the import_connection_profiles command without any pre-configured scope."
+commands.allow = ["import_connection_profiles"]
+
+[[permission]]
+identifier = "deny-import-connection-profiles"
+description = "Denies the import_connection_profiles command without any pre-configured scope."
+commands.deny = ["import_connection_profiles"]

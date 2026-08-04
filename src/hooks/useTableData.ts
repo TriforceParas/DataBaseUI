@@ -6,7 +6,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { type Connection, type SortState, type TabResult, type ColumnSchema } from '../types/index';
+import { type Connection, type SortState, type TabResult, type ColumnSchema, type QueryResult } from '../types/index';
 import { emptyFilterGroup } from '../features/filters/filterModel';
 import { type FilterGroup } from '../types';
 import * as api from '../api';
@@ -156,7 +156,23 @@ export const useTableData = ({ connection, sessionId, addLog, tableSchemas, setT
 
             try {
                 const connectionString = await getConnectionString();
-                const res = await api.executeQuery(connectionString, query, budgetOverrideConfirmation);
+                let res: QueryResult[];
+                try {
+                    res = await api.executeQuery(connectionString, query, budgetOverrideConfirmation);
+                } catch (cause) {
+                    const message = String(cause);
+                    const prefix = 'QUERY_SAFETY_CONFIRMATION_REQUIRED|';
+                    if (!message.startsWith(prefix)) throw cause;
+                    const [, phrase, reason] = message.split('|', 3);
+                    const entered = window.prompt(`${reason}\n\nTo run this query, type exactly:\n${phrase}`, '');
+                    if (entered !== phrase) {
+                        const cancelled = 'Risky query cancelled because the confirmation phrase did not match.';
+                        updateTabResult(tabId, { loading: false, error: cancelled });
+                        addLog(query, 'Error', undefined, cancelled, 0, 'User');
+                        return;
+                    }
+                    res = await api.executeQuery(connectionString, query, budgetOverrideConfirmation, phrase);
+                }
                 const lastRes = res.length > 0 ? res[res.length - 1] : null;
 
                 updateTabResult(tabId, { data: lastRes, allData: res, loading: false, error: null });

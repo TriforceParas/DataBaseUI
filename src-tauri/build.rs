@@ -3,6 +3,8 @@ use tauri_build::{AppManifest, Attributes};
 const COMMANDS: &[&str] = &[
     "save_connection",
     "list_connections",
+    "export_connection_profiles",
+    "import_connection_profiles",
     "verify_connection_config",
     "diagnose_connection_config",
     "cancel_connection_diagnostics",

@@ -88,6 +88,34 @@
     filter: brightness(1.1);
 }
 
+.secondaryBtn {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    padding: 0.5rem 0.8rem;
+    border-radius: 9999px;
+    font-size: 0.85rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.secondaryBtn:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+}
+
+.profileNotice {
+    color: #16a34a;
+    background: color-mix(in srgb, #16a34a 10%, transparent);
+    border: 1px solid color-mix(in srgb, #16a34a 35%, transparent);
+    border-radius: 8px;
+    margin: 0 3rem 1rem 0;
+    padding: 0.65rem 0.8rem;
+    font-size: 0.85rem;
+}
+
 .connectionList {
     display: flex;
     flex-direction: column;

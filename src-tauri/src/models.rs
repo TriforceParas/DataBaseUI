@@ -6,7 +6,7 @@ use sqlx::FromRow;
 pub struct Connection {
     pub id: i64,
     pub name: String,
-    pub db_type: String, // "mysql", "postgres", "sqlite"
+    pub db_type: String, // validated engine ID: mysql/postgres/sqlite/mssql/oracle
     pub host: String,
     pub port: i32,
     pub database_name: Option<String>,

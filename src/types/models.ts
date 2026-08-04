@@ -4,7 +4,7 @@
  * Core domain models for connections, credentials, tags, and schema.
  */
 
-export type DbType = 'mysql' | 'postgres' | 'sqlite';
+export type DbType = 'mysql' | 'postgres' | 'sqlite' | 'mssql' | 'oracle';
 export type ConnectionEnvironment = 'development' | 'test' | 'staging' | 'production';
 export type SshAuthMethod = 'key' | 'agent';
 

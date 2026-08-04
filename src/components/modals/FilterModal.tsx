@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RiAddLine, RiCloseLine, RiDeleteBinLine } from 'react-icons/ri';
 import { Portal } from '../common/Portal';
 import styles from '../../styles/MainLayout.module.css';
-import { type FilterGroup, type FilterNode, type FilterOperator } from '../../types';
+import { type DbType, type FilterGroup, type FilterNode, type FilterOperator } from '../../types';
 import { countEnabledConditions, emptyFilterGroup, filterPredicatePreview } from '../../features/filters/filterModel';
 
 const condition = (column = ''): FilterNode => ({
@@ -272,7 +272,7 @@ interface FilterModalProps {
     columns: string[];
     filters: FilterGroup;
     onApply: (filters: FilterGroup) => void;
-    dbType: 'postgres' | 'mysql' | 'sqlite';
+    dbType: DbType;
     anchorRef?: React.RefObject<HTMLButtonElement | null>;
 }
 

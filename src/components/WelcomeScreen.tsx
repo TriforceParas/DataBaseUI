@@ -1,30 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import styles from '../styles/Welcome.module.css';
-import { type Connection, type DbType } from '../types/index';
+import { type Connection } from '../types/index';
 import { RiEdit2Line, RiDeleteBin7Line, RiAddLine, RiShieldKeyholeLine } from 'react-icons/ri';
 import { openConnectionWindow, openVaultWindow, openCredentialPromptWindow } from '../utils/windowManager';
-import { DiMysql } from 'react-icons/di';
-import { BiLogoPostgresql } from 'react-icons/bi';
-import { SiSqlite } from 'react-icons/si';
 import { checkForUpdates } from '../utils/updateManager';
 import { getVersion } from '@tauri-apps/api/app';
 import { confirmWritableProduction } from '../utils/connectionSafety';
 import * as api from '../api';
-import { FullscreenLoader } from './common/FullscreenLoader';
-
-const getDbIcon = (dbType: DbType) => {
-    switch (dbType) {
-        case 'mysql':
-            return <DiMysql size={30} color="#00758F" />;
-        case 'postgres':
-            return <BiLogoPostgresql size={30} color="#336791" />;
-        case 'sqlite':
-            return <SiSqlite size={26} color="#003B57" />;
-        default:
-            return <DiMysql size={30} color="#00758F" />;
-    }
-};
+import { DatabaseIcon, FullscreenLoader } from './common';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { RiDownload2Line, RiUpload2Line } from 'react-icons/ri';
 
 const formatConnectionDisplay = (conn: Connection): string => {
     if (conn.db_type === 'sqlite') {
@@ -46,6 +33,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
     const [connections, setConnections] = useState<Connection[]>([]);
     const [isConnecting, setIsConnecting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [profileNotice, setProfileNotice] = useState<string | null>(null);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updateAvailable, setUpdateAvailable] = useState(false);
     const [appVersion, setAppVersion] = useState('');
@@ -107,6 +95,49 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
         openConnectionWindow();
     };
 
+    const handleExportProfiles = async () => {
+        setError(null);
+        setProfileNotice(null);
+        try {
+            const path = await save({
+                defaultPath: 'dbplus-connection-profiles.json',
+                filters: [{ name: 'DB+ connection profiles', extensions: ['json'] }],
+            });
+            if (!path) return;
+            const content = await api.exportConnectionProfiles();
+            await writeTextFile(path, content);
+            setProfileNotice(
+                `Exported ${connections.length} sanitized connection profile(s). No secrets or vault IDs were included.`
+            );
+        } catch (cause) {
+            setError(typeof cause === 'string' ? cause : 'Connection profile export failed.');
+        }
+    };
+
+    const handleImportProfiles = async () => {
+        setError(null);
+        setProfileNotice(null);
+        try {
+            const path = await open({
+                multiple: false,
+                directory: false,
+                filters: [{ name: 'DB+ connection profiles', extensions: ['json'] }],
+            });
+            if (!path || Array.isArray(path)) return;
+            const content = await readTextFile(path);
+            const relinkVaultItems = window.confirm(
+                'Re-link profiles to local vault items with exactly matching display names? No secret material will be imported.'
+            );
+            const result = await api.importConnectionProfiles(content, relinkVaultItems);
+            await fetchConnections();
+            setProfileNotice(
+                `Imported ${result.imported} profile(s). ${result.needs_secret_relink} profile(s) still need a local credential, TLS profile, or SSH key link.`
+            );
+        } catch (cause) {
+            setError(typeof cause === 'string' ? cause : 'Connection profile import failed.');
+        }
+    };
+
     const handleConnect = async (conn: Connection) => {
         setError(null);
 
@@ -150,6 +181,20 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
                 <div className={styles.headerRow}>
                     <h2 className={styles.sectionTitle}>Recent Connections</h2>
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <button
+                            className={styles.secondaryBtn}
+                            onClick={handleImportProfiles}
+                            title="Import sanitized profiles"
+                        >
+                            <RiUpload2Line size={17} /> Import
+                        </button>
+                        <button
+                            className={styles.secondaryBtn}
+                            onClick={handleExportProfiles}
+                            title="Export without secrets"
+                        >
+                            <RiDownload2Line size={17} /> Export
+                        </button>
                         <button className={styles.newBtn} onClick={openNewConnection}>
                             <RiAddLine size={18} /> New Connection
                         </button>
@@ -159,12 +204,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
                 {error && (
                     <div style={{ color: '#ef4444', marginBottom: '1rem', fontSize: '0.9rem' }}>Error: {error}</div>
                 )}
+                {profileNotice && <div className={styles.profileNotice}>{profileNotice}</div>}
 
                 {/* Connections List */}
                 <div className={styles.connectionList}>
                     {connections.map((conn) => (
                         <div key={conn.id} className={styles.connectionCard} onClick={() => handleConnect(conn)}>
-                            <div className={styles.iconPlaceholder}>{getDbIcon(conn.db_type)}</div>
+                            <div className={styles.iconPlaceholder}>
+                                <DatabaseIcon dbType={conn.db_type} size={30} />
+                            </div>
                             <div className={styles.cardDetails}>
                                 <div
                                     className={styles.cardTitle}

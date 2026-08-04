@@ -1,18 +1,35 @@
 import React, { useMemo, useState } from 'react';
-import { ToastContainer, ToastMessage } from '../common/Toast';
+import { ToastContainer } from '../common/Toast';
 import { TableConfirmModal, DuplicateTableModal, ModalManager } from '../modals';
 import { Navbar, TabBar, Sidebar, ChangelogSidebar, EditPaneSidebar } from '.';
-import { MainViewContent } from '../views';
-import { FilterCondition } from '../modals/FilterModal';
+import { MainViewContent } from '../views/MainViewContent';
+import { type FilterGroup } from '../../types';
 import styles from '../../styles/MainLayout.module.css';
-import { Connection, PendingChange, TabItem, Tag, TableTag, SavedQuery, SavedFunction, LogEntry, TableDataState, PaginationState, ColumnSchema, SortState } from '../../types/index';
-import { TableCreatorState } from '../editors';
+import {
+    type Connection,
+    type PendingChange,
+    type TabItem,
+    type Tag,
+    type TableTag,
+    type SavedQuery,
+    type SavedFunction,
+    type LogEntry,
+    type TableDataState,
+    type PaginationState,
+    type ColumnSchema,
+    type SortState,
+    type SessionHealth,
+    type ToastMessage,
+} from '../../types/index';
+import { type TableCreatorState } from '../editors';
+import { useWorkspaceLayout } from '../../features/workspace/WorkspaceContext';
+import { type DragEndEvent } from '@dnd-kit/core';
 
-interface MainLayoutProps {
+export interface MainLayoutProps {
     // System / UI
     theme: string;
     setTheme: React.Dispatch<React.SetStateAction<string>>;
-    availableThemes: { id: string, name: string, type: string, colors: { bg: string, text: string, accent: string } }[];
+    availableThemes: { id: string; name: string; type: string; colors: { bg: string; text: string; accent: string } }[];
     sidebarOpen: boolean;
     setSidebarOpen: (open: boolean) => void;
     zoomLevel: number;
@@ -71,7 +88,7 @@ interface MainLayoutProps {
     setActiveTabId: (id: string) => void;
     closeTab: (e: React.MouseEvent, id: string) => void;
     pinTab: (id: string) => void;
-    handleDragEnd: (event: any) => void;
+    handleDragEnd: (event: DragEndEvent) => void;
     currentDbName?: string;
 
     // MainViewContent Props
@@ -87,6 +104,8 @@ interface MainLayoutProps {
     activeDropdown: 'copy' | 'export' | 'pageSize' | null;
     setActiveDropdown: React.Dispatch<React.SetStateAction<'copy' | 'export' | 'pageSize' | null>>;
     logs: LogEntry[];
+    clearLogs: () => Promise<void>;
+    refreshLogs: () => Promise<void>;
     tableCreatorStates: Record<string, TableCreatorState>;
     originalSchemas: Record<string, TableCreatorState>;
     setTableCreatorStates: React.Dispatch<React.SetStateAction<Record<string, TableCreatorState>>>;
@@ -101,11 +120,17 @@ interface MainLayoutProps {
     handleDeleteRows: () => void;
     handleCopy: (format: 'CSV' | 'JSON') => void;
     handleExport: (format: 'CSV' | 'JSON') => void;
-    fetchTableData: (id: string, table: string, page?: number, pageSize?: number, filtersOverride?: any[]) => Promise<void>;
+    fetchTableData: (
+        id: string,
+        table: string,
+        page?: number,
+        pageSize?: number,
+        filtersOverride?: FilterGroup
+    ) => Promise<void>;
     setSortState: React.Dispatch<React.SetStateAction<SortState | null>>;
-    handleCellEdit: (rowIndex: number, column: string, value: any) => void;
+    handleCellEdit: (rowIndex: number, column: string, value: string | null) => void;
     handleRowDelete: (rowIndex: number) => void;
-    handleRunQuery: (tabId: string, query: string) => void;
+    handleRunQuery: (tabId: string, query: string, budgetOverrideConfirmation?: string) => void;
     handleTableCreated: () => void;
     handleSaveQuery: () => void;
     handleSaveFunction: () => void;
@@ -117,8 +142,8 @@ interface MainLayoutProps {
     addToast: (title: string, message: string, filePath?: string, type?: 'success' | 'error' | 'info') => void;
 
     // Filter props
-    filtersMap: Record<string, FilterCondition[]>;
-    updateFilters: (tabId: string, tableName: string, filters: FilterCondition[]) => void;
+    filtersMap: Record<string, FilterGroup>;
+    updateFilters: (tabId: string, tableName: string, filters: FilterGroup) => void;
 
     // Changelog Actions
     handleConfirmChanges: () => void;
@@ -131,6 +156,8 @@ interface MainLayoutProps {
     handleDiscardSelected: (selected: { tabId: string; indices: number[] }[]) => void;
     changelogConfirm: { type: 'confirm' | 'discard' } | null;
     setChangelogConfirm: React.Dispatch<React.SetStateAction<{ type: 'confirm' | 'discard' } | null>>;
+    activeChangeOperationId: string | null;
+    cancelActiveChangeOperation: () => Promise<void>;
 
     // Modals props
     tableConfirmModal: { type: 'truncate' | 'drop'; tableName: string } | null;
@@ -147,7 +174,7 @@ interface MainLayoutProps {
     showEditWindow: boolean;
     setShowEditWindow: (val: boolean) => void;
     panelColumns: string[];
-    handlePanelSubmit: (data: Record<string, any>[]) => void;
+    handlePanelSubmit: (data: Record<string, string>[]) => void;
     saveQuery: (name: string) => void;
     saveFunction: (name: string) => void;
     showPreferences: boolean;
@@ -158,12 +185,15 @@ interface MainLayoutProps {
     onDismissToast: (id: string) => void;
     sessionId: string | null;
     refreshTrigger: number;
+    connectionHealth: SessionHealth | null;
+    isReconnecting: boolean;
 }
 
-export const MainLayout: React.FC<MainLayoutProps> = (props) => {
+export const MainLayout: React.FC = () => {
+    const props = useWorkspaceLayout();
 
-    const totalChanges = useMemo(() =>
-        Object.values(props.pendingChanges).reduce((acc, curr) => acc + curr.length, 0),
+    const totalChanges = useMemo(
+        () => Object.values(props.pendingChanges).reduce((acc, curr) => acc + curr.length, 0),
         [props.pendingChanges]
     );
 
@@ -175,7 +205,7 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                 width: '100vw',
                 height: '100vh',
                 overflow: 'hidden',
-                background: 'var(--bg-primary)'
+                background: 'var(--bg-primary)',
             }}
         >
             <div
@@ -185,7 +215,7 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                     transform: `scale(${props.zoomLevel})`,
                     transformOrigin: 'top left',
                     width: `${100 / props.zoomLevel}vw`,
-                    height: `${100 / props.zoomLevel}vh`
+                    height: `${100 / props.zoomLevel}vh`,
                 }}
             >
                 <ToastContainer toasts={props.toasts} onDismiss={props.onDismissToast} />
@@ -220,60 +250,60 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                         enableChangeLog: props.enableChangeLog,
                         setEnableChangeLog: props.setEnableChangeLog,
                         defaultExportPath: props.defaultExportPath,
-                        setDefaultExportPath: props.setDefaultExportPath
+                        setDefaultExportPath: props.setDefaultExportPath,
                     }}
 
                     tableConfirm={{
                         modal: props.tableConfirmModal,
                         setModal: props.setTableConfirmModal,
-                        onConfirm: props.confirmTableOperation
+                        onConfirm: props.confirmTableOperation,
                     }}
                     duplicateTable={{
                         tableName: props.duplicateTableModal,
                         setTableName: props.setDuplicateTableModal,
                         existingTables: props.tables,
-                        onConfirm: props.confirmDuplicateTable
+                        onConfirm: props.confirmDuplicateTable,
                     }}
                     changelogConfirm={{
                         modal: props.changelogConfirm,
                         setModal: props.setChangelogConfirm,
                         pendingChangesCount: totalChanges,
                         onConfirm: props.handleExecuteConfirm,
-                        onDiscard: props.handleExecuteDiscard
+                        onDiscard: props.handleExecuteDiscard,
                     }}
                     saveItem={{
                         modal: props.saveModal,
                         setModal: props.setSaveModal,
                         onSaveQuery: props.saveQuery,
-                        onSaveFunction: props.saveFunction
+                        onSaveFunction: props.saveFunction,
                     }}
                 />
 
-                {!props.isCapturing && (
-                    <Navbar
-                        sidebarOpen={props.sidebarOpen}
-                        setSidebarOpen={props.setSidebarOpen}
-                        showDbMenu={props.showDbMenu}
-                        setShowDbMenu={props.setShowDbMenu}
-                        setShowPreferences={props.setShowPreferences}
-                        handleAddTableTab={props.handleAddTableTab}
-                        fetchTables={props.onRefreshConnection}
-                        handleAddQuery={props.handleAddQuery}
-                        showChangelog={props.showChangelog}
-                        setShowChangelog={props.setShowChangelog}
-                        totalChanges={totalChanges}
-                        handleOpenLogs={props.handleOpenLogs}
-                        handleOpenEditWindow={props.handleOpenEditWindow}
-                        showEditWindow={props.showEditWindow}
-                        handleOpenSchema={props.handleOpenSchema}
-                        connection={props.connection}
-                        savedConnections={props.savedConnections}
-                        onSwitchConnection={props.onSwitchConnection}
-                        searchQuery={searchQuery}
-                        onSearchChange={setSearchQuery}
-                        enableChangeLog={props.enableChangeLog}
-                    />
-                )}
+                <Navbar
+                    sidebarOpen={props.sidebarOpen}
+                    setSidebarOpen={props.setSidebarOpen}
+                    showDbMenu={props.showDbMenu}
+                    setShowDbMenu={props.setShowDbMenu}
+                    setShowPreferences={props.setShowPreferences}
+                    handleAddTableTab={props.handleAddTableTab}
+                    fetchTables={props.onRefreshConnection}
+                    handleAddQuery={props.handleAddQuery}
+                    showChangelog={props.showChangelog}
+                    setShowChangelog={props.setShowChangelog}
+                    totalChanges={totalChanges}
+                    handleOpenLogs={props.handleOpenLogs}
+                    handleOpenEditWindow={props.handleOpenEditWindow}
+                    showEditWindow={props.showEditWindow}
+                    handleOpenSchema={props.handleOpenSchema}
+                    connection={props.connection}
+                    savedConnections={props.savedConnections}
+                    onSwitchConnection={props.onSwitchConnection}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
+                    enableChangeLog={props.enableChangeLog}
+                    connectionHealth={props.connectionHealth}
+                    isReconnecting={props.isReconnecting}
+                />
 
                 <div className={styles.body}>
                     <Sidebar
@@ -331,6 +361,8 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                                 activeDropdown={props.activeDropdown}
                                 setActiveDropdown={props.setActiveDropdown}
                                 logs={props.logs}
+                                clearLogs={props.clearLogs}
+                                refreshLogs={props.refreshLogs}
                                 tables={props.tables}
                                 theme={props.theme}
                                 tableCreatorStates={props.tableCreatorStates}
@@ -352,7 +384,10 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                                 setSortState={props.setSortState}
                                 onCellEdit={props.handleCellEdit}
                                 onRowDelete={props.handleRowDelete}
-                                onRunQuery={(q) => props.activeTabId && props.handleRunQuery(props.activeTabId, q)}
+                                onRunQuery={(q, budgetOverrideConfirmation) =>
+                                    props.activeTabId &&
+                                    props.handleRunQuery(props.activeTabId, q, budgetOverrideConfirmation)
+                                }
                                 onTableClick={props.onTableClick}
                                 onTableCreated={props.handleTableCreated}
                                 setShowChangelog={props.setShowChangelog}
@@ -384,6 +419,8 @@ export const MainLayout: React.FC<MainLayoutProps> = (props) => {
                         onDiscardSelected={props.handleDiscardSelected}
                         onRevert={props.handleRevertChange}
                         onNavigate={props.handleNavigateToChange}
+                        activeOperationId={props.activeChangeOperationId}
+                        onCancelOperation={props.cancelActiveChangeOperation}
                     />
 
                     <EditPaneSidebar

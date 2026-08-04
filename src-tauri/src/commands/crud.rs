@@ -3,6 +3,10 @@ use crate::utils::escape_identifier;
 use crate::AppState;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 use tauri::{command, State};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -24,6 +28,176 @@ pub struct BatchChange {
     pub identifier: Option<RowIdentifier>, // For UPDATE/DELETE
     pub updates: Option<Vec<CellUpdate>>,  // For UPDATE
     pub insert_values: Option<std::collections::HashMap<String, Option<String>>>, // For INSERT
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreviewOperation {
+    pub operation: String,
+    pub parameterized_sql: String,
+    pub parameter_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChangeImpactPreview {
+    pub change_count: usize,
+    pub insert_count: usize,
+    pub update_count: usize,
+    pub delete_count: usize,
+    pub affected_row_estimate: u64,
+    pub estimate_is_snapshot: bool,
+    pub constraint_count: u64,
+    pub trigger_count: u64,
+    pub transaction_boundary: String,
+    pub lock_risk: String,
+    pub cancellation_behavior: String,
+    pub operations: Vec<PreviewOperation>,
+    pub limitations: Vec<String>,
+}
+
+struct OperationGuard<'a> {
+    state: &'a AppState,
+    id: Option<String>,
+}
+
+impl Drop for OperationGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.state.finish_operation(id);
+        }
+    }
+}
+
+fn operation_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
+    if cancelled.load(Ordering::Relaxed) {
+        Err("Operation cancelled; the active transaction was rolled back".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+fn validate_batch(changes: &[BatchChange]) -> Result<(), String> {
+    if changes.is_empty() || changes.len() > 1_000 {
+        return Err("A batch must contain between 1 and 1000 changes".to_string());
+    }
+    Ok(())
+}
+
+fn split_table_name(table_name: &str) -> (&str, &str) {
+    table_name
+        .split_once('.')
+        .map(|(schema, table)| (schema.trim_matches('"'), table.trim_matches('"')))
+        .unwrap_or(("public", table_name.trim_matches('"')))
+}
+
+async fn count_target_rows(
+    pool: &PoolWrapper,
+    delete_sql: &str,
+    args: &[Option<String>],
+) -> Option<u64> {
+    let sql = delete_sql.replacen("DELETE FROM ", "SELECT COUNT(*) AS impact_count FROM ", 1);
+    match pool {
+        PoolWrapper::Sqlite(database) => {
+            let mut query = sqlx::query(&sql);
+            for arg in args {
+                query = query.bind(arg.clone());
+            }
+            query
+                .fetch_one(database)
+                .await
+                .ok()
+                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+                .map(|count| count.max(0) as u64)
+        }
+        PoolWrapper::Mysql(database) => {
+            let mut query = sqlx::query(&sql);
+            for arg in args {
+                query = query.bind(arg.clone());
+            }
+            query
+                .fetch_one(database)
+                .await
+                .ok()
+                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+                .map(|count| count.max(0) as u64)
+        }
+        PoolWrapper::Postgres(database) => {
+            let mut query = sqlx::query(&sql);
+            for arg in args {
+                query = query.bind(arg.clone());
+            }
+            query
+                .fetch_one(database)
+                .await
+                .ok()
+                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+                .map(|count| count.max(0) as u64)
+        }
+    }
+}
+
+async fn table_metadata_counts(pool: &PoolWrapper, table_name: &str) -> (u64, u64) {
+    let (schema, table) = split_table_name(table_name);
+    match pool {
+        PoolWrapper::Sqlite(database) => {
+            let trigger_count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?",
+            )
+            .bind(table)
+            .fetch_one(database)
+            .await
+            .unwrap_or(0)
+            .max(0) as u64;
+            let foreign_keys = sqlx::query(&format!(
+                "PRAGMA foreign_key_list({})",
+                escape_identifier(table, "sqlite")
+            ))
+            .fetch_all(database)
+            .await
+            .map(|rows| rows.len() as u64)
+            .unwrap_or(0);
+            (foreign_keys, trigger_count)
+        }
+        PoolWrapper::Mysql(database) => {
+            let constraint_count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM information_schema.table_constraints WHERE constraint_schema = DATABASE() AND table_name = ?",
+            )
+            .bind(table)
+            .fetch_one(database)
+            .await
+            .unwrap_or(0)
+            .max(0) as u64;
+            let trigger_count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND event_object_table = ?",
+            )
+            .bind(table)
+            .fetch_one(database)
+            .await
+            .unwrap_or(0)
+            .max(0) as u64;
+            (constraint_count, trigger_count)
+        }
+        PoolWrapper::Postgres(database) => {
+            let constraint_count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = $1 AND table_name = $2",
+            )
+            .bind(schema)
+            .bind(table)
+            .fetch_one(database)
+            .await
+            .unwrap_or(0)
+            .max(0) as u64;
+            let trigger_count = sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM information_schema.triggers WHERE event_object_schema = $1 AND event_object_table = $2",
+            )
+            .bind(schema)
+            .bind(table)
+            .fetch_one(database)
+            .await
+            .unwrap_or(0)
+            .max(0) as u64;
+            (constraint_count, trigger_count)
+        }
+    }
 }
 
 fn build_update_query(
@@ -229,7 +403,7 @@ pub async fn update_record(
     identifier: RowIdentifier,
     updates: Vec<CellUpdate>,
 ) -> Result<u64, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -290,7 +464,7 @@ pub async fn delete_record(
     table_name: String,
     identifier: RowIdentifier,
 ) -> Result<u64, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
     let db_type = match pool {
@@ -344,7 +518,7 @@ pub async fn insert_record(
     table_name: String,
     values: std::collections::HashMap<String, Option<String>>,
 ) -> Result<u64, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
     let db_type = match pool {
@@ -392,15 +566,202 @@ pub async fn insert_record(
 }
 
 #[command]
+pub async fn preview_batch_changes(
+    state: State<'_, AppState>,
+    connection_string: String,
+    changes: Vec<BatchChange>,
+    operation_id: String,
+) -> Result<ChangeImpactPreview, String> {
+    validate_batch(&changes)?;
+    let cancelled = state.start_cancellable_operation(&operation_id)?;
+    let _guard = OperationGuard {
+        state: state.inner(),
+        id: Some(operation_id),
+    };
+    let preview_timeout_seconds = crate::db::get_session_policy(&state, &connection_string)?
+        .query_timeout_seconds
+        .clamp(1, 60);
+    let pool = crate::db::get_write_connection(&state, &connection_string)
+        .await
+        .map_err(|e| e.to_string())?;
+    let db_type = match &pool {
+        PoolWrapper::Sqlite(_) => "sqlite",
+        PoolWrapper::Mysql(_) => "mysql",
+        PoolWrapper::Postgres(_) => "postgres",
+    };
+
+    let mut schema_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut operations = Vec::with_capacity(changes.len());
+    let mut affected_row_estimate = 0u64;
+    let mut estimate_is_snapshot = true;
+    let mut insert_count = 0usize;
+    let mut update_count = 0usize;
+    let mut delete_count = 0usize;
+
+    for change in &changes {
+        operation_cancelled(&cancelled)?;
+        let pg_types = if let PoolWrapper::Postgres(database) = &pool {
+            if !schema_cache.contains_key(&change.table_name) {
+                schema_cache.insert(
+                    change.table_name.clone(),
+                    get_postgres_column_types(database, &change.table_name).await,
+                );
+            }
+            schema_cache.get(&change.table_name)
+        } else {
+            None
+        };
+
+        let (sql, args, estimate_query) = match change.operation.as_str() {
+            "UPDATE" => {
+                update_count += 1;
+                let identifier = change
+                    .identifier
+                    .as_ref()
+                    .ok_or_else(|| "Invalid UPDATE payload".to_string())?;
+                let updates = change
+                    .updates
+                    .as_ref()
+                    .ok_or_else(|| "Invalid UPDATE payload".to_string())?;
+                let operation =
+                    build_update_query(db_type, &change.table_name, identifier, updates, pg_types)?;
+                let estimate =
+                    build_delete_query(db_type, &change.table_name, identifier, pg_types)?;
+                (operation.0, operation.1, Some(estimate))
+            }
+            "DELETE" => {
+                delete_count += 1;
+                let identifier = change
+                    .identifier
+                    .as_ref()
+                    .ok_or_else(|| "Invalid DELETE payload".to_string())?;
+                let operation =
+                    build_delete_query(db_type, &change.table_name, identifier, pg_types)?;
+                (operation.0.clone(), operation.1.clone(), Some(operation))
+            }
+            "INSERT" => {
+                insert_count += 1;
+                affected_row_estimate = affected_row_estimate.saturating_add(1);
+                let values = change
+                    .insert_values
+                    .as_ref()
+                    .ok_or_else(|| "Invalid INSERT payload".to_string())?;
+                let operation = build_insert_query(db_type, &change.table_name, values, pg_types)?;
+                (operation.0, operation.1, None)
+            }
+            _ => return Err("Unknown batch operation".to_string()),
+        };
+
+        if let Some((delete_sql, estimate_args)) = estimate_query {
+            if let Ok(Some(count)) = tokio::time::timeout(
+                Duration::from_secs(preview_timeout_seconds),
+                count_target_rows(&pool, &delete_sql, &estimate_args),
+            )
+            .await
+            {
+                affected_row_estimate = affected_row_estimate.saturating_add(count);
+            } else {
+                estimate_is_snapshot = false;
+            }
+        }
+        operations.push(PreviewOperation {
+            operation: change.operation.clone(),
+            parameterized_sql: sql,
+            parameter_count: args.len(),
+        });
+    }
+
+    let tables: HashSet<&str> = changes
+        .iter()
+        .map(|change| change.table_name.as_str())
+        .collect();
+    let mut constraint_count = 0u64;
+    let mut trigger_count = 0u64;
+    for table in tables {
+        operation_cancelled(&cancelled)?;
+        let (constraints, triggers) = tokio::time::timeout(
+            Duration::from_secs(preview_timeout_seconds.min(10)),
+            table_metadata_counts(&pool, table),
+        )
+        .await
+        .unwrap_or_default();
+        constraint_count = constraint_count.saturating_add(constraints);
+        trigger_count = trigger_count.saturating_add(triggers);
+    }
+
+    let lock_risk =
+        if delete_count > 0 && affected_row_estimate >= 1_000 || affected_row_estimate >= 10_000 {
+            "high"
+        } else if update_count + delete_count > 0 || trigger_count > 0 {
+            "medium"
+        } else {
+            "low"
+        };
+    let limitations = match db_type {
+        "sqlite" => vec![
+            "SQLite serializes writes; another writer can block this transaction.".to_string(),
+            "Constraint count covers foreign keys; CHECK constraints are not separately counted."
+                .to_string(),
+        ],
+        "mysql" => vec![
+            "Row estimates are a point-in-time COUNT and can change before commit.".to_string(),
+            "Transactional rollback depends on the target tables using a transactional engine."
+                .to_string(),
+        ],
+        _ => vec![
+            "Row estimates are a point-in-time COUNT and can change before commit.".to_string(),
+            "Triggers may modify additional rows not included in the estimate.".to_string(),
+        ],
+    };
+
+    Ok(ChangeImpactPreview {
+        change_count: changes.len(),
+        insert_count,
+        update_count,
+        delete_count,
+        affected_row_estimate,
+        estimate_is_snapshot,
+        constraint_count,
+        trigger_count,
+        transaction_boundary: "All row changes in this batch use one transaction and commit together."
+            .to_string(),
+        lock_risk: lock_risk.to_string(),
+        cancellation_behavior: "Cancellation is checked between statements; cancelling before commit rolls back the entire active batch. A database call already in progress may finish before cancellation is observed."
+            .to_string(),
+        operations,
+        limitations,
+    })
+}
+
+#[command]
+pub fn cancel_change_operation(
+    state: State<'_, AppState>,
+    operation_id: String,
+) -> Result<(), String> {
+    if state.cancel_operation(&operation_id)? {
+        Ok(())
+    } else {
+        Err("Operation is no longer active".to_string())
+    }
+}
+
+#[command]
 pub async fn apply_batch_changes(
     state: State<'_, AppState>,
     connection_string: String,
     changes: Vec<BatchChange>,
+    operation_id: Option<String>,
 ) -> Result<u64, String> {
-    if changes.is_empty() || changes.len() > 1_000 {
-        return Err("A batch must contain between 1 and 1000 changes".to_string());
-    }
-    let pool = crate::db::get_connection(&state, &connection_string)
+    validate_batch(&changes)?;
+    let cancelled = match &operation_id {
+        Some(id) => state.start_cancellable_operation(id)?,
+        None => Arc::new(AtomicBool::new(false)),
+    };
+    let _guard = OperationGuard {
+        state: state.inner(),
+        id: operation_id,
+    };
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
     let db_type = match pool {
@@ -416,6 +777,7 @@ pub async fn apply_batch_changes(
             let mut total_affected = 0;
 
             for change in changes {
+                operation_cancelled(&cancelled)?;
                 let (sql, args) = match change.operation.as_str() {
                     "UPDATE" => {
                         if change.identifier.is_none() || change.updates.is_none() {
@@ -473,6 +835,7 @@ pub async fn apply_batch_changes(
                 total_affected += res.rows_affected();
             }
 
+            operation_cancelled(&cancelled)?;
             tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
             Ok(total_affected)
         }
@@ -481,6 +844,7 @@ pub async fn apply_batch_changes(
             let mut total_affected = 0;
 
             for change in changes {
+                operation_cancelled(&cancelled)?;
                 let (sql, args) = match change.operation.as_str() {
                     "UPDATE" => {
                         if change.identifier.is_none() || change.updates.is_none() {
@@ -537,6 +901,7 @@ pub async fn apply_batch_changes(
                 total_affected += res.rows_affected();
             }
 
+            operation_cancelled(&cancelled)?;
             tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
             Ok(total_affected)
         }
@@ -551,6 +916,7 @@ pub async fn apply_batch_changes(
             > = std::collections::HashMap::new();
 
             for change in changes {
+                operation_cancelled(&cancelled)?;
                 // Fetch schema if not in cache
                 if !schema_cache.contains_key(&change.table_name) {
                     let map = get_postgres_column_types(&p, &change.table_name).await;
@@ -614,6 +980,7 @@ pub async fn apply_batch_changes(
                 total_affected += res.rows_affected();
             }
 
+            operation_cancelled(&cancelled)?;
             tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
             Ok(total_affected)
         }

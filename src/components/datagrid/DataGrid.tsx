@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import { QueryResult, PendingChange } from '../../types/index';
+import { type QueryResult, type PendingChange } from '../../types/index';
 import { GridHeader } from './GridHeader';
 import { GridRow } from './GridRow';
 import { ContextMenu } from './ContextMenu';
@@ -14,7 +14,7 @@ interface DataGridProps {
     onSort?: (column: string) => void;
     pendingChanges?: PendingChange[];
     highlightRowIndex?: number | null;
-    onCellEdit?: (rowIndex: number, column: string, value: any) => void;
+    onCellEdit?: (rowIndex: number, column: string, value: string | null) => void;
     primaryKeys?: Set<string>;
     foreignKeys?: Set<string>;
     onDeleteRow?: (rowIndex: number) => void;
@@ -34,7 +34,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
     primaryKeys = new Set(),
     foreignKeys = new Set(),
     onDeleteRow,
-    onRecoverRow
+    onRecoverRow,
 }) => {
     const rowRefs = useRef<Map<number, HTMLTableRowElement>>(new Map());
     const tableContainerRef = useRef<HTMLDivElement>(null);
@@ -42,15 +42,15 @@ export const DataGrid: React.FC<DataGridProps> = ({
     // Cell Selection State (rowIndex:colIndex)
     const [selectedCells, setSelectedCells] = useState<Set<string>>(new Set());
     const [isDragging, setIsDragging] = useState(false);
-    const [dragStart, setDragStart] = useState<{ r: number, c: number } | null>(null);
-    const [lastSelected, setLastSelected] = useState<{ r: number, c: number } | null>(null);
+    const [dragStart, setDragStart] = useState<{ r: number; c: number } | null>(null);
+    const [lastSelected, setLastSelected] = useState<{ r: number; c: number } | null>(null);
 
     // Editing State
-    const [editingCell, setEditingCell] = useState<{ r: number, c: number } | null>(null);
+    const [editingCell, setEditingCell] = useState<{ r: number; c: number } | null>(null);
     const [editValue, setEditValue] = useState<string>('');
 
     // Context Menu State
-    const [contextMenu, setContextMenu] = useState<{ x: number, y: number, r: number, c: number } | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number; r: number; c: number } | null>(null);
 
     // Scroll to Highlighted Row
     useEffect(() => {
@@ -90,8 +90,8 @@ export const DataGrid: React.FC<DataGridProps> = ({
         return <div className={styles.noData}>No data to display</div>;
     }
 
-    const pendingInserts = pendingChanges.filter(c => c.type === 'INSERT');
-    const displayRows = [...data.rows, ...pendingInserts.map(c => c.rowData)];
+    const pendingInserts = pendingChanges.filter((c) => c.type === 'INSERT');
+    const displayRows = [...data.rows, ...pendingInserts.map((c) => c.rowData)];
     const hasRows = displayRows.length > 0;
     const rowCount = displayRows.length;
     const colCount = data.columns.length;
@@ -100,7 +100,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
 
     // --- Selection Logic ---
 
-    const updateRangeSelection = (start: { r: number, c: number }, end: { r: number, c: number }) => {
+    const updateRangeSelection = (start: { r: number; c: number }, end: { r: number; c: number }) => {
         const minR = Math.min(start.r, end.r);
         const maxR = Math.max(start.r, end.r);
         const minC = Math.min(start.c, end.c);
@@ -127,7 +127,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
 
         if (e.ctrlKey) {
             const id = getCellId(r, c);
-            setSelectedCells(prev => {
+            setSelectedCells((prev) => {
                 const next = new Set(prev);
                 if (next.has(id)) next.delete(id);
                 else next.add(id);
@@ -151,7 +151,9 @@ export const DataGrid: React.FC<DataGridProps> = ({
         const row = displayRows[r];
         const val = row[c];
         const colName = data.columns[c];
-        const pendingUpdate = pendingChanges.find(p => p.type === 'UPDATE' && p.rowIndex === r && p.column === colName);
+        const pendingUpdate = pendingChanges.find(
+            (p) => p.type === 'UPDATE' && p.rowIndex === r && p.column === colName
+        );
         const displayVal = pendingUpdate ? pendingUpdate.newValue : val;
 
         setEditingCell({ r, c });
@@ -178,18 +180,18 @@ export const DataGrid: React.FC<DataGridProps> = ({
 
     const getSelectedCellsData = () => {
         if (selectedCells.size === 0) return '';
-        
+
         // Parse cell IDs and find bounds
-        const cells = Array.from(selectedCells).map(id => {
+        const cells = Array.from(selectedCells).map((id) => {
             const [r, c] = id.split(':').map(Number);
             return { r, c };
         });
-        
-        const minR = Math.min(...cells.map(c => c.r));
-        const maxR = Math.max(...cells.map(c => c.r));
-        const minC = Math.min(...cells.map(c => c.c));
-        const maxC = Math.max(...cells.map(c => c.c));
-        
+
+        const minR = Math.min(...cells.map((c) => c.r));
+        const maxR = Math.max(...cells.map((c) => c.r));
+        const minC = Math.min(...cells.map((c) => c.c));
+        const maxC = Math.max(...cells.map((c) => c.c));
+
         // Build tab-separated values for Excel compatibility
         const rows: string[] = [];
         for (let r = minR; r <= maxR; r++) {
@@ -208,7 +210,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
             }
             rows.push(rowValues.join('\t'));
         }
-        
+
         return rows.join('\n');
     };
 
@@ -225,27 +227,27 @@ export const DataGrid: React.FC<DataGridProps> = ({
 
     const handlePaste = async () => {
         if (!lastSelected || !onCellEdit) return;
-        
+
         try {
             const text = await navigator.clipboard.readText();
             if (!text) return;
-            
+
             // Parse tab-separated values (Excel format)
-            const rows = text.split('\n').map(row => row.split('\t'));
+            const rows = text.split('\n').map((row) => row.split('\t'));
             const { r: startR, c: startC } = lastSelected;
-            
+
             // Apply pasted values to cells
             for (let ri = 0; ri < rows.length; ri++) {
                 const targetRow = startR + ri;
                 if (targetRow >= rowCount) break;
-                
+
                 for (let ci = 0; ci < rows[ri].length; ci++) {
                     const targetCol = startC + ci;
                     if (targetCol >= colCount) break;
-                    
+
                     const colName = data.columns[targetCol];
                     const value = rows[ri][ci];
-                    
+
                     // Convert empty strings back to NULL if needed
                     const finalValue = value === '' ? null : value;
                     onCellEdit(targetRow, colName, finalValue);
@@ -295,10 +297,22 @@ export const DataGrid: React.FC<DataGridProps> = ({
         let moved = false;
 
         switch (e.key) {
-            case 'ArrowUp': r = Math.max(0, r - 1); moved = true; break;
-            case 'ArrowDown': r = Math.min(rowCount - 1, r + 1); moved = true; break;
-            case 'ArrowLeft': c = Math.max(0, c - 1); moved = true; break;
-            case 'ArrowRight': c = Math.min(colCount - 1, c + 1); moved = true; break;
+            case 'ArrowUp':
+                r = Math.max(0, r - 1);
+                moved = true;
+                break;
+            case 'ArrowDown':
+                r = Math.min(rowCount - 1, r + 1);
+                moved = true;
+                break;
+            case 'ArrowLeft':
+                c = Math.max(0, c - 1);
+                moved = true;
+                break;
+            case 'ArrowRight':
+                c = Math.min(colCount - 1, c + 1);
+                moved = true;
+                break;
         }
 
         if (moved) {
@@ -336,12 +350,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
     };
 
     return (
-        <div
-            ref={tableContainerRef}
-            tabIndex={0}
-            onKeyDown={handleGridKeyDown}
-            className={styles.gridContainer}
-        >
+        <div ref={tableContainerRef} tabIndex={0} onKeyDown={handleGridKeyDown} className={styles.gridContainer}>
             <table className={styles.table}>
                 <GridHeader
                     columns={data.columns}
@@ -353,7 +362,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
                     onToggleAll={handleSelectAll}
                 />
                 <tbody>
-                    {displayRows.map((row: any[], rIdx: number) => (
+                    {displayRows.map((row: string[], rIdx: number) => (
                         <GridRow
                             key={rIdx}
                             rowIndex={rIdx}
@@ -361,7 +370,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
                             row={row}
                             isSelected={selectedIndices.has(rIdx)}
                             isHighlighted={highlightRowIndex === rIdx}
-                            pendingDelete={pendingChanges.some(c => c.type === 'DELETE' && c.rowIndex === rIdx)}
+                            pendingDelete={pendingChanges.some((c) => c.type === 'DELETE' && c.rowIndex === rIdx)}
                             isInsert={rIdx >= data.rows.length}
                             pendingChanges={pendingChanges}
                             selectedCells={selectedCells}
@@ -391,9 +400,7 @@ export const DataGrid: React.FC<DataGridProps> = ({
                     ))}
                     {!hasRows && (
                         <tr className={styles.emptyRow}>
-                            <td colSpan={data.columns.length + 1}>
-                                No data in Table
-                            </td>
+                            <td colSpan={data.columns.length + 1}>No data in Table</td>
                         </tr>
                     )}
                 </tbody>

@@ -4,7 +4,6 @@ import { ConfirmModal } from './ConfirmModal';
 import { DuplicateTableModal } from './DuplicateTableModal';
 import { SaveQueryModal } from './SaveQueryModal';
 
-
 interface ModalManagerProps {
     preferences: {
         isOpen: boolean;
@@ -13,7 +12,12 @@ interface ModalManagerProps {
         setTheme: (t: string) => void;
         zoom: number;
         setZoom: React.Dispatch<React.SetStateAction<number>>;
-        availableThemes: { id: string, name: string, type: string, colors: { bg: string, text: string, accent: string } }[];
+        availableThemes: {
+            id: string;
+            name: string;
+            type: string;
+            colors: { bg: string; text: string; accent: string };
+        }[];
         enableChangeLog: boolean;
         setEnableChangeLog: (val: boolean) => void;
         defaultExportPath: string;
@@ -21,8 +25,8 @@ interface ModalManagerProps {
     };
 
     tableConfirm: {
-        modal: { type: 'truncate' | 'drop', tableName: string } | null;
-        setModal: (val: { type: 'truncate' | 'drop', tableName: string } | null) => void;
+        modal: { type: 'truncate' | 'drop'; tableName: string } | null;
+        setModal: (val: { type: 'truncate' | 'drop'; tableName: string } | null) => void;
         onConfirm: () => void;
     };
     duplicateTable: {
@@ -51,7 +55,7 @@ export const ModalManager: React.FC<ModalManagerProps> = ({
     tableConfirm,
     duplicateTable,
     changelogConfirm,
-    saveItem
+    saveItem,
 }) => {
     return (
         <>
@@ -68,8 +72,6 @@ export const ModalManager: React.FC<ModalManagerProps> = ({
                 defaultExportPath={preferences.defaultExportPath}
                 setDefaultExportPath={preferences.setDefaultExportPath}
             />
-
-
 
             {tableConfirm.modal && (
                 <ConfirmModal
@@ -94,7 +96,11 @@ export const ModalManager: React.FC<ModalManagerProps> = ({
                             : `Are you sure you want to discard ALL ${changelogConfirm.pendingChangesCount} pending changes? This action cannot be undone.`
                     }
                     confirmText={changelogConfirm.modal.type === 'confirm' ? 'Apply' : 'Discard'}
-                    onConfirm={changelogConfirm.modal.type === 'confirm' ? changelogConfirm.onConfirm : changelogConfirm.onDiscard}
+                    onConfirm={
+                        changelogConfirm.modal.type === 'confirm'
+                            ? changelogConfirm.onConfirm
+                            : changelogConfirm.onDiscard
+                    }
                     onCancel={() => changelogConfirm.setModal(null)}
                 />
             )}

@@ -1,12 +1,11 @@
 /**
  * App System Hook
- * 
+ *
  * Manages application-wide settings: theme, zoom, sidebar state,
  * preferences, and keyboard shortcuts. Persists settings to localStorage.
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { Connection } from '../types/index';
 import { THEMES, applyTheme, getSavedTheme } from '../utils/themeUtils';
 
 interface UseAppSystemReturn {
@@ -21,14 +20,14 @@ interface UseAppSystemReturn {
     isCapturing: boolean;
     setIsCapturing: React.Dispatch<React.SetStateAction<boolean>>;
     handleZoom: (delta: number) => void;
-    availableThemes: { id: string, name: string, type: string, colors: { bg: string, text: string, accent: string } }[];
+    availableThemes: { id: string; name: string; type: string; colors: { bg: string; text: string; accent: string } }[];
     enableChangeLog: boolean;
     setEnableChangeLog: React.Dispatch<React.SetStateAction<boolean>>;
     defaultExportPath: string;
     setDefaultExportPath: React.Dispatch<React.SetStateAction<string>>;
 }
 
-export const useAppSystem = (connection: Connection): UseAppSystemReturn => {
+export const useAppSystem = (): UseAppSystemReturn => {
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [showDbMenu, setShowDbMenu] = useState(false);
     const [isCapturing, setIsCapturing] = useState(false);
@@ -45,14 +44,6 @@ export const useAppSystem = (connection: Connection): UseAppSystemReturn => {
     const [defaultExportPath, setDefaultExportPath] = useState(() => {
         return localStorage.getItem('app-default-export-path') || '';
     });
-
-    useEffect(() => {
-        const maximize = async () => {
-            try {
-            } catch (e) { console.error(e) }
-        };
-        maximize();
-    }, [connection]);
 
     useEffect(() => {
         applyTheme(theme);
@@ -85,7 +76,7 @@ export const useAppSystem = (connection: Connection): UseAppSystemReturn => {
     }, [showDbMenu]);
 
     const handleZoom = useCallback((delta: number) => {
-        setZoom(prev => Math.max(0.5, Math.min(2.0, prev + delta)));
+        setZoom((prev) => Math.max(0.5, Math.min(2.0, prev + delta)));
     }, []);
 
     useEffect(() => {
@@ -119,19 +110,19 @@ export const useAppSystem = (connection: Connection): UseAppSystemReturn => {
         isCapturing,
         setIsCapturing,
         handleZoom,
-        availableThemes: Object.values(THEMES).map((t: any) => ({
+        availableThemes: Object.values(THEMES).map((t) => ({
             id: t.id,
             name: t.name,
             type: t.type,
             colors: {
                 bg: t.colors['bg-primary'],
                 text: t.colors['text-primary'],
-                accent: t.colors['accent-primary']
-            }
+                accent: t.colors['accent-primary'],
+            },
         })),
         enableChangeLog,
         setEnableChangeLog,
         defaultExportPath,
-        setDefaultExportPath
+        setDefaultExportPath,
     };
 };

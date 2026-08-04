@@ -3,7 +3,7 @@ import styles from '../../styles/MainLayout.module.css';
 import { Icons } from '../../assets/icons';
 import { WindowControls } from './WindowControls';
 import { Portal } from '../common/Portal';
-import { Connection, DbType } from '../../types';
+import { type Connection, type DbType, type SessionHealth } from '../../types';
 import { DiMysql } from 'react-icons/di';
 import { BiLogoPostgresql } from 'react-icons/bi';
 import { SiSqlite } from 'react-icons/si';
@@ -30,6 +30,8 @@ interface NavbarProps {
     searchQuery: string;
     onSearchChange: (query: string) => void;
     enableChangeLog: boolean;
+    connectionHealth: SessionHealth | null;
+    isReconnecting: boolean;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -53,7 +55,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     onSwitchConnection,
     searchQuery,
     onSearchChange,
-    enableChangeLog
+    enableChangeLog,
+    connectionHealth,
+    isReconnecting,
 }) => {
     const [showConnectionMenu, setShowConnectionMenu] = useState(false);
     const [isSearchActive, setIsSearchActive] = useState(false);
@@ -62,7 +66,11 @@ export const Navbar: React.FC<NavbarProps> = ({
     useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
             const target = event.target as HTMLElement;
-            if (showConnectionMenu && !target.closest('[data-connection-dropdown]') && !target.closest('[data-connection-trigger]')) {
+            if (
+                showConnectionMenu &&
+                !target.closest('[data-connection-dropdown]') &&
+                !target.closest('[data-connection-trigger]')
+            ) {
                 setShowConnectionMenu(false);
             }
         };
@@ -79,7 +87,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             const rect = dbButtonRef.current.getBoundingClientRect();
             setDbDropdownPos({
                 top: rect.bottom + 5,
-                left: rect.left
+                left: rect.left,
             });
             setShowDbMenu(true);
         } else {
@@ -103,19 +111,56 @@ export const Navbar: React.FC<NavbarProps> = ({
 
     const getDbIcon = (dbType: DbType, size: number = 14) => {
         switch (dbType) {
-            case 'mysql': return <DiMysql size={size} color="#00758F" />;
-            case 'postgres': return <BiLogoPostgresql size={size} color="#336791" />;
-            case 'sqlite': return <SiSqlite size={Math.round(size * 0.85)} color="#003B57" />;
-            default: return <DiMysql size={size} color="#00758F" />;
+            case 'mysql':
+                return <DiMysql size={size} color="#00758F" />;
+            case 'postgres':
+                return <BiLogoPostgresql size={size} color="#336791" />;
+            case 'sqlite':
+                return <SiSqlite size={Math.round(size * 0.85)} color="#003B57" />;
+            default:
+                return <DiMysql size={size} color="#00758F" />;
         }
     };
 
+    const environmentColor = {
+        development: '#166534',
+        test: '#6d28d9',
+        staging: '#b45309',
+        production: '#b91c1c',
+    }[connection.environment];
+    const healthLabel = isReconnecting
+        ? 'Reconnecting…'
+        : connectionHealth?.healthy === false
+          ? 'Offline'
+          : connectionHealth?.latency_ms != null
+            ? `${connectionHealth.latency_ms} ms`
+            : 'Connecting…';
+    const healthColor =
+        isReconnecting || connectionHealth == null ? '#f59e0b' : connectionHealth.healthy ? '#10b981' : '#ef4444';
+    const healthTitle = connectionHealth?.healthy === false ? `Disconnected: ${connectionHealth.message}` : healthLabel;
+
     return (
-        <div className={styles.navBar} data-tauri-drag-region style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+        <div
+            className={styles.navBar}
+            data-tauri-drag-region
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}
+        >
             {/* LEFT SECTION - DB+, Connection, Refresh, Search, Sidebar, Divider, SQL, + */}
             {/* LEFT SECTION - DB+, Connection, Refresh, Search, Sidebar, Divider, SQL, + */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 1, minWidth: 0, overflow: 'hidden' }}>
-                <div className={styles.sidebarHeaderStub} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexShrink: 1,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                }}
+            >
+                <div
+                    className={styles.sidebarHeaderStub}
+                    style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                >
                     {/* LEFT: DB+ Menu */}
                     <div style={{ display: 'flex', alignItems: 'center' }}>
                         {!isSearchActive && (
@@ -125,20 +170,46 @@ export const Navbar: React.FC<NavbarProps> = ({
                                     onClick={handleDbClick}
                                     data-dropdown-trigger="true"
                                     style={{
-                                        fontWeight: 900, fontSize: '1.2rem', color: 'var(--text-primary)',
-                                        cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
-                                        userSelect: 'none'
+                                        fontWeight: 900,
+                                        fontSize: '1.2rem',
+                                        color: 'var(--text-primary)',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        userSelect: 'none',
                                     }}
                                 >
-                                    <div style={{ background: 'var(--accent-primary)', color: '#fff', borderRadius: '4px', padding: '0 4px', pointerEvents: 'none' }}>DB</div>+
+                                    <div
+                                        style={{
+                                            background: 'var(--accent-primary)',
+                                            color: '#fff',
+                                            borderRadius: '4px',
+                                            padding: '0 4px',
+                                            pointerEvents: 'none',
+                                        }}
+                                    >
+                                        DB
+                                    </div>
+                                    +
                                 </div>
                                 {showDbMenu && (
                                     <Portal>
                                         {/* Backdrop */}
                                         <div
-                                            style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9998 }}
+                                            style={{
+                                                position: 'fixed',
+                                                top: 0,
+                                                left: 0,
+                                                right: 0,
+                                                bottom: 0,
+                                                zIndex: 9998,
+                                            }}
                                             onClick={() => setShowDbMenu(false)}
-                                            onContextMenu={(e) => { e.preventDefault(); setShowDbMenu(false); }}
+                                            onContextMenu={(e) => {
+                                                e.preventDefault();
+                                                setShowDbMenu(false);
+                                            }}
                                         />
                                         <div
                                             className={styles.dropdownMenu}
@@ -154,14 +225,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                                                 boxShadow: 'var(--shadow-lg)',
                                                 minWidth: '150px',
                                                 padding: '0.4rem',
-                                                userSelect: 'none'
+                                                userSelect: 'none',
                                             }}
                                             onClick={(e) => e.stopPropagation()}
                                         >
                                             <div
                                                 className={styles.dropdownItem}
-                                                onClick={() => { setShowPreferences(true); setShowDbMenu(false); }}
-                                                style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px' }}
+                                                onClick={() => {
+                                                    setShowPreferences(true);
+                                                    setShowDbMenu(false);
+                                                }}
+                                                style={{
+                                                    padding: '8px 12px',
+                                                    cursor: 'pointer',
+                                                    fontSize: '0.9rem',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '8px',
+                                                }}
                                             >
                                                 <Icons.Settings size={14} /> Preferences
                                             </div>
@@ -194,19 +275,21 @@ export const Navbar: React.FC<NavbarProps> = ({
                                         justifyContent: 'space-between',
                                         gap: '6px',
                                         padding: '4px 8px 4px 4px',
-                                        borderRadius: '6px'
+                                        borderRadius: '6px',
                                     }}
                                 >
-                                    <div style={{
-                                        width: '24px',
-                                        height: '24px',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        backgroundColor: 'var(--bg-tertiary)',
-                                        borderRadius: '4px',
-                                        flexShrink: 0
-                                    }}>
+                                    <div
+                                        style={{
+                                            width: '24px',
+                                            height: '24px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            backgroundColor: 'var(--bg-tertiary)',
+                                            borderRadius: '4px',
+                                            flexShrink: 0,
+                                        }}
+                                    >
                                         {getDbIcon(connection.db_type, 18)}
                                     </div>
                                     <Icons.ChevronDown size={12} style={{ opacity: 0.7 }} />
@@ -230,15 +313,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                                             padding: '0.4rem',
                                             userSelect: 'none',
                                             maxHeight: '300px',
-                                            overflowY: 'auto'
+                                            overflowY: 'auto',
                                         }}
                                     >
                                         {savedConnections.length === 0 ? (
-                                            <div style={{ padding: '12px', color: 'var(--text-muted)', fontSize: '0.85rem', textAlign: 'center' }}>
+                                            <div
+                                                style={{
+                                                    padding: '12px',
+                                                    color: 'var(--text-muted)',
+                                                    fontSize: '0.85rem',
+                                                    textAlign: 'center',
+                                                }}
+                                            >
                                                 No saved connections
                                             </div>
                                         ) : (
-                                            savedConnections.map(conn => (
+                                            savedConnections.map((conn) => (
                                                 <div
                                                     key={conn.id}
                                                     onClick={(e) => {
@@ -255,8 +345,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                                                         justifyContent: 'space-between',
                                                         gap: '8px',
                                                         borderRadius: '4px',
-                                                        backgroundColor: conn.id === connection.id ? 'var(--bg-tertiary)' : 'transparent',
-                                                        transition: 'background-color 0.15s ease'
+                                                        backgroundColor:
+                                                            conn.id === connection.id
+                                                                ? 'var(--bg-tertiary)'
+                                                                : 'transparent',
+                                                        transition: 'background-color 0.15s ease',
                                                     }}
                                                     onMouseEnter={(e) => {
                                                         e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)';
@@ -282,7 +375,12 @@ export const Navbar: React.FC<NavbarProps> = ({
 
                         {/* Refresh Button */}
                         {!isSearchActive && (
-                            <button className={styles.iconBtn} onClick={fetchTables} title="Refresh Connection" style={{ flexShrink: 0 }}>
+                            <button
+                                className={styles.iconBtn}
+                                onClick={fetchTables}
+                                title="Refresh Connection"
+                                style={{ flexShrink: 0 }}
+                            >
                                 <Icons.RefreshCw size={16} />
                             </button>
                         )}
@@ -304,7 +402,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                                         borderRadius: '4px',
                                         backgroundColor: 'var(--bg-tertiary)',
                                         color: 'var(--text-primary)',
-                                        outline: 'none'
+                                        outline: 'none',
                                     }}
                                     onKeyDown={(e) => {
                                         if (e.key === 'Escape') {
@@ -317,13 +415,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 </button>
                             </div>
                         ) : (
-                            <button className={styles.iconBtn} onClick={handleSearchClick} title="Search" style={{ flexShrink: 0 }}>
+                            <button
+                                className={styles.iconBtn}
+                                onClick={handleSearchClick}
+                                title="Search"
+                                style={{ flexShrink: 0 }}
+                            >
                                 <Icons.Search size={16} />
                             </button>
                         )}
 
                         {/* Sidebar Toggle */}
-                        <button className={styles.iconBtn} onClick={() => setSidebarOpen(!sidebarOpen)} title={sidebarOpen ? "Hide Sidebar" : "Show Sidebar"} style={{ flexShrink: 0 }}>
+                        <button
+                            className={styles.iconBtn}
+                            onClick={() => setSidebarOpen(!sidebarOpen)}
+                            title={sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar'}
+                            style={{ flexShrink: 0 }}
+                        >
                             {sidebarOpen ? <Icons.SidebarClose size={16} /> : <Icons.SidebarOpen size={16} />}
                         </button>
 
@@ -333,18 +441,33 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
 
                 {/* SQL and + buttons */}
-                <button className={styles.outlineBtn} onClick={handleAddQuery} title="New SQL Query" style={{ flexShrink: 0, marginLeft: '0.5rem' }}>SQL</button>
+                <button
+                    className={styles.outlineBtn}
+                    onClick={handleAddQuery}
+                    title="New SQL Query"
+                    style={{ flexShrink: 0, marginLeft: '0.5rem' }}
+                >
+                    SQL
+                </button>
                 <button
                     className={styles.outlineBtn}
                     onClick={handleAddTableTab}
                     title="New Table"
-                    style={{ width: '26px', height: '26px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                    style={{
+                        width: '26px',
+                        height: '26px',
+                        padding: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                    }}
                 >
                     <Icons.Plus size={14} />
                 </button>
             </div>
 
-            {/* CENTER SECTION - Connection Name (can shrink) */}
+            {/* CENTER SECTION - Compact connection status (can shrink) */}
             <div
                 style={{
                     flex: 1,
@@ -352,7 +475,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     justifyContent: 'center',
                     alignItems: 'center',
                     minWidth: 0,
-                    overflow: 'hidden'
+                    overflow: 'hidden',
                 }}
                 data-tauri-drag-region
             >
@@ -361,14 +484,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                     style={{
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '8px',
+                        gap: '7px',
                         minWidth: 0,
-                        overflow: 'hidden'
+                        overflow: 'hidden',
+                        whiteSpace: 'nowrap',
                     }}
+                    title={`${connection.environment.toUpperCase()} • ${connection.name}${connection.read_only ? ' • READ ONLY' : ''} • ${healthTitle}`}
                 >
-                    <div style={{ pointerEvents: 'none', display: 'flex' }}>
-                        {getDbIcon(connection.db_type, 16)}
-                    </div>
+                    <span
+                        style={{
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            backgroundColor: environmentColor,
+                            color: '#fff',
+                            fontSize: '0.65rem',
+                            fontWeight: 750,
+                            letterSpacing: '.035em',
+                            lineHeight: 1.35,
+                            userSelect: 'none',
+                            pointerEvents: 'none',
+                            flexShrink: 0,
+                        }}
+                    >
+                        {connection.environment.toUpperCase()}
+                    </span>
+                    <div style={{ pointerEvents: 'none', display: 'flex' }}>{getDbIcon(connection.db_type, 16)}</div>
                     <span
                         data-tauri-drag-region
                         style={{
@@ -380,10 +520,53 @@ export const Navbar: React.FC<NavbarProps> = ({
                             pointerEvents: 'none',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
-                            textOverflow: 'ellipsis'
+                            textOverflow: 'ellipsis',
                         }}
                     >
                         {connection.name}
+                    </span>
+                    {connection.read_only && (
+                        <span
+                            style={{
+                                color: '#b45309',
+                                fontSize: '0.65rem',
+                                fontWeight: 750,
+                                letterSpacing: '.035em',
+                                userSelect: 'none',
+                                pointerEvents: 'none',
+                                flexShrink: 0,
+                            }}
+                        >
+                            READ ONLY
+                        </span>
+                    )}
+                    <span
+                        role="status"
+                        aria-live="polite"
+                        title={healthTitle}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            color: 'var(--text-secondary)',
+                            fontSize: '0.7rem',
+                            opacity: 0.85,
+                            userSelect: 'none',
+                            pointerEvents: 'none',
+                            flexShrink: 0,
+                        }}
+                    >
+                        <span
+                            aria-hidden="true"
+                            style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                backgroundColor: healthColor,
+                                flexShrink: 0,
+                            }}
+                        />
+                        {healthLabel}
                     </span>
                 </div>
             </div>
@@ -415,20 +598,33 @@ export const Navbar: React.FC<NavbarProps> = ({
                             border: '1px solid var(--border-color)',
                             flexShrink: 0,
                             marginRight: '0.5rem',
-                            height: '28px'
+                            height: '28px',
                         }}
                     >
                         <span style={{ fontSize: '0.85rem', fontWeight: 500 }}>Changes</span>
                         {totalChanges > 0 && <span style={{ fontSize: '0.85rem', opacity: 0.8 }}>{totalChanges}</span>}
-                        <div style={{
-                            width: 6, height: 6, borderRadius: '50%',
-                            backgroundColor: totalChanges > 0 ? '#f59e0b' : '#10b981',
-                            opacity: 1
-                        }} />
+                        <div
+                            style={{
+                                width: 6,
+                                height: 6,
+                                borderRadius: '50%',
+                                backgroundColor: totalChanges > 0 ? '#f59e0b' : '#10b981',
+                                opacity: 1,
+                            }}
+                        />
                     </button>
                 )}
                 <div className={styles.verticalDivider} style={{ marginRight: 0 }}></div>
-                <div style={{ display: 'flex', alignItems: 'center', height: '100%', flexShrink: 0, gap: '0.5rem', padding: '0 0.25rem' }}>
+                <div
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        height: '100%',
+                        flexShrink: 0,
+                        gap: '0.5rem',
+                        padding: '0 0.25rem',
+                    }}
+                >
                     <button className={styles.iconBtn} onClick={handleOpenLogs} title="Logs">
                         <Icons.Activity size={16} />
                     </button>
@@ -449,9 +645,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 handleOpenEditWindow();
                             }
                         }}
-                        title={showEditWindow ? "Close Edit Pane" : "Open Edit Pane"}
+                        title={showEditWindow ? 'Close Edit Pane' : 'Open Edit Pane'}
                         style={{
-                            backgroundColor: showEditWindow ? 'var(--bg-tertiary)' : 'transparent'
+                            backgroundColor: showEditWindow ? 'var(--bg-tertiary)' : 'transparent',
                         }}
                     >
                         <Icons.ListPlus size={16} />

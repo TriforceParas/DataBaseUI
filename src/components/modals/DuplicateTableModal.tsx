@@ -14,7 +14,7 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
     tableName,
     existingTables,
     onConfirm,
-    onCancel
+    onCancel,
 }) => {
     const [newName, setNewName] = useState(`${tableName}_copy`);
     const [duplicateType, setDuplicateType] = useState<'schema' | 'everything'>('everything');
@@ -36,27 +36,47 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
     return (
         <BaseModal
             title="Duplicate Table"
-            icon={<div className={styles.iconWrapper}><RiFileCopyLine size={32} color="var(--accent-primary)" /></div>}
+            icon={
+                <div className={styles.iconWrapper}>
+                    <RiFileCopyLine size={32} color="var(--accent-primary)" />
+                </div>
+            }
             onClose={onCancel}
         >
             <form onSubmit={handleSubmit}>
                 <div style={{ marginBottom: '1rem' }}>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                    <label
+                        style={{
+                            display: 'block',
+                            marginBottom: '0.5rem',
+                            color: 'var(--text-secondary)',
+                            fontSize: '0.9rem',
+                        }}
+                    >
                         Source Table
                     </label>
-                    <div style={{
-                        padding: '0.75rem',
-                        backgroundColor: 'var(--bg-tertiary)',
-                        borderRadius: '6px',
-                        color: 'var(--text-primary)',
-                        fontFamily: 'monospace'
-                    }}>
+                    <div
+                        style={{
+                            padding: '0.75rem',
+                            backgroundColor: 'var(--bg-tertiary)',
+                            borderRadius: '6px',
+                            color: 'var(--text-primary)',
+                            fontFamily: 'monospace',
+                        }}
+                    >
                         {tableName}
                     </div>
                 </div>
 
                 <div style={{ marginBottom: '1rem' }}>
-                    <label style={{ display: 'block', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                    <label
+                        style={{
+                            display: 'block',
+                            marginBottom: '0.5rem',
+                            color: 'var(--text-secondary)',
+                            fontSize: '0.9rem',
+                        }}
+                    >
                         New Table Name
                     </label>
                     <input
@@ -69,14 +89,30 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                         required
                     />
                     {error && (
-                        <div style={{ color: '#ef4444', fontSize: '0.85rem', marginTop: '0.5rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <div
+                            style={{
+                                color: '#ef4444',
+                                fontSize: '0.85rem',
+                                marginTop: '0.5rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                            }}
+                        >
                             <span>⚠️</span> {error}
                         </div>
                     )}
                 </div>
 
                 <div style={{ marginBottom: '1.5rem' }}>
-                    <label style={{ display: 'block', marginBottom: '0.75rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
+                    <label
+                        style={{
+                            display: 'block',
+                            marginBottom: '0.75rem',
+                            color: 'var(--text-secondary)',
+                            fontSize: '0.9rem',
+                        }}
+                    >
                         Duplicate Options
                     </label>
                     <div style={{ display: 'flex', gap: '0.75rem' }}>
@@ -91,7 +127,7 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                                 border: `2px solid ${duplicateType === 'schema' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
                                 backgroundColor: duplicateType === 'schema' ? 'rgba(74, 144, 226, 0.1)' : 'transparent',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s'
+                                transition: 'all 0.2s',
                             }}
                         >
                             <input
@@ -102,8 +138,12 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                                 style={{ margin: 0 }}
                             />
                             <div>
-                                <div style={{ color: 'var(--text-primary)', fontWeight: 500, fontSize: '0.9rem' }}>Only Schema</div>
-                                <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Structure only, no data</div>
+                                <div style={{ color: 'var(--text-primary)', fontWeight: 500, fontSize: '0.9rem' }}>
+                                    Only Schema
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+                                    Structure only, no data
+                                </div>
                             </div>
                         </label>
                         <label
@@ -115,9 +155,10 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                                 padding: '0.75rem 1rem',
                                 borderRadius: '6px',
                                 border: `2px solid ${duplicateType === 'everything' ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                                backgroundColor: duplicateType === 'everything' ? 'rgba(74, 144, 226, 0.1)' : 'transparent',
+                                backgroundColor:
+                                    duplicateType === 'everything' ? 'rgba(74, 144, 226, 0.1)' : 'transparent',
                                 cursor: 'pointer',
-                                transition: 'all 0.2s'
+                                transition: 'all 0.2s',
                             }}
                         >
                             <input
@@ -128,7 +169,9 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                                 style={{ margin: 0 }}
                             />
                             <div>
-                                <div style={{ color: 'var(--text-primary)', fontWeight: 500, fontSize: '0.9rem' }}>Everything</div>
+                                <div style={{ color: 'var(--text-primary)', fontWeight: 500, fontSize: '0.9rem' }}>
+                                    Everything
+                                </div>
                                 <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>Schema + all data</div>
                             </div>
                         </label>
@@ -145,7 +188,7 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                             backgroundColor: 'transparent',
                             border: '1px solid var(--border-color)',
                             color: 'var(--text-primary)',
-                            padding: '0.5rem 1rem'
+                            padding: '0.5rem 1rem',
                         }}
                     >
                         Cancel
@@ -156,7 +199,7 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
                         style={{
                             flex: 'none',
                             backgroundColor: 'var(--accent-primary)',
-                            padding: '0.5rem 1rem'
+                            padding: '0.5rem 1rem',
                         }}
                     >
                         Duplicate

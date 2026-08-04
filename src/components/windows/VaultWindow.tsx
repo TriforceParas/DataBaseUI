@@ -1,427 +1,458 @@
-import React, { useState, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { emit } from '@tauri-apps/api/event';
+import { RiAddLine, RiDeleteBin7Line, RiKey2Line, RiSearchLine, RiShieldKeyholeLine } from 'react-icons/ri';
+import { type Credential, type SshKey, type TlsCertificate } from '../../types';
+import * as api from '../../api';
 
-import { Credential, SshKey } from '../../types';
-import { RiDeleteBin7Line, RiKey2Line, RiAddLine, RiShieldKeyholeLine, RiSearchLine } from 'react-icons/ri';
+type AddMode = 'credential' | 'ssh' | 'tls' | null;
+
+const fieldStyle: React.CSSProperties = {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '0.68rem',
+    borderRadius: 5,
+    border: '1px solid #4a5568',
+    background: '#171923',
+    color: '#fff',
+};
+
+const SecretField = ({
+    label,
+    value,
+    onChange,
+    multiline = false,
+    placeholder,
+}: {
+    label: string;
+    value: string;
+    onChange: (value: string) => void;
+    multiline?: boolean;
+    placeholder?: string;
+}) => (
+    <label style={{ display: 'block' }}>
+        <span style={{ display: 'block', marginBottom: 5, color: '#cbd5e0', fontSize: '0.8rem', fontWeight: 600 }}>
+            {label}
+        </span>
+        {multiline ? (
+            <textarea
+                style={{
+                    ...fieldStyle,
+                    minHeight: 105,
+                    resize: 'vertical',
+                    fontFamily: 'monospace',
+                    fontSize: '0.76rem',
+                }}
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+                placeholder={placeholder}
+                spellCheck={false}
+            />
+        ) : (
+            <input
+                style={fieldStyle}
+                type={
+                    label.toLowerCase().includes('password') || label.toLowerCase().includes('passphrase')
+                        ? 'password'
+                        : 'text'
+                }
+                value={value}
+                onChange={(event) => onChange(event.target.value)}
+                placeholder={placeholder}
+                autoComplete="off"
+            />
+        )}
+    </label>
+);
 
 export const VaultWindow: React.FC = () => {
     const [credentials, setCredentials] = useState<Credential[]>([]);
     const [sshKeys, setSshKeys] = useState<SshKey[]>([]);
-    const [isAdding, setIsAdding] = useState(false);
-    const [isAddingSsh, setIsAddingSsh] = useState(false);
-    const [searchTerm, setSearchTerm] = useState('');
-
-    // New Credential Form
-    const [newName, setNewName] = useState('');
-    const [newUsername, setNewUsername] = useState('');
-    const [newPassword, setNewPassword] = useState('');
-    const [newSshKeyName, setNewSshKeyName] = useState('');
-    const [newPrivateKey, setNewPrivateKey] = useState('');
+    const [tlsProfiles, setTlsProfiles] = useState<TlsCertificate[]>([]);
+    const [mode, setMode] = useState<AddMode>(null);
+    const [search, setSearch] = useState('');
     const [error, setError] = useState<string | null>(null);
 
-    useEffect(() => {
-        fetchCredentials();
-        fetchSshKeys();
+    const [name, setName] = useState('');
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
+    const [privateKey, setPrivateKey] = useState('');
+    const [passphrase, setPassphrase] = useState('');
+    const [caCertificate, setCaCertificate] = useState('');
+    const [clientCertificate, setClientCertificate] = useState('');
+    const [clientKey, setClientKey] = useState('');
+
+    const refresh = useCallback(async () => {
+        const [credentialItems, sshItems, tlsItems] = await Promise.all([
+            api.listCredentials(),
+            api.listSshKeys(),
+            api.listTlsCertificates(),
+        ]);
+        setCredentials(credentialItems);
+        setSshKeys(sshItems);
+        setTlsProfiles(tlsItems);
     }, []);
 
-    const fetchCredentials = async () => {
-        try {
-            const creds = await invoke<Credential[]>('list_credentials');
-            setCredentials(creds);
-        } catch (e) {
-            console.error("Failed to fetch credentials", e);
-        }
+    useEffect(() => {
+        void refresh().catch((error) => setError(String(error)));
+    }, [refresh]);
+
+    const resetForm = () => {
+        setMode(null);
+        setName('');
+        setUsername('');
+        setPassword('');
+        setPrivateKey('');
+        setPassphrase('');
+        setCaCertificate('');
+        setClientCertificate('');
+        setClientKey('');
+        setError(null);
     };
 
-    const fetchSshKeys = async () => {
-        try {
-            setSshKeys(await invoke<SshKey[]>('list_ssh_keys'));
-        } catch (e) {
-            console.error("Failed to fetch SSH keys", e);
-        }
+    const finishMutation = async () => {
+        resetForm();
+        await refresh();
+        await emit('vault-changed');
     };
 
-
-
-    const handleSave = async () => {
-        if (!newName || !newUsername || !newPassword) {
-            setError("All fields are required");
-            return;
-        }
+    const saveCredential = async () => {
+        if (!name.trim() || !username.trim() || !password)
+            return setError('Name, username, and password are required.');
         setError(null);
         try {
-            await invoke('save_credential', {
-                name: newName,
-                username: newUsername,
-                password: newPassword
-            });
-            setIsAdding(false);
-            setNewName('');
-            setNewUsername('');
-            setNewPassword('');
-            await fetchCredentials();
-            await emit('vault-changed');
-        } catch (e) {
-            setError(typeof e === 'string' ? e : "Failed to save");
-            console.error(e);
+            await api.saveCredential(name.trim(), username, password);
+            await finishMutation();
+        } catch (reason) {
+            setError(String(reason));
         }
     };
 
-    const handleSaveSshKey = async () => {
-        if (!newSshKeyName.trim() || !newPrivateKey.includes('PRIVATE KEY')) {
-            setError("Enter a name and a valid OpenSSH/PEM private key");
-            return;
-        }
+    const saveSshKey = async () => {
+        if (!name.trim() || !privateKey.includes('PRIVATE KEY'))
+            return setError('A name and PEM/OpenSSH private key are required.');
         setError(null);
         try {
-            await invoke('save_ssh_key', {
-                name: newSshKeyName,
-                privateKey: newPrivateKey,
-            });
-            setIsAddingSsh(false);
-            setNewSshKeyName('');
-            setNewPrivateKey('');
-            await fetchSshKeys();
-            await emit('vault-changed');
-        } catch (e) {
-            setError(typeof e === 'string' ? e : "Failed to save SSH key");
+            await api.saveSshKey(name.trim(), privateKey, passphrase);
+            await finishMutation();
+        } catch (reason) {
+            setError(String(reason));
         }
     };
 
-    const handleDeleteSshKey = async (id: string, name: string) => {
-        if (!confirm(`Delete SSH key "${name}" from the OS vault?`)) return;
+    const saveTlsProfile = async () => {
+        if (!name.trim()) return setError('A TLS profile name is required.');
+        if (!caCertificate.trim() && (!clientCertificate.trim() || !clientKey.trim()))
+            return setError('Add a CA bundle, a client certificate/key pair, or both.');
+        setError(null);
         try {
-            await invoke('delete_ssh_key', { id });
-            await fetchSshKeys();
+            await api.saveTlsCertificate(name.trim(), caCertificate, clientCertificate, clientKey);
+            await finishMutation();
+        } catch (reason) {
+            setError(String(reason));
+        }
+    };
+
+    const remove = async (kind: 'credential' | 'ssh' | 'tls', id: string, itemName: string) => {
+        if (!window.confirm(`Delete ${kind === 'tls' ? 'TLS profile' : kind} “${itemName}” from the OS vault?`)) return;
+        try {
+            if (kind === 'credential') await api.deleteCredential(id);
+            else if (kind === 'ssh') await api.deleteSshKey(id);
+            else await api.deleteTlsCertificate(id);
+            await refresh();
             await emit('vault-changed');
-        } catch (e) {
-            setError(typeof e === 'string' ? e : "Failed to delete SSH key");
+        } catch (reason) {
+            setError(String(reason));
         }
     };
 
-    const handleDelete = async (id: string, name: string) => {
-        if (confirm(`Are you sure you want to delete credential "${name}"?`)) {
-            try {
-                await invoke('delete_credential', { id });
-                await fetchCredentials();
-                await emit('vault-changed');
-            } catch (e) {
-                console.error("Failed to delete", e);
-            }
-        }
-    };
+    const normalizedSearch = search.trim().toLowerCase();
+    const visibleCredentials = useMemo(
+        () =>
+            credentials.filter(
+                (item) => !normalizedSearch || `${item.name} ${item.username}`.toLowerCase().includes(normalizedSearch)
+            ),
+        [credentials, normalizedSearch]
+    );
+    const visibleSshKeys = useMemo(
+        () => sshKeys.filter((item) => !normalizedSearch || item.name.toLowerCase().includes(normalizedSearch)),
+        [sshKeys, normalizedSearch]
+    );
+    const visibleTlsProfiles = useMemo(
+        () => tlsProfiles.filter((item) => !normalizedSearch || item.name.toLowerCase().includes(normalizedSearch)),
+        [tlsProfiles, normalizedSearch]
+    );
 
-
-
-    const filteredCreds = credentials.filter(c =>
-        c.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        c.username.toLowerCase().includes(searchTerm.toLowerCase())
+    const card = (kind: 'credential' | 'ssh' | 'tls', id: string, itemName: string, subtitle: string) => (
+        <div
+            key={`${kind}-${id}`}
+            style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '0.85rem 1rem',
+                border: '1px solid #3b4352',
+                borderRadius: 8,
+                background: '#252b37',
+            }}
+        >
+            <div
+                style={{
+                    width: 35,
+                    height: 35,
+                    borderRadius: 8,
+                    display: 'grid',
+                    placeItems: 'center',
+                    background: kind === 'tls' ? '#164e63' : kind === 'ssh' ? '#4c1d95' : '#1e40af',
+                }}
+            >
+                <RiKey2Line />
+            </div>
+            <div style={{ flex: 1 }}>
+                <strong>{itemName}</strong>
+                <div style={{ color: '#a0aec0', fontSize: '0.76rem', marginTop: 3 }}>{subtitle}</div>
+            </div>
+            <button
+                type="button"
+                aria-label={`Delete ${itemName}`}
+                onClick={() => void remove(kind, id, itemName)}
+                style={{
+                    border: 0,
+                    background: 'rgba(239,68,68,.12)',
+                    color: '#fc8181',
+                    borderRadius: 6,
+                    padding: 8,
+                    cursor: 'pointer',
+                }}
+            >
+                <RiDeleteBin7Line />
+            </button>
+        </div>
     );
 
     return (
-        <div style={{
-            height: '100vh',
-            background: '#1a1b1e', // Dark metallic theme
-            color: '#e2e8f0',
-            fontFamily: 'Inter, sans-serif',
-            display: 'flex',
-            flexDirection: 'column'
-        }}>
-            {/* Header */}
-            <div style={{
-                padding: '1rem 1.5rem',
-                borderBottom: '1px solid #2d3748',
-                background: '#2d3748',
+        <div
+            style={{
+                height: '100vh',
                 display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{
-                        background: 'linear-gradient(135deg, #fbbf24 0%, #d97706 100%)',
-                        padding: '0.4rem',
-                        borderRadius: '6px',
-                        boxShadow: '0 0 10px rgba(217, 119, 6, 0.3)'
-                    }}>
-                        <RiShieldKeyholeLine size={24} color="#fff" />
-                    </div>
-                    <div>
-                        <h1 style={{ fontSize: '1.2rem', fontWeight: 700, margin: 0 }}>Credential Vault</h1>
-                        <div style={{ fontSize: '0.75rem', color: '#a0aec0' }}>Secure Storage</div>
+                flexDirection: 'column',
+                background: '#171923',
+                color: '#edf2f7',
+                fontFamily: 'Inter, system-ui, sans-serif',
+            }}
+        >
+            <header
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '1rem 1.4rem',
+                    borderBottom: '1px solid #2d3748',
+                    background: '#222834',
+                }}
+            >
+                <div style={{ background: 'linear-gradient(135deg,#fbbf24,#d97706)', padding: 8, borderRadius: 8 }}>
+                    <RiShieldKeyholeLine size={23} />
+                </div>
+                <div>
+                    <h1 style={{ fontSize: '1.1rem', margin: 0 }}>Operating-system vault</h1>
+                    <div style={{ color: '#a0aec0', fontSize: '0.73rem', marginTop: 3 }}>
+                        Passwords, SSH keys, passphrases, and TLS material never enter profile storage.
                     </div>
                 </div>
+            </header>
 
-            </div>
-
-            {/* Main Content */}
-            <div style={{ flex: 1, padding: '1.5rem 1.5rem 1.5rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem', overflowY: 'auto' }} className="vault-content">
-
-                {/* Search & Actions */}
-                <div style={{ display: 'flex', gap: '0.75rem' }}>
-                    <div style={{ position: 'relative', flex: 1 }}>
-                        <RiSearchLine size={18} style={{ position: 'absolute', left: '10px', top: '10px', color: '#718096' }} />
-                        <input
-                            type="text"
-                            placeholder="Search credentials..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            style={{
-                                width: '100%',
-                                padding: '0.6rem 0.6rem 0.6rem 2.2rem',
-                                background: '#2d3748',
-                                border: '1px solid #4a5568',
-                                borderRadius: '6px',
-                                color: 'white',
-                                fontSize: '0.9rem'
-                            }}
-                        />
-                    </div>
+            <div style={{ display: 'flex', gap: 8, padding: '1rem 1.4rem', borderBottom: '1px solid #2d3748' }}>
+                <div style={{ position: 'relative', flex: 1 }}>
+                    <RiSearchLine style={{ position: 'absolute', top: 10, left: 10, color: '#718096' }} />
+                    <input
+                        style={{ ...fieldStyle, paddingLeft: 34 }}
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Search vault metadata…"
+                    />
+                </div>
+                {(
+                    [
+                        ['credential', 'Database credential'],
+                        ['ssh', 'SSH key'],
+                        ['tls', 'TLS profile'],
+                    ] as const
+                ).map(([value, label]) => (
                     <button
-                        onClick={() => { setIsAdding(true); setIsAddingSsh(false); }}
+                        key={value}
+                        type="button"
+                        onClick={() => {
+                            resetForm();
+                            setMode(value);
+                        }}
                         style={{
-                            background: '#3182ce',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '6px',
-                            padding: '0 1rem',
+                            border: 0,
+                            borderRadius: 6,
+                            padding: '0 0.85rem',
+                            background: value === 'tls' ? '#0e7490' : value === 'ssh' ? '#6b46c1' : '#2b6cb0',
+                            color: '#fff',
                             cursor: 'pointer',
+                            fontWeight: 650,
                             display: 'flex',
                             alignItems: 'center',
-                            gap: '0.5rem',
-                            fontWeight: 600,
-                            fontSize: '0.9rem'
+                            gap: 5,
                         }}
                     >
-                        <RiAddLine size={18} /> Add New
+                        <RiAddLine /> {label}
                     </button>
-                    <button
-                        onClick={() => { setIsAddingSsh(true); setIsAdding(false); }}
+                ))}
+            </div>
+
+            <main style={{ flex: 1, overflowY: 'auto', padding: '1.2rem 1.4rem' }}>
+                {mode && (
+                    <section
                         style={{
-                            background: '#805ad5',
-                            color: 'white',
-                            border: 'none',
-                            borderRadius: '6px',
-                            padding: '0 1rem',
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            fontSize: '0.9rem'
+                            border: '1px solid #4a5568',
+                            borderRadius: 9,
+                            background: '#252b37',
+                            padding: '1rem',
+                            marginBottom: '1rem',
                         }}
                     >
-                        Add SSH Key
-                    </button>
-                </div>
-
-                <style>{`
-                    .vault-content::-webkit-scrollbar {
-                        width: 8px;
-                    }
-                    .vault-content::-webkit-scrollbar-track {
-                        background: transparent;
-                    }
-                    .vault-content::-webkit-scrollbar-thumb {
-                        background: #4a5568;
-                        border-radius: 10px;
-                        border: 2px solid #1a1b1e;
-                    }
-                    .vault-content::-webkit-scrollbar-thumb:hover {
-                        background: #718096;
-                    }
-                `}</style>
-
-                {/* List or Form */}
-                <div style={{ flex: 1 }}>
-                    {isAddingSsh ? (
-                        <div style={{
-                            background: '#2d3748',
-                            borderRadius: '8px',
-                            padding: '1.5rem',
-                            border: '1px solid #805ad5'
-                        }}>
-                            <h3 style={{ marginTop: 0 }}>New SSH Private Key</h3>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                <input
-                                    type="text"
-                                    placeholder="Friendly name, e.g. Production Bastion"
-                                    value={newSshKeyName}
-                                    onChange={e => setNewSshKeyName(e.target.value)}
-                                    style={{ padding: '0.65rem', borderRadius: 4, border: '1px solid #4a5568', background: '#1a1b1e', color: 'white' }}
-                                />
-                                <textarea
-                                    placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                                    value={newPrivateKey}
-                                    onChange={e => setNewPrivateKey(e.target.value)}
-                                    rows={10}
-                                    spellCheck={false}
-                                    style={{ padding: '0.65rem', borderRadius: 4, border: '1px solid #4a5568', background: '#1a1b1e', color: 'white', fontFamily: 'monospace', resize: 'vertical' }}
-                                />
-                                <div style={{ fontSize: '0.78rem', color: '#a0aec0' }}>
-                                    The private key is stored only in your operating system credential vault. Vaulted keys must currently be unencrypted.
-                                </div>
-                                {error && <div style={{ color: '#fc8181' }}>{error}</div>}
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                                    <button onClick={() => { setIsAddingSsh(false); setNewPrivateKey(''); }} style={{ padding: '0.6rem 1rem', background: 'transparent', border: '1px solid #4a5568', color: '#cbd5e0', borderRadius: 4 }}>Cancel</button>
-                                    <button onClick={handleSaveSshKey} style={{ padding: '0.6rem 1rem', background: '#6b46c1', border: 'none', color: 'white', borderRadius: 4, fontWeight: 600 }}>Store in Vault</button>
-                                </div>
-                            </div>
-                        </div>
-                    ) : isAdding ? (
-                        <div style={{
-                            background: '#2d3748',
-                            borderRadius: '8px',
-                            padding: '1.5rem',
-                            border: '1px solid #4a5568',
-                            animation: 'slideIn 0.2s ease-out'
-                        }}>
-                            <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#f7fafc' }}>
-                                <RiKey2Line size={20} /> New Credential
-                            </h3>
-
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                <div>
-                                    <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.4rem' }}>Friendly Name</label>
-                                    <input
-                                        type="text"
-                                        placeholder="e.g. Production DB"
-                                        value={newName}
-                                        onChange={(e) => setNewName(e.target.value)}
-                                        style={{ width: '100%', padding: '0.6rem', borderRadius: '4px', border: '1px solid #4a5568', background: '#1a1b1e', color: 'white' }}
+                        <h2 style={{ margin: '0 0 0.9rem', fontSize: '0.95rem' }}>
+                            New{' '}
+                            {mode === 'credential'
+                                ? 'database credential'
+                                : mode === 'ssh'
+                                  ? 'SSH private key'
+                                  : 'TLS certificate profile'}
+                        </h2>
+                        <div style={{ display: 'grid', gap: 11 }}>
+                            <SecretField
+                                label="Friendly name"
+                                value={name}
+                                onChange={setName}
+                                placeholder={
+                                    mode === 'tls' ? 'AWS production CA + client certificate' : 'Production access'
+                                }
+                            />
+                            {mode === 'credential' && (
+                                <>
+                                    <SecretField label="Username" value={username} onChange={setUsername} />
+                                    <SecretField label="Password" value={password} onChange={setPassword} />
+                                </>
+                            )}
+                            {mode === 'ssh' && (
+                                <>
+                                    <SecretField
+                                        label="Private key"
+                                        value={privateKey}
+                                        onChange={setPrivateKey}
+                                        multiline
+                                        placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
                                     />
-                                </div>
-                                <div style={{ display: 'flex', gap: '1rem' }}>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.4rem' }}>Username</label>
-                                        <input
-                                            type="text"
-                                            placeholder="admin"
-                                            value={newUsername}
-                                            onChange={(e) => setNewUsername(e.target.value)}
-                                            style={{ width: '100%', padding: '0.6rem', borderRadius: '4px', border: '1px solid #4a5568', background: '#1a1b1e', color: 'white' }}
-                                        />
+                                    <SecretField
+                                        label="Passphrase (optional)"
+                                        value={passphrase}
+                                        onChange={setPassphrase}
+                                    />
+                                    <div style={{ color: '#a0aec0', fontSize: '0.74rem' }}>
+                                        The key and passphrase use separate vault entries. The passphrase is supplied to
+                                        OpenSSH through a one-shot askpass helper, never a process argument.
                                     </div>
-                                    <div style={{ flex: 1 }}>
-                                        <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.4rem' }}>Password</label>
-                                        <input
-                                            type="password"
-                                            placeholder="••••••••"
-                                            value={newPassword}
-                                            onChange={(e) => setNewPassword(e.target.value)}
-                                            style={{ width: '100%', padding: '0.6rem', borderRadius: '4px', border: '1px solid #4a5568', background: '#1a1b1e', color: 'white' }}
-                                        />
-                                    </div>
-                                </div>
-
-                                {error && (
-                                    <div style={{ color: '#fc8181', fontSize: '0.9rem' }}>{error}</div>
-                                )}
-
-                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '0.5rem' }}>
-                                    <button
-                                        onClick={() => setIsAdding(false)}
-                                        style={{ padding: '0.6rem 1rem', background: 'transparent', border: '1px solid #4a5568', color: '#cbd5e0', borderRadius: '4px', cursor: 'pointer' }}
-                                    >
-                                        Cancel
-                                    </button>
-                                    <button
-                                        onClick={handleSave}
-                                        style={{ padding: '0.6rem 1rem', background: '#2b6cb0', border: 'none', color: 'white', borderRadius: '4px', cursor: 'pointer', fontWeight: 600 }}
-                                    >
-                                        Save Securely
-                                    </button>
-                                </div>
-                            </div>
-                        </div>
-                    ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                            {filteredCreds.map(cred => (
-                                <div key={cred.id} style={{
-                                    background: '#2d3748',
-                                    borderRadius: '8px',
-                                    padding: '1rem',
-                                    display: 'flex', // Flex layout
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    border: '1px solid transparent',
-                                    transition: 'all 0.2s',
-                                    cursor: 'default'
-                                }}
-                                    onMouseEnter={(e) => e.currentTarget.style.borderColor = '#4a5568'}
-                                    onMouseLeave={(e) => e.currentTarget.style.borderColor = 'transparent'}
-                                >
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                                        <div style={{
-                                            background: '#4a5568',
-                                            padding: '0.5rem',
-                                            borderRadius: '50%',
-                                            display: 'flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center'
-                                        }}>
-                                            <RiKey2Line size={20} color="#e2e8f0" />
-                                        </div>
-                                        <div>
-                                            <div style={{ fontWeight: 600, color: '#f7fafc' }}>{cred.name}</div>
-                                            <div style={{ fontSize: '0.85rem', color: '#a0aec0' }}>User: {cred.username}</div>
-                                            <div style={{ fontSize: '0.7rem', color: '#718096', marginTop: '2px' }}>ID: {cred.id.substring(0, 8)}...</div>
-                                        </div>
-                                    </div>
-                                    <button
-                                        onClick={() => handleDelete(cred.id, cred.name)}
-                                        style={{
-                                            background: 'rgba(245, 101, 101, 0.1)',
-                                            color: '#fc8181',
-                                            border: 'none',
-                                            padding: '0.5rem',
-                                            borderRadius: '6px',
-                                            cursor: 'pointer',
-                                            transition: 'background 0.2s'
-                                        }}
-                                        title="Delete Credential"
-                                        onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(245, 101, 101, 0.2)'}
-                                        onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(245, 101, 101, 0.1)'}
-                                    >
-                                        <RiDeleteBin7Line size={18} />
-                                    </button>
-                                </div>
-                            ))}
-
-                            {sshKeys.map(key => (
-                                <div key={key.id} style={{
-                                    background: '#2d3748',
-                                    borderRadius: '8px',
-                                    padding: '1rem',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    border: '1px solid #553c9a'
-                                }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                                        <RiKey2Line size={22} color="#b794f4" />
-                                        <div>
-                                            <div style={{ fontWeight: 600 }}>{key.name}</div>
-                                            <div style={{ fontSize: '0.78rem', color: '#b794f4' }}>SSH private key · OS vault</div>
-                                        </div>
-                                    </div>
-                                    <button
-                                        onClick={() => handleDeleteSshKey(key.id, key.name)}
-                                        style={{ background: 'rgba(245,101,101,.1)', color: '#fc8181', border: 'none', padding: '0.5rem', borderRadius: 6 }}
-                                    >
-                                        <RiDeleteBin7Line size={18} />
-                                    </button>
-                                </div>
-                            ))}
-
-                            {filteredCreds.length === 0 && sshKeys.length === 0 && (
-                                <div style={{ textAlign: 'center', padding: '3rem', color: '#718096' }}>
-                                    <RiShieldKeyholeLine size={48} style={{ opacity: 0.2, marginBottom: '1rem' }} />
-                                    <div>No credentials found in vault.</div>
+                                </>
+                            )}
+                            {mode === 'tls' && (
+                                <>
+                                    <SecretField
+                                        label="CA bundle (optional)"
+                                        value={caCertificate}
+                                        onChange={setCaCertificate}
+                                        multiline
+                                        placeholder="-----BEGIN CERTIFICATE-----"
+                                    />
+                                    <SecretField
+                                        label="Client certificate (optional; requires key)"
+                                        value={clientCertificate}
+                                        onChange={setClientCertificate}
+                                        multiline
+                                        placeholder="-----BEGIN CERTIFICATE-----"
+                                    />
+                                    <SecretField
+                                        label="Client private key (optional; requires certificate)"
+                                        value={clientKey}
+                                        onChange={setClientKey}
+                                        multiline
+                                        placeholder="-----BEGIN PRIVATE KEY-----"
+                                    />
+                                </>
+                            )}
+                            {error && (
+                                <div role="alert" style={{ color: '#fc8181', fontSize: '0.8rem' }}>
+                                    {error}
                                 </div>
                             )}
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                                <button
+                                    type="button"
+                                    onClick={resetForm}
+                                    style={{ ...fieldStyle, width: 'auto', cursor: 'pointer' }}
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        void (mode === 'credential'
+                                            ? saveCredential()
+                                            : mode === 'ssh'
+                                              ? saveSshKey()
+                                              : saveTlsProfile())
+                                    }
+                                    style={{
+                                        ...fieldStyle,
+                                        width: 'auto',
+                                        border: 0,
+                                        background: '#3182ce',
+                                        cursor: 'pointer',
+                                        fontWeight: 700,
+                                    }}
+                                >
+                                    Store securely
+                                </button>
+                            </div>
+                        </div>
+                    </section>
+                )}
+
+                {!mode && error && (
+                    <div role="alert" style={{ marginBottom: 10, color: '#fc8181' }}>
+                        {error}
+                    </div>
+                )}
+                <div style={{ display: 'grid', gap: 9 }}>
+                    {visibleCredentials.map((item) =>
+                        card('credential', item.id, item.name, `Database credential · ${item.username}`)
+                    )}
+                    {visibleSshKeys.map((item) =>
+                        card(
+                            'ssh',
+                            item.id,
+                            item.name,
+                            `SSH private key · ${item.is_encrypted ? 'passphrase protected' : 'unencrypted'}`
+                        )
+                    )}
+                    {visibleTlsProfiles.map((item) =>
+                        card(
+                            'tls',
+                            item.id,
+                            item.name,
+                            `TLS · ${item.has_ca_certificate ? 'CA trust' : ''}${item.has_ca_certificate && item.has_client_key ? ' + ' : ''}${item.has_client_key ? 'client authentication' : ''}`
+                        )
+                    )}
+                    {visibleCredentials.length + visibleSshKeys.length + visibleTlsProfiles.length === 0 && (
+                        <div style={{ textAlign: 'center', color: '#718096', padding: '3rem' }}>
+                            <RiShieldKeyholeLine size={42} style={{ opacity: 0.3 }} />
+                            <div style={{ marginTop: 10 }}>No matching vault entries.</div>
                         </div>
                     )}
                 </div>
-            </div>
+            </main>
         </div>
     );
-}
+};

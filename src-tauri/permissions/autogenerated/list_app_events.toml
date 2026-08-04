@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-app-events"
+description = "Enables the list_app_events command without any pre-configured scope."
+commands.allow = ["list_app_events"]
+
+[[permission]]
+identifier = "deny-list-app-events"
+description = "Denies the list_app_events command without any pre-configured scope."
+commands.deny = ["list_app_events"]

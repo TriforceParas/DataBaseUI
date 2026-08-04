@@ -20,7 +20,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
     cancelText = 'Cancel',
     onConfirm,
     onCancel,
-    isDangerous = true
+    isDangerous = true,
 }) => {
     return (
         <BaseModal
@@ -28,12 +28,14 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             icon={isDangerous ? <RiErrorWarningLine size={24} color="#ef4444" /> : undefined}
             onClose={onCancel}
         >
-            <p style={{
-                color: 'var(--text-secondary)',
-                fontSize: '0.95rem',
-                lineHeight: 1.5,
-                marginBottom: '1.5rem'
-            }}>
+            <p
+                style={{
+                    color: 'var(--text-secondary)',
+                    fontSize: '0.95rem',
+                    lineHeight: 1.5,
+                    marginBottom: '1.5rem',
+                }}
+            >
                 {message}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
@@ -47,7 +49,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                         color: 'var(--text-primary)',
                         cursor: 'pointer',
                         fontSize: '0.9rem',
-                        height: '36px'
+                        height: '36px',
                     }}
                 >
                     {cancelText}
@@ -58,7 +60,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
                     style={{
                         flex: 'none',
                         backgroundColor: isDangerous ? '#ef4444' : 'var(--accent-primary)',
-                        padding: '0.5rem 1rem'
+                        padding: '0.5rem 1rem',
                     }}
                 >
                     {confirmText}

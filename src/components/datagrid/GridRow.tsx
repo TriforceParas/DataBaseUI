@@ -1,20 +1,20 @@
 import React from 'react';
-import { PendingChange } from '../../types/index';
+import { type PendingChange } from '../../types/index';
 import styles from '../../styles/MainLayout.module.css';
 import { GridCell } from './GridCell';
 
 interface GridRowProps {
     rowIndex: number;
     columns: string[];
-    row: any[];
+    row: string[];
     isSelected: boolean;
     isHighlighted: boolean;
     pendingDelete: boolean;
     isInsert: boolean;
     pendingChanges: PendingChange[];
     selectedCells: Set<string>;
-    editingCell: { r: number, c: number } | null;
-    lastSelected: { r: number, c: number } | null;
+    editingCell: { r: number; c: number } | null;
+    lastSelected: { r: number; c: number } | null;
     editValue: string;
 
     onSelectRow: (idx: number) => void;
@@ -49,13 +49,17 @@ export const GridRow: React.FC<GridRowProps> = ({
     onSetEditValue,
     onSaveEdit,
     onCancelEdit,
-    rowRef
+    rowRef,
 }) => {
     const getCellId = (r: number, c: number) => `${r}:${c}`;
 
-    const rowBg = pendingDelete ? 'rgba(255, 77, 77, 0.15)' :
-        (isInsert ? 'rgba(255, 230, 0, 0.15)' :
-            (isSelected ? 'rgba(74, 144, 226, 0.1)' : undefined));
+    const rowBg = pendingDelete
+        ? 'rgba(255, 77, 77, 0.15)'
+        : isInsert
+          ? 'rgba(255, 230, 0, 0.15)'
+          : isSelected
+            ? 'rgba(74, 144, 226, 0.1)'
+            : undefined;
 
     return (
         <tr
@@ -64,14 +68,18 @@ export const GridRow: React.FC<GridRowProps> = ({
             className={`${styles.tableRow} ${isHighlighted ? styles.highlightRow : ''}`}
         >
             {/* Row Checkbox */}
-            <td style={{
-                width: '40px', minWidth: '40px', maxWidth: '40px',
-                textAlign: 'center',
-                borderBottom: '1px solid var(--border-color)',
-                borderRight: '1px solid var(--border-color)',
-                padding: '0.5rem',
-                backgroundColor: 'var(--bg-secondary)'
-            }}>
+            <td
+                style={{
+                    width: '40px',
+                    minWidth: '40px',
+                    maxWidth: '40px',
+                    textAlign: 'center',
+                    borderBottom: '1px solid var(--border-color)',
+                    borderRight: '1px solid var(--border-color)',
+                    padding: '0.5rem',
+                    backgroundColor: 'var(--bg-secondary)',
+                }}
+            >
                 <input
                     type="checkbox"
                     checked={isSelected}
@@ -83,7 +91,9 @@ export const GridRow: React.FC<GridRowProps> = ({
             {/* Cells */}
             {row.map((cell, cIdx) => {
                 const colName = columns[cIdx];
-                const pendingUpdate = pendingChanges.find(c => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === colName);
+                const pendingUpdate = pendingChanges.find(
+                    (c) => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === colName
+                );
 
                 const isCellSelected = selectedCells.has(getCellId(rowIndex, cIdx));
                 const isEditing = editingCell?.r === rowIndex && editingCell?.c === cIdx;

@@ -1,12 +1,12 @@
 /**
  * Persistence Actions Hook
- * 
+ *
  * Handles saving, updating, and exporting queries, functions, and data.
  * Supports CSV/JSON export formats with clipboard and file export options.
  */
 
 import { useCallback } from 'react';
-import { QueryResult, SystemLog, Tab } from '../types/index';
+import { type QueryResult, type SystemLog, type Tab } from '../types/index';
 import { saveExportFile } from '../utils/screenshotHelper';
 import { generateDataText } from '../utils/dataHandlers';
 
@@ -37,24 +37,26 @@ export const usePersistenceActions = ({
     addToast,
     logs,
     selectedIndices,
-    defaultExportPath
+    defaultExportPath,
 }: UsePersistenceActionsProps) => {
-
-    const handleSaveQuery = useCallback(async (name: string) => {
-        if (!activeTab) return;
-        const query = tabQueries[activeTab.id] || '';
-        if (!query.trim()) return;
-        try {
-            const savedId = await saveQuery(name, query);
-            if (savedId) {
-                setTabs(prev => prev.map(t =>
-                    t.id === activeTab.id ? { ...t, title: name, savedQueryId: savedId } : t
-                ));
+    const handleSaveQuery = useCallback(
+        async (name: string) => {
+            if (!activeTab) return;
+            const query = tabQueries[activeTab.id] || '';
+            if (!query.trim()) return;
+            try {
+                const savedId = await saveQuery(name, query);
+                if (savedId) {
+                    setTabs((prev) =>
+                        prev.map((t) => (t.id === activeTab.id ? { ...t, title: name, savedQueryId: savedId } : t))
+                    );
+                }
+            } catch (e) {
+                console.error('Error saving query:', e);
             }
-        } catch (e) {
-            console.error('Error saving query:', e);
-        }
-    }, [activeTab, tabQueries, saveQuery, setTabs]);
+        },
+        [activeTab, tabQueries, saveQuery, setTabs]
+    );
 
     const handleUpdateQuery = useCallback(async () => {
         if (!activeTab?.savedQueryId) return;
@@ -63,21 +65,26 @@ export const usePersistenceActions = ({
         await updateQuery(activeTab.savedQueryId, activeTab.title, query);
     }, [activeTab, tabQueries, updateQuery]);
 
-    const handleSaveFunction = useCallback(async (name: string) => {
-        if (!activeTab) return;
-        const functionBody = tabQueries[activeTab.id] || '';
-        if (!functionBody.trim()) return;
-        try {
-            const savedId = await saveFunction(name, functionBody);
-            if (savedId) {
-                setTabs(prev => prev.map(t =>
-                    t.id === activeTab.id ? { ...t, title: `ƒ ${name}`, savedFunctionId: savedId } : t
-                ));
+    const handleSaveFunction = useCallback(
+        async (name: string) => {
+            if (!activeTab) return;
+            const functionBody = tabQueries[activeTab.id] || '';
+            if (!functionBody.trim()) return;
+            try {
+                const savedId = await saveFunction(name, functionBody);
+                if (savedId) {
+                    setTabs((prev) =>
+                        prev.map((t) =>
+                            t.id === activeTab.id ? { ...t, title: `ƒ ${name}`, savedFunctionId: savedId } : t
+                        )
+                    );
+                }
+            } catch (e) {
+                console.error('Error saving function:', e);
             }
-        } catch (e) {
-            console.error('Error saving function:', e);
-        }
-    }, [activeTab, tabQueries, saveFunction, setTabs]);
+        },
+        [activeTab, tabQueries, saveFunction, setTabs]
+    );
 
     const handleUpdateFunction = useCallback(async () => {
         if (!activeTab?.savedFunctionId) return;
@@ -87,61 +94,85 @@ export const usePersistenceActions = ({
         await updateFunction(activeTab.savedFunctionId, name, functionBody);
     }, [activeTab, tabQueries, updateFunction]);
 
-    const handleCopy = useCallback(async (format: 'CSV' | 'JSON') => {
-        let data: QueryResult | null = null;
-        let indices: number[] = [];
+    const handleCopy = useCallback(
+        async (format: 'CSV' | 'JSON') => {
+            let data: QueryResult | null = null;
+            let indices: number[] = [];
 
-        if (activeTab?.type === 'log') {
-            data = {
-                columns: ['Time', 'Status', 'Table', 'Query', 'Error', 'User', 'Rows'],
-                rows: logs.map(l => [l.time, l.status, l.table || '-', l.query, l.error || '', l.user || '', l.rows ? String(l.rows) : '']),
-                duration_ms: 0
-            };
-            indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
-        } else if (activeTab && results[activeTab.id]?.data) {
-            data = results[activeTab.id].data!;
-            indices = Array.from(selectedIndices);
-        }
+            if (activeTab?.type === 'logs') {
+                data = {
+                    columns: ['Time', 'Level', 'Event', 'Component', 'Outcome', 'Error Code', 'Correlation ID', 'Rows'],
+                    rows: logs.map((l) => [
+                        l.time,
+                        l.level,
+                        l.event,
+                        l.component,
+                        l.outcome,
+                        l.errorCode || 'none',
+                        l.correlationId,
+                        l.rows != null ? String(l.rows) : '',
+                    ]),
+                    duration_ms: 0,
+                };
+                indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
+            } else if (activeTab && results[activeTab.id]?.data) {
+                data = results[activeTab.id].data!;
+                indices = Array.from(selectedIndices);
+            }
 
-        if (!data || indices.length === 0) return;
-        const text = generateDataText(format, data, indices);
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch (e) {
-            console.error(e);
-        }
-    }, [activeTab, results, logs, selectedIndices]);
+            if (!data || indices.length === 0) return;
+            const text = generateDataText(format, data, indices);
+            try {
+                await navigator.clipboard.writeText(text);
+            } catch (e) {
+                console.error(e);
+            }
+        },
+        [activeTab, results, logs, selectedIndices]
+    );
 
-    const handleExport = useCallback(async (format: 'CSV' | 'JSON') => {
-        let data: QueryResult | null = null;
-        let indices: number[] = [];
+    const handleExport = useCallback(
+        async (format: 'CSV' | 'JSON') => {
+            let data: QueryResult | null = null;
+            let indices: number[] = [];
 
-        if (activeTab?.type === 'log') {
-            data = {
-                columns: ['Time', 'Status', 'Table', 'Query', 'Error', 'User', 'Rows'],
-                rows: logs.map(l => [l.time, l.status, l.table || '-', l.query, l.error || '', l.user || '', l.rows ? String(l.rows) : '']),
-                duration_ms: 0
-            };
-            indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
-        } else if (activeTab && results[activeTab.id]?.data) {
-            data = results[activeTab.id].data!;
-            indices = Array.from(selectedIndices);
-        }
+            if (activeTab?.type === 'logs') {
+                data = {
+                    columns: ['Time', 'Level', 'Event', 'Component', 'Outcome', 'Error Code', 'Correlation ID', 'Rows'],
+                    rows: logs.map((l) => [
+                        l.time,
+                        l.level,
+                        l.event,
+                        l.component,
+                        l.outcome,
+                        l.errorCode || 'none',
+                        l.correlationId,
+                        l.rows != null ? String(l.rows) : '',
+                    ]),
+                    duration_ms: 0,
+                };
+                indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
+            } else if (activeTab && results[activeTab.id]?.data) {
+                data = results[activeTab.id].data!;
+                indices = Array.from(selectedIndices);
+            }
 
-        if (!data || indices.length === 0) return;
-        const text = generateDataText(format, data, indices);
+            if (!data || indices.length === 0) return;
+            const text = generateDataText(format, data, indices);
 
-        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        const fileName = `${activeTab?.title || 'export'}_${timestamp}.${format.toLowerCase()}`;
+            const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            const fileName = `${activeTab?.title || 'export'}_${timestamp}.${format.toLowerCase()}`;
 
-        await saveExportFile(
-            fileName,
-            text,
-            (filePath) => addToast('Export Saved', 'Click to open folder', filePath, 'success'),
-            (err) => addToast('Export Failed', err, undefined, 'error'),
-            defaultExportPath
-        );
-    }, [activeTab, results, logs, selectedIndices, addToast, defaultExportPath]);
+            await saveExportFile(
+                fileName,
+                text,
+                (filePath) => addToast('Export Saved', 'Click to open folder', filePath, 'success'),
+                (err) => addToast('Export Failed', err, undefined, 'error'),
+                defaultExportPath
+            );
+        },
+        [activeTab, results, logs, selectedIndices, addToast, defaultExportPath]
+    );
 
     const handleExportQueryToFile = useCallback(async () => {
         if (!activeTab || activeTab.type !== 'query') return;
@@ -167,6 +198,6 @@ export const usePersistenceActions = ({
         handleUpdateFunction,
         handleCopy,
         handleExport,
-        handleExportQueryToFile
+        handleExportQueryToFile,
     };
 };

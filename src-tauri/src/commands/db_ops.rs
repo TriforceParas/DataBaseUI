@@ -1,26 +1,24 @@
+use crate::commands::filter::FilterGroup;
+#[cfg(test)]
+use crate::commands::filter::{FilterCondition, FilterNode};
 use crate::db::{AppState, PoolWrapper};
 use crate::models::{ColumnSchema, QueryResult};
+use crate::services::filter_sql::{build_order_by, build_where_clause, SortState};
+#[cfg(test)]
+use crate::services::query_policy::is_read_only_statement;
+use crate::services::query_policy::{
+    account_query_result, is_read_only_query, MAX_QUERY_BYTES, MAX_QUERY_STATEMENTS,
+    QUERY_BUDGET_OVERRIDE_CONFIRMATION, RELAXED_QUERY_RESULT_BYTES, RELAXED_QUERY_RESULT_ROWS,
+    RELAXED_QUERY_TIMEOUT_SECONDS,
+};
+use crate::services::schema_sql::{generate_create_table_sql, ForeignKeyInput};
+#[cfg(test)]
+use crate::services::schema_sql::{normalize_referential_action, validate_type_name};
 use crate::utils::{escape_identifier, split_sql_statements};
 use futures_util::{StreamExt, TryStreamExt};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sqlx::{Column, Row, TypeInfo};
 use tauri::{self, State};
-
-// Filter types for get_table_data command
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FilterCondition {
-    pub id: String,
-    pub enabled: bool,
-    pub column: String,
-    pub operator: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SortState {
-    pub column: String,
-    pub direction: String,
-}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct TableDataResponse {
@@ -28,22 +26,8 @@ pub struct TableDataResponse {
     pub total_count: i64,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ForeignKeyInput {
-    pub column: String,
-    pub ref_table: String,
-    pub ref_column: String,
-    pub on_delete: String,
-    pub on_update: String,
-}
-
 const MAX_SCHEMA_IMPORT_FILES: usize = 1_000;
 const MAX_SCHEMA_FILE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_QUERY_BYTES: usize = 5 * 1024 * 1024;
-const MAX_QUERY_STATEMENTS: usize = 100;
-const MAX_QUERY_RESULT_ROWS: usize = 10_000;
-
 fn safe_export_filename(table_name: &str, index: usize) -> String {
     let sanitized: String = table_name
         .chars()
@@ -164,7 +148,7 @@ pub async fn import_schema(
         return Err("Select the import directory with the system folder picker first".to_string());
     }
 
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -406,6 +390,7 @@ pub async fn execute_query(
     state: State<'_, AppState>,
     connection_string: String,
     query: String,
+    budget_override_confirmation: Option<String>,
 ) -> Result<Vec<QueryResult>, String> {
     if query.trim().is_empty() {
         return Err("Query cannot be empty".to_string());
@@ -413,9 +398,38 @@ pub async fn execute_query(
     if query.len() > MAX_QUERY_BYTES {
         return Err("Query exceeds the 5 MiB safety limit".to_string());
     }
+    let policy = crate::db::get_session_policy(&state, &connection_string)?;
+    let relaxed = match budget_override_confirmation.as_deref() {
+        None => false,
+        Some(QUERY_BUDGET_OVERRIDE_CONFIRMATION) => true,
+        Some(_) => return Err("The one-time query budget confirmation did not match".to_string()),
+    };
+    let query_timeout_seconds = if relaxed {
+        RELAXED_QUERY_TIMEOUT_SECONDS
+    } else {
+        policy.query_timeout_seconds
+    };
+    let row_limit = if relaxed {
+        RELAXED_QUERY_RESULT_ROWS
+    } else {
+        policy.query_row_limit
+    };
+    let result_byte_limit = if relaxed {
+        RELAXED_QUERY_RESULT_BYTES
+    } else {
+        policy.query_result_limit_bytes
+    };
     let pool = crate::db::get_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
+
+    let mysql = matches!(pool, PoolWrapper::Mysql(_));
+    if policy.read_only && !is_read_only_query(&query, mysql) {
+        return Err(
+            "This connection is read-only; only explicitly read-only SQL statements are allowed"
+                .to_string(),
+        );
+    }
 
     match pool {
         PoolWrapper::Mysql(p) => {
@@ -424,23 +438,28 @@ pub async fn execute_query(
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
             let mut results = Vec::new();
+            let mut total_rows = 0usize;
+            let mut total_bytes = 0usize;
 
             for stmt in stmts {
                 let rows = tokio::time::timeout(
-                    std::time::Duration::from_secs(120),
+                    std::time::Duration::from_secs(query_timeout_seconds),
                     sqlx::query(&stmt)
                         .fetch(&p)
-                        .take(MAX_QUERY_RESULT_ROWS + 1)
+                        .take(row_limit.saturating_sub(total_rows) + 1)
                         .try_collect::<Vec<_>>(),
                 )
                 .await
-                .map_err(|_| "Query timed out after 120 seconds".to_string())?
+                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                if rows.len() > MAX_QUERY_RESULT_ROWS {
-                    return Err("Query result exceeds the 10,000-row safety limit".to_string());
-                }
-
                 let res = process_rows_with_decimal!(rows);
+                account_query_result(
+                    &res,
+                    &mut total_rows,
+                    &mut total_bytes,
+                    row_limit,
+                    result_byte_limit,
+                )?;
                 results.push(res);
             }
             Ok(results)
@@ -451,23 +470,28 @@ pub async fn execute_query(
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
             let mut results = Vec::new();
+            let mut total_rows = 0usize;
+            let mut total_bytes = 0usize;
 
             for stmt in stmts {
                 let rows = tokio::time::timeout(
-                    std::time::Duration::from_secs(120),
+                    std::time::Duration::from_secs(query_timeout_seconds),
                     sqlx::query(&stmt)
                         .fetch(&p)
-                        .take(MAX_QUERY_RESULT_ROWS + 1)
+                        .take(row_limit.saturating_sub(total_rows) + 1)
                         .try_collect::<Vec<_>>(),
                 )
                 .await
-                .map_err(|_| "Query timed out after 120 seconds".to_string())?
+                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                if rows.len() > MAX_QUERY_RESULT_ROWS {
-                    return Err("Query result exceeds the 10,000-row safety limit".to_string());
-                }
-
                 let res = process_rows_with_decimal!(rows);
+                account_query_result(
+                    &res,
+                    &mut total_rows,
+                    &mut total_bytes,
+                    row_limit,
+                    result_byte_limit,
+                )?;
                 results.push(res);
             }
             Ok(results)
@@ -478,23 +502,28 @@ pub async fn execute_query(
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
             let mut results = Vec::new();
+            let mut total_rows = 0usize;
+            let mut total_bytes = 0usize;
 
             for stmt in stmts {
                 let rows = tokio::time::timeout(
-                    std::time::Duration::from_secs(120),
+                    std::time::Duration::from_secs(query_timeout_seconds),
                     sqlx::query(&stmt)
                         .fetch(&p)
-                        .take(MAX_QUERY_RESULT_ROWS + 1)
+                        .take(row_limit.saturating_sub(total_rows) + 1)
                         .try_collect::<Vec<_>>(),
                 )
                 .await
-                .map_err(|_| "Query timed out after 120 seconds".to_string())?
+                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                if rows.len() > MAX_QUERY_RESULT_ROWS {
-                    return Err("Query result exceeds the 10,000-row safety limit".to_string());
-                }
-
                 let res = process_rows_sqlite!(rows);
+                account_query_result(
+                    &res,
+                    &mut total_rows,
+                    &mut total_bytes,
+                    row_limit,
+                    result_byte_limit,
+                )?;
                 results.push(res);
             }
             Ok(results)
@@ -816,7 +845,7 @@ pub async fn truncate_table(
     connection_string: String,
     table_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -857,7 +886,7 @@ pub async fn drop_table(
     connection_string: String,
     table_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -897,7 +926,7 @@ pub async fn duplicate_table(
     new_table: String,
     include_data: bool,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -995,155 +1024,13 @@ pub async fn get_databases(
     }
 }
 
-fn validate_type_name(type_name: &str) -> Result<(), String> {
-    let value = type_name.trim();
-    if value.is_empty()
-        || value.len() > 128
-        || !value.chars().all(|ch| {
-            ch.is_ascii_alphanumeric()
-                || matches!(ch, '_' | ' ' | '(' | ')' | ',' | '.' | '[' | ']')
-        })
-    {
-        return Err(format!("Unsupported or unsafe SQL type: {type_name}"));
-    }
-    Ok(())
-}
-
-fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
-    match action.trim().to_ascii_uppercase().as_str() {
-        "NO ACTION" => Ok("NO ACTION"),
-        "RESTRICT" => Ok("RESTRICT"),
-        "CASCADE" => Ok("CASCADE"),
-        "SET NULL" => Ok("SET NULL"),
-        "SET DEFAULT" => Ok("SET DEFAULT"),
-        _ => Err("Unsupported foreign-key action".to_string()),
-    }
-}
-
-fn generate_create_table_sql(
-    table_name: &str,
-    columns: &[ColumnSchema],
-    foreign_keys: &[ForeignKeyInput],
-    db_type: &str,
-) -> Result<String, String> {
-    if table_name.trim().is_empty() || columns.is_empty() || columns.len() > 256 {
-        return Err("A table must have a name and between 1 and 256 columns".to_string());
-    }
-    if foreign_keys.len() > 256 {
-        return Err("A table cannot contain more than 256 foreign keys".to_string());
-    }
-
-    let cols_sql: Vec<String> = columns
-        .iter()
-        .map(|col| -> Result<String, String> {
-            validate_type_name(&col.type_name)?;
-            if col.name.trim().is_empty() {
-                return Err("Column names cannot be empty".to_string());
-            }
-            // Handle PostgreSQL SERIAL types
-            let is_postgres_auto = db_type == "postgres"
-                && (col.is_auto_increment
-                    || col.default_value.as_deref() == Some("AUTO_INCREMENT"));
-
-            // Correctly handling type names for Postgres SERIAL/BIGSERIAL
-            let type_str = if is_postgres_auto {
-                match col.type_name.to_lowercase().as_str() {
-                    "integer" | "int" | "int4" => "SERIAL".to_string(),
-                    "bigint" | "int8" => "BIGSERIAL".to_string(),
-                    "smallint" | "int2" => "SMALLSERIAL".to_string(),
-                    "serial" => "SERIAL".to_string(),
-                    "bigserial" => "BIGSERIAL".to_string(),
-                    _ => col.type_name.clone(),
-                }
-            } else {
-                col.type_name.clone()
-            };
-
-            let col_name = escape_identifier(&col.name, db_type);
-            let mut line = format!("{} {}", col_name, type_str);
-
-            // For SERIAL types, don't add NOT NULL (it's implicit) or DEFAULT
-            if !col.is_nullable && !is_postgres_auto {
-                line.push_str(" NOT NULL");
-            }
-
-            if !is_postgres_auto {
-                if let Some(def) = &col.default_value {
-                    if !def.is_empty()
-                        && def != "AUTO_INCREMENT"
-                        && !def.starts_with("nextval")
-                        && !def.contains("::")
-                    {
-                        // Handle special defaults
-                        let def_val = if def == "CURRENT_TIMESTAMP"
-                            || def == "NULL"
-                            || def == "TRUE"
-                            || def == "FALSE"
-                            || def.chars().all(|c| c.is_numeric() || c == '.')
-                        {
-                            def.clone()
-                        } else {
-                            format!("'{}'", def.replace('\'', "''"))
-                        };
-                        line.push_str(&format!(" DEFAULT {}", def_val));
-                    }
-                }
-            }
-
-            if col.is_primary_key {
-                line.push_str(" PRIMARY KEY");
-            }
-
-            if col.is_auto_increment && db_type == "mysql" {
-                line.push_str(" AUTO_INCREMENT");
-            }
-
-            if col.is_unique && !col.is_primary_key {
-                line.push_str(" UNIQUE");
-            }
-
-            Ok(line)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut defs = cols_sql;
-
-    // Add Foreign Keys
-    for fk in foreign_keys {
-        if fk.column.trim().is_empty()
-            || fk.ref_table.trim().is_empty()
-            || fk.ref_column.trim().is_empty()
-        {
-            return Err("Foreign-key identifiers cannot be empty".to_string());
-        }
-        let on_delete = normalize_referential_action(&fk.on_delete)?;
-        let on_update = normalize_referential_action(&fk.on_update)?;
-        let fk_clause = format!(
-            "FOREIGN KEY ({}) REFERENCES {}({}) ON DELETE {} ON UPDATE {}",
-            escape_identifier(&fk.column, db_type),
-            escape_identifier(&fk.ref_table, db_type),
-            escape_identifier(&fk.ref_column, db_type),
-            on_delete,
-            on_update
-        );
-        defs.push(fk_clause);
-    }
-
-    let q_table_name = escape_identifier(table_name, db_type);
-    Ok(format!(
-        "CREATE TABLE IF NOT EXISTS {} (\n    {}\n);",
-        q_table_name,
-        defs.join(",\n    ")
-    ))
-}
-
 #[tauri::command]
 pub async fn create_database(
     state: State<'_, AppState>,
     connection_string: String,
     database_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1183,7 +1070,7 @@ pub async fn duplicate_database(
     source_database: String,
     target_database: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1246,7 +1133,7 @@ pub async fn create_table(
     columns: Vec<ColumnSchema>,
     foreign_keys: Vec<ForeignKeyInput>,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1289,7 +1176,7 @@ pub async fn delete_database(
     connection_string: String,
     database_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -1322,119 +1209,56 @@ pub async fn delete_database(
     }
 }
 
-/// Build a parameterized filter. Identifiers are quoted and values are always
-/// bound separately, so renderer input can never alter query structure.
-fn build_where_clause(
-    filters: &[FilterCondition],
-    db_type: &str,
-) -> Result<(String, Vec<String>), String> {
-    if filters.len() > 50 {
-        return Err("Too many filter conditions (maximum 50)".into());
-    }
-
-    let mut conditions = Vec::new();
-    let mut values = Vec::new();
-    for filter in filters.iter().filter(|filter| filter.enabled) {
-        if filter.column.trim().is_empty() {
-            return Err("Filter column cannot be empty".into());
-        }
-        let column = escape_identifier(filter.column.trim(), db_type);
-        let comparison = match filter.operator.as_str() {
-            "is_null" => {
-                conditions.push(format!("{} IS NULL", column));
-                continue;
-            }
-            "is_not_null" => {
-                conditions.push(format!("{} IS NOT NULL", column));
-                continue;
-            }
-            "equals" => "=",
-            "not_equals" => "!=",
-            "contains" => "LIKE",
-            "not_contains" => "NOT LIKE",
-            "starts_with" => "LIKE",
-            "ends_with" => "LIKE",
-            "greater_than" => ">",
-            "less_than" => "<",
-            "greater_than_or_equal" => ">=",
-            "less_than_or_equal" => "<=",
-            _ => return Err("Unsupported filter operator".into()),
-        };
-
-        let value = match filter.operator.as_str() {
-            "contains" | "not_contains" => format!("%{}%", filter.value),
-            "starts_with" => format!("{}%", filter.value),
-            "ends_with" => format!("%{}", filter.value),
-            _ => filter.value.clone(),
-        };
-        values.push(value);
-        let placeholder = if db_type == "postgres" {
-            format!("${}", values.len())
-        } else {
-            "?".to_string()
-        };
-        conditions.push(format!("{} {} {}", column, comparison, placeholder));
-    }
-
-    Ok(if conditions.is_empty() {
-        (String::new(), values)
-    } else {
-        (format!("WHERE {}", conditions.join(" AND ")), values)
-    })
-}
-
-fn build_order_by(sort: &Option<SortState>, db_type: &str) -> Result<String, String> {
-    let Some(sort) = sort else {
-        return Ok(String::new());
-    };
-    if sort.column.trim().is_empty() {
-        return Ok(String::new());
-    }
-    let direction = match sort.direction.to_ascii_uppercase().as_str() {
-        "ASC" => "ASC",
-        "DESC" => "DESC",
-        _ => return Err("Sort direction must be ASC or DESC".into()),
-    };
-    Ok(format!(
-        "ORDER BY {} {}",
-        escape_identifier(sort.column.trim(), db_type),
-        direction
-    ))
-}
-
 #[cfg(test)]
 mod security_tests {
     use super::{
-        build_order_by, build_where_clause, normalize_referential_action, safe_export_filename,
-        validate_type_name, FilterCondition, SortState,
+        account_query_result, build_order_by, build_where_clause, is_read_only_statement,
+        normalize_referential_action, safe_export_filename, validate_type_name, FilterCondition,
+        FilterGroup, FilterNode, QueryResult, SortState,
     };
 
     #[test]
     fn filter_payloads_are_kept_out_of_query_structure() {
-        let filters = vec![FilterCondition {
-            id: "1".into(),
+        let filters = FilterGroup {
+            version: 2,
+            id: "root".into(),
             enabled: true,
-            column: "name\" OR 1=1 --".into(),
-            operator: "equals".into(),
-            value: "'; DROP TABLE users; --".into(),
-        }];
+            combinator: "and".into(),
+            children: vec![FilterNode::Condition(FilterCondition {
+                id: "1".into(),
+                enabled: true,
+                column: "name\" OR 1=1 --".into(),
+                operator: "equals".into(),
+                value: "'; DROP TABLE users; --".into(),
+                value2: String::new(),
+                path: String::new(),
+            })],
+        };
 
         let (clause, values) = build_where_clause(&filters, "postgres").unwrap();
 
-        assert_eq!(clause, "WHERE \"name\"\" OR 1=1 --\" = $1");
+        assert_eq!(clause, "WHERE (\"name\"\" OR 1=1 --\" = $1)");
         assert!(!clause.contains("DROP TABLE"));
         assert_eq!(values, vec!["'; DROP TABLE users; --"]);
     }
 
     #[test]
     fn unsupported_filter_and_sort_tokens_are_rejected() {
-        let filters = vec![FilterCondition {
-            id: "1".into(),
+        let filters = FilterGroup {
+            version: 2,
+            id: "root".into(),
             enabled: true,
-            column: "id".into(),
-            operator: "equals OR 1=1".into(),
-            value: "1".into(),
-        }];
+            combinator: "and".into(),
+            children: vec![FilterNode::Condition(FilterCondition {
+                id: "1".into(),
+                enabled: true,
+                column: "id".into(),
+                operator: "equals OR 1=1".into(),
+                value: "1".into(),
+                value2: String::new(),
+                path: String::new(),
+            })],
+        };
         assert!(build_where_clause(&filters, "sqlite").is_err());
 
         let sort = Some(SortState {
@@ -1455,6 +1279,39 @@ mod security_tests {
             "0007_______users_passwords.sql"
         );
     }
+
+    #[test]
+    fn read_only_gate_blocks_writes_and_ignores_literals_and_comments() {
+        assert!(is_read_only_statement(
+            "/* harmless */ SELECT 'DROP TABLE users' AS example"
+        ));
+        assert!(is_read_only_statement(
+            "WITH ids AS (SELECT id FROM users) SELECT * FROM ids"
+        ));
+        assert!(!is_read_only_statement(
+            "WITH removed AS (DELETE FROM users RETURNING id) SELECT * FROM removed"
+        ));
+        assert!(!is_read_only_statement(
+            "SET default_transaction_read_only = off"
+        ));
+        assert!(!is_read_only_statement("PRAGMA journal_mode = WAL"));
+    }
+
+    #[test]
+    fn query_result_budgets_accumulate_across_result_sets() {
+        let result = QueryResult {
+            columns: vec!["value".into()],
+            rows: vec![vec!["12345".into()], vec!["67890".into()]],
+        };
+        let mut rows = 0;
+        let mut bytes = 0;
+        account_query_result(&result, &mut rows, &mut bytes, 3, 100).unwrap();
+        assert!(account_query_result(&result, &mut rows, &mut bytes, 3, 100).is_err());
+
+        let mut rows = 0;
+        let mut bytes = 0;
+        assert!(account_query_result(&result, &mut rows, &mut bytes, 10, 5).is_err());
+    }
 }
 
 #[tauri::command]
@@ -1464,7 +1321,7 @@ pub async fn get_table_data(
     table_name: String,
     page: i32,
     page_size: i32,
-    filters: Vec<FilterCondition>,
+    filters: FilterGroup,
     sort: Option<SortState>,
 ) -> Result<TableDataResponse, String> {
     if page < 1 || !(1..=1000).contains(&page_size) {

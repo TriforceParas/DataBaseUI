@@ -1,11 +1,11 @@
 /**
  * SQL Helper Utilities
- * 
+ *
  * Note: SQL generation for CRUD operations is handled by the backend.
  * This file provides minimal frontend utilities for display purposes.
  */
 
-import { PendingChange } from '../types';
+import { type PendingChange } from '../types';
 
 /**
  * Escapes a value for safe SQL string display.

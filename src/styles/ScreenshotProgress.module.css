@@ -1,0 +1,178 @@
+:global(html.screenshot-progress-window),
+:global(html.screenshot-progress-window body),
+:global(html.screenshot-progress-window #root) {
+    background: transparent;
+}
+
+.window {
+    position: fixed;
+    inset: 8px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    background:
+        radial-gradient(circle at 50% 0%, color-mix(in srgb, var(--accent-primary) 18%, transparent), transparent 52%),
+        color-mix(in srgb, var(--bg-secondary) 96%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 22%, var(--border-color));
+    border-radius: 20px;
+    box-shadow:
+        0 20px 50px rgb(0 0 0 / 0.28),
+        inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+.glow {
+    position: absolute;
+    top: -90px;
+    left: 50%;
+    width: 240px;
+    height: 160px;
+    background: var(--accent-primary);
+    border-radius: 50%;
+    opacity: 0.1;
+    filter: blur(48px);
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.panel {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    width: min(100%, 340px);
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 24px;
+}
+
+.visual {
+    position: relative;
+    display: grid;
+    width: 58px;
+    height: 58px;
+    margin-bottom: 14px;
+    place-items: center;
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-secondary));
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 24%, var(--border-color));
+    border-radius: 18px;
+    box-shadow: 0 10px 26px color-mix(in srgb, var(--accent-primary) 18%, transparent);
+}
+
+.orbit {
+    position: absolute;
+    inset: -5px;
+    border: 2px solid transparent;
+    border-top-color: var(--accent-primary);
+    border-right-color: color-mix(in srgb, var(--accent-primary) 30%, transparent);
+    border-radius: 22px;
+    animation: orbit 1.4s linear infinite;
+}
+
+.diagramIcon {
+    width: 31px;
+    height: 31px;
+    stroke: currentColor;
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.copy {
+    text-align: center;
+}
+
+.copy h1 {
+    margin: 0;
+    font-size: 1.08rem;
+    font-weight: 680;
+    letter-spacing: -0.015em;
+}
+
+.copy p {
+    max-width: 290px;
+    margin: 6px 0 0;
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.progress {
+    position: relative;
+    width: 100%;
+    height: 4px;
+    margin-top: 18px;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-tertiary));
+    border-radius: 999px;
+}
+
+.progress span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 42%;
+    background: linear-gradient(90deg, transparent, var(--accent-primary), var(--accent-secondary));
+    border-radius: inherit;
+    box-shadow: 0 0 10px color-mix(in srgb, var(--accent-primary) 55%, transparent);
+    animation: progress 1.5s ease-in-out infinite;
+}
+
+.statusLine {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 10px;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 520;
+}
+
+.statusDot {
+    width: 6px;
+    height: 6px;
+    background: var(--accent-primary);
+    border-radius: 50%;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-primary) 12%, transparent);
+    animation: status-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes orbit {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes progress {
+    from {
+        transform: translateX(-105%);
+    }
+
+    to {
+        transform: translateX(240%);
+    }
+}
+
+@keyframes status-pulse {
+    50% {
+        opacity: 0.55;
+        transform: scale(0.82);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .orbit,
+    .progress span,
+    .statusDot {
+        animation: none;
+    }
+
+    .orbit {
+        border-color: color-mix(in srgb, var(--accent-primary) 45%, transparent);
+    }
+
+    .progress span {
+        width: 68%;
+        transform: none;
+    }
+}

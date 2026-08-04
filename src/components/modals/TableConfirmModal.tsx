@@ -14,7 +14,7 @@ export const TableConfirmModal: React.FC<TableConfirmModalProps> = ({
     onClose,
     onConfirm,
     tableName,
-    action
+    action,
 }) => {
     if (!isOpen || !action) return null;
 

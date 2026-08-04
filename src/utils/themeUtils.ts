@@ -1,19 +1,27 @@
 /**
  * Theme Management Utilities
- * 
+ *
  * Handles theme loading, application, and persistence.
  * Auto-loads all theme JSON files from the themes directory.
  */
 
+import { type ThemeDefinition } from '../types';
+
+type ThemeModule = { default?: ThemeDefinition } & Partial<ThemeDefinition>;
+
 const themeFiles = import.meta.glob('../themes/*.json', { eager: true });
 
-export const THEMES: Record<string, any> = Object.values(themeFiles).reduce((acc: Record<string, any>, module: any) => {
-    const theme = module.default || module;
-    if (theme.id) {
-        acc[theme.id] = theme;
-    }
-    return acc;
-}, {});
+export const THEMES = Object.values(themeFiles).reduce<Record<string, ThemeDefinition>>(
+    (acc, imported) => {
+        const module = imported as ThemeModule;
+        const theme = module.default ?? (module as ThemeDefinition);
+        if (theme.id) {
+            acc[theme.id] = theme;
+        }
+        return acc;
+    },
+    {} as Record<string, ThemeDefinition>
+);
 
 export const applyTheme = (themeId: string) => {
     const themeObj = THEMES[themeId];

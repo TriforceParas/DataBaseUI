@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-session-health"
+description = "Enables the check_session_health command without any pre-configured scope."
+commands.allow = ["check_session_health"]
+
+[[permission]]
+identifier = "deny-check-session-health"
+description = "Denies the check_session_health command without any pre-configured scope."
+commands.deny = ["check_session_health"]

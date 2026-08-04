@@ -12,12 +12,23 @@ pub struct Connection {
     pub database_name: Option<String>,
     pub credential_id: Option<String>, // Reference to keyring entry
     pub ssl_mode: Option<String>,
+    pub tls_certificate_id: Option<String>,
     pub ssh_enabled: bool,
     pub ssh_host: Option<String>,
     pub ssh_port: Option<i32>,
     pub ssh_username: Option<String>,
     pub ssh_key_id: Option<String>,
     pub ssh_host_key_policy: Option<String>,
+    pub ssh_auth_method: String,
+    pub environment: String,
+    pub read_only: bool,
+    pub connect_timeout_seconds: i32,
+    pub query_timeout_seconds: i32,
+    pub query_row_limit: i32,
+    pub query_result_limit_bytes: i32,
+    pub idle_timeout_seconds: i32,
+    pub ssh_timeout_seconds: i32,
+    pub cloud_provider: Option<String>,
     pub created_at: String,
 }
 
@@ -36,6 +47,18 @@ pub struct SshKey {
     pub id: String,
     pub name: String,
     pub public_key_fingerprint: Option<String>,
+    pub is_encrypted: bool,
+    pub created_at: String,
+}
+
+/// TLS material metadata. PEM contents exist only in the OS keyring.
+#[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
+pub struct TlsCertificate {
+    pub id: String,
+    pub name: String,
+    pub has_ca_certificate: bool,
+    pub has_client_certificate: bool,
+    pub has_client_key: bool,
     pub created_at: String,
 }
 

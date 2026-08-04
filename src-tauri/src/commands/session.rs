@@ -1,8 +1,9 @@
-use crate::commands::credential::get_password_from_keyring;
-use crate::commands::ssh::tunnel_for_connection;
-use crate::db::{AppState, PoolWrapper};
+use crate::commands::connection::{
+    connect_pool, connection_by_id, credentials_for_connection, validate_connection_config_fields,
+};
+use crate::db::{AppState, NewSession};
+use serde::Serialize;
 use tauri::{command, State, WebviewWindow};
-use zeroize::Zeroizing;
 
 #[command]
 pub async fn create_session(
@@ -11,69 +12,101 @@ pub async fn create_session(
     connection_id: i64,
     database_name: Option<String>,
 ) -> Result<String, String> {
-    // Reuse existing logic to get credentials and build connection URL
+    let connection = connection_by_id(&state, connection_id).await?;
+    validate_connection_config_fields(&connection)?;
 
-    // 1. Fetch connection details
-    let conn: crate::models::Connection = sqlx::query_as::<_, crate::models::Connection>(
-        "SELECT id, name, db_type, host, port, database_name, credential_id, ssl_mode,
-         ssh_enabled, ssh_host, ssh_port, ssh_username, ssh_key_id, ssh_host_key_policy,
-         datetime(created_at) as created_at FROM connections WHERE id = ?",
-    )
-    .bind(connection_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| format!("Connection not found: {}", e))?;
-    crate::commands::connection::validate_connection_config_fields(&conn)?;
-
-    // 2. Fetch credentials if needed
-    let (username, password) = if let Some(cred_id) = &conn.credential_id {
-        let cred: crate::models::Credential = sqlx::query_as::<_, crate::models::Credential>(
-            "SELECT id, name, username, datetime(created_at) as created_at FROM credentials WHERE id = ?"
-        )
-        .bind(cred_id)
-        .fetch_one(&state.db)
-        .await
-        .map_err(|e| format!("Credential not found: {}", e))?;
-
-        let password = get_password_from_keyring(&cred.id)?;
-        (
-            Some(Zeroizing::new(cred.username)),
-            Some(Zeroizing::new(password)),
-        )
+    let (username, password) = if connection.credential_id.is_some() {
+        credentials_for_connection(&state, connection.credential_id.as_deref()).await?
     } else if let Some(manual) = state.take_manual_credentials(window.label()) {
         (Some(manual.username), Some(manual.password))
     } else {
         (None, None)
     };
 
-    // 3. Build connection string
-    let (database_host, database_port, tunnel) = tunnel_for_connection(&conn).await?;
-    let url = Zeroizing::new(crate::commands::credential::build_connection_string(
-        &conn.db_type,
-        &database_host,
-        database_port,
-        database_name.as_deref().or(conn.database_name.as_deref()),
-        username.as_ref().map(|value| value.as_str()),
-        password.as_ref().map(|value| value.as_str()),
-        conn.ssl_mode.as_deref(),
-    )?);
+    let selected_database = database_name.or(connection.database_name.clone());
+    let (pool, tunnel) = connect_pool(
+        &state,
+        &connection,
+        selected_database.as_deref(),
+        username.as_ref(),
+        password.as_ref(),
+    )
+    .await?;
 
-    // 4. Create Pool
-    let pool = PoolWrapper::new(url.as_str()).await?;
-
-    // 5. Store in SessionManager
-    let session_id = state.sessions.create_session(
+    Ok(state.sessions.create_session(NewSession {
         connection_id,
-        database_name.clone().or(conn.database_name),
+        database_name: selected_database,
         pool,
         tunnel,
-    );
-
-    Ok(session_id)
+        read_only: connection.read_only,
+        query_timeout_seconds: connection.query_timeout_seconds as u64,
+        query_row_limit: connection.query_row_limit as usize,
+        query_result_limit_bytes: connection.query_result_limit_bytes as usize,
+        environment: connection.environment,
+    }))
 }
 
 #[command]
 pub async fn close_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    if !session_id.starts_with("session:") {
+        return Err("Invalid session handle".to_string());
+    }
     state.sessions.remove_session(&session_id);
     Ok(())
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SessionHealth {
+    pub healthy: bool,
+    pub latency_ms: Option<u128>,
+    pub read_only: bool,
+    pub environment: String,
+    pub message: String,
+}
+
+/// Probe an existing pool. SQLx transparently replaces broken idle connections;
+/// no user write is replayed as part of this health check.
+#[command]
+pub async fn check_session_health(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SessionHealth, String> {
+    let session = state
+        .sessions
+        .get_session(&session_id)
+        .ok_or_else(|| "Session expired or invalid".to_string())?;
+
+    if let Some(tunnel) = &session.tunnel {
+        let mut child = tunnel.lock().await;
+        if child
+            .try_wait()
+            .map_err(|_| "Failed to inspect the SSH tunnel".to_string())?
+            .is_some()
+        {
+            return Ok(SessionHealth {
+                healthy: false,
+                latency_ms: None,
+                read_only: session.read_only,
+                environment: session.environment,
+                message: "SSH tunnel disconnected".into(),
+            });
+        }
+    }
+
+    match session.pool.ping(5).await {
+        Ok(latency_ms) => Ok(SessionHealth {
+            healthy: true,
+            latency_ms: Some(latency_ms),
+            read_only: session.read_only,
+            environment: session.environment,
+            message: "Connected".into(),
+        }),
+        Err(message) => Ok(SessionHealth {
+            healthy: false,
+            latency_ms: None,
+            read_only: session.read_only,
+            environment: session.environment,
+            message,
+        }),
+    }
 }

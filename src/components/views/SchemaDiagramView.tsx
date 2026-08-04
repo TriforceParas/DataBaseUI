@@ -1,8 +1,8 @@
 import React, { useRef } from 'react';
-import { SchemaVisualizer } from '../editors';
-import { ColumnSchema } from '../../types/index';
-import { invoke } from '@tauri-apps/api/core';
+import { SchemaVisualizer } from '../editors/SchemaVisualizer';
+import { type ColumnSchema } from '../../types/index';
 import { captureSchemaScreenshot } from '../../utils/screenshotHelper';
+import * as api from '../../api';
 
 interface SchemaDiagramViewProps {
     tables: string[];
@@ -19,7 +19,7 @@ export const SchemaDiagramView: React.FC<SchemaDiagramViewProps> = ({
     onTableClick,
     theme,
     setIsCapturing,
-    addToast
+    addToast,
 }) => {
     const schemaContainerRef = useRef<HTMLDivElement>(null);
 
@@ -27,18 +27,18 @@ export const SchemaDiagramView: React.FC<SchemaDiagramViewProps> = ({
         if (schemaContainerRef.current) {
             setIsCapturing(true);
 
-            invoke('open_loading_window').catch(console.error);
+            api.openLoadingWindow().catch(console.error);
 
             setTimeout(() => {
                 captureSchemaScreenshot(
                     schemaContainerRef.current!,
                     (filePath) => {
-                        invoke('close_loading_window').catch(console.error);
+                        api.closeLoadingWindow().catch(console.error);
                         setIsCapturing(false);
                         addToast('Screenshot Saved', 'Click to open', filePath, 'success');
                     },
                     (error) => {
-                        invoke('close_loading_window').catch(console.error);
+                        api.closeLoadingWindow().catch(console.error);
                         setIsCapturing(false);
                         addToast('Screenshot Failed', error, undefined, 'error');
                     }

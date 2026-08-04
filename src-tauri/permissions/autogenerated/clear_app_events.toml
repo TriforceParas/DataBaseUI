@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-clear-app-events"
+description = "Enables the clear_app_events command without any pre-configured scope."
+commands.allow = ["clear_app_events"]
+
+[[permission]]
+identifier = "deny-clear-app-events"
+description = "Denies the clear_app_events command without any pre-configured scope."
+commands.deny = ["clear_app_events"]

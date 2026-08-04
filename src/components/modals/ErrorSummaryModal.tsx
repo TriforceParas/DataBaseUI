@@ -2,7 +2,7 @@ import React from 'react';
 import { BaseModal } from './BaseModal';
 import { RiErrorWarningLine, RiRefreshLine } from 'react-icons/ri';
 import styles from '../../styles/MainLayout.module.css';
-import { PendingChange } from '../../types/index';
+import { type PendingChange } from '../../types/index';
 
 export interface ChangeError {
     change: PendingChange;
@@ -18,7 +18,7 @@ interface ErrorSummaryModalProps {
     onRetryWithFKDisabled?: (errors: ChangeError[]) => void;
 }
 
-const ErrorItem = ({ error, type }: { error: ChangeError, type: 'fk' | 'other' }) => {
+const ErrorItem = ({ error, type }: { error: ChangeError; type: 'fk' | 'other' }) => {
     const borderColor = type === 'fk' ? '#ef4444' : '#f59e0b';
 
     const getChangeDescription = (change: PendingChange): string => {
@@ -33,41 +33,45 @@ const ErrorItem = ({ error, type }: { error: ChangeError, type: 'fk' | 'other' }
                 return `Add column "${change.column}" to "${change.tableName}"`;
             case 'DROP_COLUMN':
                 return `Drop column "${change.column}" from "${change.tableName}"`;
-            default:
-                return `Change in "${change.tableName}"`;
         }
     };
 
     return (
-        <div style={{
-            padding: '12px',
-            background: 'var(--bg-primary)',
-            border: '1px solid var(--border-color)',
-            borderLeft: `4px solid ${borderColor}`,
-            borderRadius: '4px',
-            marginBottom: '8px'
-        }}>
-            <div style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                marginBottom: '4px',
-                fontWeight: 600,
-                fontSize: '0.9rem',
-                color: 'var(--text-primary)'
-            }}>
+        <div
+            style={{
+                padding: '12px',
+                background: 'var(--bg-primary)',
+                border: '1px solid var(--border-color)',
+                borderLeft: `4px solid ${borderColor}`,
+                borderRadius: '4px',
+                marginBottom: '8px',
+            }}
+        >
+            <div
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    marginBottom: '4px',
+                    fontWeight: 600,
+                    fontSize: '0.9rem',
+                    color: 'var(--text-primary)',
+                }}
+            >
                 <span style={{ opacity: 0.8 }}>{getChangeDescription(error.change)}</span>
             </div>
-            <div style={{
-                fontFamily: "'JetBrains Mono', monospace",
-                fontSize: '0.8rem',
-                color: 'var(--text-secondary)',
-                wordBreak: 'break-word',
-                whiteSpace: 'pre-wrap',
-                marginTop: '4px',
-                paddingTop: '4px',
-                borderTop: '1px solid var(--border-color)'
-            }}>
+            <div
+                style={{
+                    fontFamily: "'JetBrains Mono', monospace",
+                    fontSize: '0.8rem',
+                    color: 'var(--text-secondary)',
+                    wordBreak: 'break-word',
+                    whiteSpace: 'pre-wrap',
+                    marginTop: '4px',
+                    paddingTop: '4px',
+                    borderTop: '1px solid var(--border-color)',
+                }}
+            >
                 {error.error}
             </div>
         </div>
@@ -79,19 +83,38 @@ export const ErrorSummaryModal: React.FC<ErrorSummaryModalProps> = ({
     onClose,
     errors,
     onRetry,
-    onRetryWithFKDisabled
+    onRetryWithFKDisabled,
 }) => {
     if (!isOpen || errors.length === 0) return null;
 
-    const fkErrors = errors.filter(e => e.isForeignKeyError);
-    const otherErrors = errors.filter(e => !e.isForeignKeyError);
+    const fkErrors = errors.filter((e) => e.isForeignKeyError);
+    const otherErrors = errors.filter((e) => !e.isForeignKeyError);
 
     return (
         <BaseModal onClose={onClose} title="Change Application Errors" maxWidth="600px">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem', maxHeight: '65vh', overflowY: 'auto', paddingRight: '4px' }}>
-
-                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', padding: '12px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
-                    <div style={{ color: '#ef4444', marginTop: '2px' }}><RiErrorWarningLine size={20} /></div>
+            <div
+                style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '1.5rem',
+                    maxHeight: '65vh',
+                    overflowY: 'auto',
+                    paddingRight: '4px',
+                }}
+            >
+                <div
+                    style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: '12px',
+                        padding: '12px',
+                        background: 'var(--bg-tertiary)',
+                        borderRadius: '6px',
+                    }}
+                >
+                    <div style={{ color: '#ef4444', marginTop: '2px' }}>
+                        <RiErrorWarningLine size={20} />
+                    </div>
                     <div>
                         <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
                             {errors.length} {errors.length === 1 ? 'change' : 'changes'} failed
@@ -106,16 +129,20 @@ export const ErrorSummaryModal: React.FC<ErrorSummaryModalProps> = ({
                 {/* FK Errors Section */}
                 {fkErrors.length > 0 && (
                     <div>
-                        <h4 style={{
-                            fontSize: '0.9rem',
-                            fontWeight: 600,
-                            color: 'var(--text-primary)',
-                            marginBottom: '10px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px'
-                        }}>
-                            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ef4444' }}></span>
+                        <h4
+                            style={{
+                                fontSize: '0.9rem',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                                marginBottom: '10px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                            }}
+                        >
+                            <span
+                                style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ef4444' }}
+                            ></span>
                             Foreign Key Constraints ({fkErrors.length})
                         </h4>
                         <div>
@@ -133,7 +160,7 @@ export const ErrorSummaryModal: React.FC<ErrorSummaryModalProps> = ({
                                     color: '#ef4444',
                                     border: '1px solid #ef4444',
                                     width: '100%',
-                                    justifyContent: 'center'
+                                    justifyContent: 'center',
                                 }}
                             >
                                 <RiRefreshLine size={16} />
@@ -146,16 +173,20 @@ export const ErrorSummaryModal: React.FC<ErrorSummaryModalProps> = ({
                 {/* Other Errors Section */}
                 {otherErrors.length > 0 && (
                     <div>
-                        <h4 style={{
-                            fontSize: '0.9rem',
-                            fontWeight: 600,
-                            color: 'var(--text-primary)',
-                            marginBottom: '10px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '8px'
-                        }}>
-                            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f59e0b' }}></span>
+                        <h4
+                            style={{
+                                fontSize: '0.9rem',
+                                fontWeight: 600,
+                                color: 'var(--text-primary)',
+                                marginBottom: '10px',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '8px',
+                            }}
+                        >
+                            <span
+                                style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f59e0b' }}
+                            ></span>
                             General Errors ({otherErrors.length})
                         </h4>
                         <div>
@@ -167,17 +198,16 @@ export const ErrorSummaryModal: React.FC<ErrorSummaryModalProps> = ({
                 )}
             </div>
 
-            <div className={styles.actions} style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+            <div
+                className={styles.actions}
+                style={{ marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}
+            >
                 {onRetry && (
                     <button className={styles.primaryBtn} onClick={onRetry} style={{ background: '#ef4444' }}>
                         <RiRefreshLine size={16} /> Retry All Failed
                     </button>
                 )}
-                <button
-                    className={styles.secondaryBtn}
-                    onClick={onClose}
-                    style={{ marginLeft: 'auto' }}
-                >
+                <button className={styles.secondaryBtn} onClick={onClose} style={{ marginLeft: 'auto' }}>
                     Close
                 </button>
             </div>

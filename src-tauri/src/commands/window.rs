@@ -1,19 +1,27 @@
+use crate::commands::logging::{record_event_internal, StructuredEventInput};
 use crate::db::{AppState, WindowError};
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use uuid::Uuid;
 
 #[tauri::command]
-pub fn report_frontend_error(message: String) -> Result<(), String> {
-    const MAX_ERROR_LENGTH: usize = 8_192;
-    if message.is_empty() || message.len() > MAX_ERROR_LENGTH {
-        return Err("Invalid frontend error report".to_string());
-    }
-
-    let sanitized: String = message
-        .chars()
-        .filter(|character| *character == '\n' || *character == '\t' || !character.is_control())
-        .collect();
-    eprintln!("[frontend error]\n{sanitized}");
+pub async fn report_frontend_error(
+    state: State<'_, AppState>,
+    correlation_id: String,
+) -> Result<(), String> {
+    record_event_internal(
+        &state.db,
+        StructuredEventInput {
+            correlation_id,
+            level: "error".into(),
+            event: "application.error".into(),
+            component: "frontend".into(),
+            outcome: "error".into(),
+            duration_ms: None,
+            rows_affected: None,
+            error_code: Some("unknown".into()),
+        },
+    )
+    .await?;
     Ok(())
 }
 

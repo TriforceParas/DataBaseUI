@@ -1,14 +1,34 @@
-import React from 'react';
-import { Tab, PendingChange, ColumnSchema, SystemLog, PaginationState, TableDataState, Connection } from '../../types/index';
-import { TableCreatorState } from '../editors';
+import React, { lazy, Suspense } from 'react';
+import {
+    type Tab,
+    type PendingChange,
+    type ColumnSchema,
+    type SystemLog,
+    type PaginationState,
+    type TableDataState,
+    type Connection,
+} from '../../types/index';
+import { type TableCreatorState } from '../editors';
 import { EmptyStateView } from './EmptyStateView';
 import { TableTabView } from './TableTabView';
 import { LogTabView } from './LogTabView';
-import { TableCreatorView } from './TableCreatorView';
-import { SchemaDiagramView } from './SchemaDiagramView';
 import { FunctionOutputView } from './FunctionOutputView';
-import { QueryView } from './QueryView';
-import { FilterCondition } from '../modals/FilterModal';
+import { emptyFilterGroup } from '../../features/filters/filterModel';
+import { type FilterGroup } from '../../types';
+
+const TableCreatorView = lazy(() =>
+    import('./TableCreatorView').then((module) => ({ default: module.TableCreatorView }))
+);
+const SchemaDiagramView = lazy(() =>
+    import('./SchemaDiagramView').then((module) => ({ default: module.SchemaDiagramView }))
+);
+const QueryView = lazy(() => import('./QueryView').then((module) => ({ default: module.QueryView })));
+
+const ViewFallback = () => (
+    <div style={{ height: '100%', display: 'grid', placeItems: 'center', color: 'var(--text-secondary)' }}>
+        Loading view…
+    </div>
+);
 
 interface MainViewContentProps {
     activeTab: Tab | undefined;
@@ -28,6 +48,8 @@ interface MainViewContentProps {
     activeDropdown: 'copy' | 'export' | 'pageSize' | null;
     setActiveDropdown: React.Dispatch<React.SetStateAction<'copy' | 'export' | 'pageSize' | null>>;
     logs: SystemLog[];
+    clearLogs: () => Promise<void>;
+    refreshLogs: () => Promise<void>;
     tables: string[];
     theme: string;
 
@@ -51,11 +73,17 @@ interface MainViewContentProps {
     onDeleteRows: () => void;
     onCopy: (format: 'CSV' | 'JSON') => void;
     onExport: (format: 'CSV' | 'JSON') => void;
-    fetchTableData: (tabId: string, tableName: string, page?: number, pageSize?: number, filtersOverride?: any[]) => void;
+    fetchTableData: (
+        tabId: string,
+        tableName: string,
+        page?: number,
+        pageSize?: number,
+        filtersOverride?: FilterGroup
+    ) => void;
     setSortState: React.Dispatch<React.SetStateAction<{ column: string; direction: 'ASC' | 'DESC' } | null>>;
-    onCellEdit: (rowIndex: number, column: string, newValue: any) => void;
+    onCellEdit: (rowIndex: number, column: string, newValue: string | null) => void;
     onRowDelete: (rowIndex: number) => void;
-    onRunQuery: (query: string) => void;
+    onRunQuery: (query: string, budgetOverrideConfirmation?: string) => void;
     onTableClick: (tableName: string) => void;
     onTableCreated: () => void;
     setShowChangelog: React.Dispatch<React.SetStateAction<boolean>>;
@@ -71,8 +99,8 @@ interface MainViewContentProps {
     addToast: (title: string, message: string, filePath?: string, type?: 'success' | 'error' | 'info') => void;
 
     // Filter props
-    filtersMap: Record<string, FilterCondition[]>;
-    updateFilters: (tabId: string, tableName: string, filters: FilterCondition[]) => void;
+    filtersMap: Record<string, FilterGroup>;
+    updateFilters: (tabId: string, tableName: string, filters: FilterGroup) => void;
 }
 
 export const MainViewContent: React.FC<MainViewContentProps> = ({
@@ -91,6 +119,8 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
     activeDropdown,
     setActiveDropdown,
     logs,
+    clearLogs,
+    refreshLogs,
     tables,
     theme,
     tableCreatorStates,
@@ -127,7 +157,7 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
     setIsCapturing,
     addToast,
     filtersMap,
-    updateFilters
+    updateFilters,
 }) => {
     if (!activeTab) {
         return <EmptyStateView onOpenNewQuery={handleAddQuery} />;
@@ -146,7 +176,8 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 tableSchemas={tableSchemas}
                 activeDropdown={activeDropdown}
                 setActiveDropdown={setActiveDropdown}
-                filters={filtersMap[activeTab.id] || []}
+                filters={filtersMap[activeTab.id] || emptyFilterGroup()}
+                dbType={connection.db_type}
                 onFiltersChange={(filters) => {
                     updateFilters(activeTab.id, activeTab.title, filters);
                     // Refetch data when filters change - pass filters directly to avoid stale state
@@ -159,13 +190,21 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 onExport={onExport}
                 onPageChange={(p) => fetchTableData(activeTab.id, activeTab.title, p)}
                 onPageSizeChange={(s) => fetchTableData(activeTab.id, activeTab.title, 1, s)}
-                onSort={(col) => setSortState(prev => prev?.column === col && prev.direction === 'ASC' ? { column: col, direction: 'DESC' } : { column: col, direction: 'ASC' })}
+                onSort={(col) =>
+                    setSortState((prev) =>
+                        prev?.column === col && prev.direction === 'ASC'
+                            ? { column: col, direction: 'DESC' }
+                            : { column: col, direction: 'ASC' }
+                    )
+                }
                 onCellEdit={onCellEdit}
                 onRowDelete={onRowDelete}
                 onRecoverRow={(rowIndex) => {
-                    setPendingChanges(prev => ({
+                    setPendingChanges((prev) => ({
                         ...prev,
-                        [activeTab.id]: (prev[activeTab.id] || []).filter(c => !(c.type === 'DELETE' && c.rowIndex === rowIndex))
+                        [activeTab.id]: (prev[activeTab.id] || []).filter(
+                            (c) => !(c.type === 'DELETE' && c.rowIndex === rowIndex)
+                        ),
                     }));
                 }}
             />
@@ -183,11 +222,13 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 setActiveDropdown={setActiveDropdown}
                 onCopy={onCopy}
                 onExport={onExport}
+                onClear={clearLogs}
                 onRefresh={() => {
+                    void refreshLogs();
                     // Reset pagination to page 1 on refresh
-                    setPaginationMap(prev => ({
+                    setPaginationMap((prev) => ({
                         ...prev,
-                        [activeTab.id]: { ...prev[activeTab.id], page: 1 }
+                        [activeTab.id]: { ...prev[activeTab.id], page: 1 },
                     }));
                 }}
             />
@@ -196,85 +237,103 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
 
     if (activeTab.type === 'create-table') {
         return (
-            <TableCreatorView
-                activeTabId={activeTab.id}
-                activeTabTitle={activeTab.title}
-                connection={connection}
-                tableCreatorStates={tableCreatorStates}
-                originalSchemas={originalSchemas}
-                setTableCreatorStates={setTableCreatorStates}
-                onSuccess={onTableCreated}
-                setPendingChanges={setPendingChanges}
-                setShowChangelog={setShowChangelog}
-            />
+            <Suspense fallback={<ViewFallback />}>
+                <TableCreatorView
+                    activeTabId={activeTab.id}
+                    activeTabTitle={activeTab.title}
+                    connection={connection}
+                    tableCreatorStates={tableCreatorStates}
+                    originalSchemas={originalSchemas}
+                    setTableCreatorStates={setTableCreatorStates}
+                    onSuccess={onTableCreated}
+                    setPendingChanges={setPendingChanges}
+                    setShowChangelog={setShowChangelog}
+                />
+            </Suspense>
         );
     }
 
-    if ((activeTab as any).type === 'schema-diagram') {
+    if (activeTab.type === 'schema-diagram') {
         return (
-            <SchemaDiagramView
-                tables={tables}
-                tableSchemas={tableSchemas}
-                onTableClick={onTableClick}
-                theme={theme}
-                setIsCapturing={setIsCapturing}
-                addToast={addToast}
-            />
+            <Suspense fallback={<ViewFallback />}>
+                <SchemaDiagramView
+                    tables={tables}
+                    tableSchemas={tableSchemas}
+                    onTableClick={onTableClick}
+                    theme={theme}
+                    setIsCapturing={setIsCapturing}
+                    addToast={addToast}
+                />
+            </Suspense>
         );
     }
 
-    if ((activeTab as any).type === 'function-output') {
+    if (activeTab.type === 'function-output') {
         return (
             <FunctionOutputView
                 tabId={activeTabId}
                 results={results}
                 selectedIndices={selectedIndices}
                 setSelectedIndices={setSelectedIndices}
-                onSort={(col) => setSortState(prev => prev?.column === col && prev.direction === 'ASC' ? { column: col, direction: 'DESC' } : { column: col, direction: 'ASC' })}
+                onSort={(col) =>
+                    setSortState((prev) =>
+                        prev?.column === col && prev.direction === 'ASC'
+                            ? { column: col, direction: 'DESC' }
+                            : { column: col, direction: 'ASC' }
+                    )
+                }
             />
         );
     }
 
     // Default: Query View
     return (
-        <QueryView
-            activeTab={activeTab}
-            tabQuery={tabQueries[activeTabId] || ''}
-            onQueryChange={(val) => setTabQueries(prev => ({ ...prev, [activeTabId]: val }))}
-            onRunQuery={onRunQuery}
-            selectedIndices={selectedIndices}
-            setSelectedIndices={setSelectedIndices}
-            onCopy={onCopy}
-            onExport={onExport}
-            theme={theme}
-            tables={tables}
-            onSaveQuery={handleSaveQuery}
-            onSaveFunction={handleSaveFunction}
-            onExportSql={handleExportQuery}
-            isSaved={!!(tabs.find(t => t.id === activeTabId)?.savedQueryId || tabs.find(t => t.id === activeTabId)?.savedFunctionId)}
-            onSaveChanges={() => {
-                const query = tabQueries[activeTabId] || '';
-                if (activeTab.savedQueryId && handleUpdateQuery) {
-                    handleUpdateQuery(activeTab.savedQueryId, activeTab.title, query);
-                } else if (activeTab.savedFunctionId && handleUpdateFunction) {
-                    handleUpdateFunction(activeTab.savedFunctionId, activeTab.title, query);
+        <Suspense fallback={<ViewFallback />}>
+            <QueryView
+                activeTab={activeTab}
+                tabQuery={tabQueries[activeTabId] || ''}
+                onQueryChange={(val) => setTabQueries((prev) => ({ ...prev, [activeTabId]: val }))}
+                onRunQuery={onRunQuery}
+                connection={connection}
+                selectedIndices={selectedIndices}
+                setSelectedIndices={setSelectedIndices}
+                onCopy={onCopy}
+                onExport={onExport}
+                theme={theme}
+                tables={tables}
+                onSaveQuery={handleSaveQuery}
+                onSaveFunction={handleSaveFunction}
+                onExportSql={handleExportQuery}
+                isSaved={
+                    !!(
+                        tabs.find((t) => t.id === activeTabId)?.savedQueryId ||
+                        tabs.find((t) => t.id === activeTabId)?.savedFunctionId
+                    )
                 }
-            }}
-            results={results}
-            resultsVisible={resultsVisible}
-            resultsHeight={resultsHeight}
-            isResizing={isResizing}
-            paginationMap={paginationMap}
-            toggleResults={toggleResults}
-            startResizing={startResizing}
-            onRefresh={handleRefresh}
-            onPageChange={(p) => fetchTableData(activeTab.id, activeTab.title, p)}
-            onPageSizeChange={(s) => fetchTableData(activeTab.id, activeTab.title, 1, s)}
-            onSort={handleSort}
-            activeDropdown={activeDropdown}
-            setActiveDropdown={setActiveDropdown}
-            onUpdateValue={(rowIdx, col, val) => onCellEdit(rowIdx, col, val)}
-            pendingChanges={pendingChanges}
-        />
+                onSaveChanges={() => {
+                    const query = tabQueries[activeTabId] || '';
+                    if (activeTab.savedQueryId && handleUpdateQuery) {
+                        handleUpdateQuery(activeTab.savedQueryId, activeTab.title, query);
+                    } else if (activeTab.savedFunctionId && handleUpdateFunction) {
+                        handleUpdateFunction(activeTab.savedFunctionId, activeTab.title, query);
+                    }
+                }}
+                results={results}
+                resultsVisible={resultsVisible}
+                resultsHeight={resultsHeight}
+                isResizing={isResizing}
+                paginationMap={paginationMap}
+                toggleResults={toggleResults}
+                startResizing={startResizing}
+                onRefresh={handleRefresh}
+                onPageChange={(p) => fetchTableData(activeTab.id, activeTab.title, p)}
+                onPageSizeChange={(s) => fetchTableData(activeTab.id, activeTab.title, 1, s)}
+                onSort={handleSort}
+                activeDropdown={activeDropdown}
+                setActiveDropdown={setActiveDropdown}
+                onUpdateValue={(rowIdx, col, val) => onCellEdit(rowIdx, col, val)}
+                pendingChanges={pendingChanges}
+            />
+        </Suspense>
     );
 };

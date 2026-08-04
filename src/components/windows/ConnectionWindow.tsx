@@ -1,781 +1,1006 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { invoke } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Connection, Credential, DbType, SshKey } from '../../types';
-import styles from '../../styles/Welcome.module.css';
-import connectionStyles from '../../styles/ConnectionWindow.module.css';
-import { RiArrowDownSLine, RiCheckLine, RiFolderOpenLine } from 'react-icons/ri';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { open } from '@tauri-apps/plugin-dialog';
+import { BiLogoPostgresql } from 'react-icons/bi';
+import { DiMysql } from 'react-icons/di';
+import { SiSqlite } from 'react-icons/si';
 import { CiFloppyDisk } from 'react-icons/ci';
 import { IoFlaskOutline } from 'react-icons/io5';
+import { RiFolderOpenLine, RiShieldCheckLine } from 'react-icons/ri';
+import {
+    type ConnectionEnvironment,
+    type Credential,
+    type DbType,
+    type DiagnosticStage,
+    type SshAuthMethod,
+    type SshKey,
+    type TlsCertificate,
+} from '../../types';
 import { openErrorWindow, openVaultWindow } from '../../utils/windowManager';
-import { DiMysql } from 'react-icons/di';
-import { BiLogoPostgresql } from 'react-icons/bi';
-import { SiSqlite } from 'react-icons/si';
-import mainLayoutStyles from '../../styles/MainLayout.module.css';
+import * as api from '../../api';
 
-type ConnectionSelectOption = {
-    value: string;
+type CloudPreset = {
+    id: string;
+    provider: string;
     label: string;
+    dbType: Exclude<DbType, 'sqlite'>;
+    port: number;
+    sslMode: string;
+    hint: string;
 };
 
-const ConnectionSelect = ({
-    value,
-    options,
-    onChange,
-    ariaLabel,
-    compact = false,
-}: {
-    value: string;
-    options: ConnectionSelectOption[];
-    onChange: (value: string) => void;
-    ariaLabel: string;
-    compact?: boolean;
-}) => {
-    const [isOpen, setIsOpen] = useState(false);
-    const [activeIndex, setActiveIndex] = useState(0);
-    const [menuPosition, setMenuPosition] = useState({
-        left: 0,
-        top: 0,
-        width: 0,
-        maxHeight: 240,
-        openAbove: false,
-    });
-    const rootRef = useRef<HTMLDivElement>(null);
-    const triggerRef = useRef<HTMLButtonElement>(null);
-    const menuRef = useRef<HTMLDivElement>(null);
-    const selectedIndex = Math.max(
-        0,
-        options.findIndex((option) => option.value === value),
-    );
-    const selectedOption = options[selectedIndex] ?? options[0];
+const CLOUD_PRESETS: CloudPreset[] = [
+    {
+        id: 'aws-rds:postgres',
+        provider: 'aws-rds',
+        label: 'AWS RDS · PostgreSQL',
+        dbType: 'postgres',
+        port: 5432,
+        sslMode: 'verify-full',
+        hint: 'Use the RDS endpoint and optionally store the AWS CA bundle in the vault.',
+    },
+    {
+        id: 'aws-rds:mysql',
+        provider: 'aws-rds',
+        label: 'AWS RDS · MySQL',
+        dbType: 'mysql',
+        port: 3306,
+        sslMode: 'verify_identity',
+        hint: 'Use the RDS endpoint and optionally store the AWS CA bundle in the vault.',
+    },
+    {
+        id: 'cloud-sql:postgres',
+        provider: 'cloud-sql',
+        label: 'Google Cloud SQL · PostgreSQL',
+        dbType: 'postgres',
+        port: 5432,
+        sslMode: 'verify-full',
+        hint: 'Use a public/private IP or DNS name whose certificate identity matches.',
+    },
+    {
+        id: 'cloud-sql:mysql',
+        provider: 'cloud-sql',
+        label: 'Google Cloud SQL · MySQL',
+        dbType: 'mysql',
+        port: 3306,
+        sslMode: 'verify_identity',
+        hint: 'Use a public/private IP or DNS name whose certificate identity matches.',
+    },
+    {
+        id: 'azure:postgres',
+        provider: 'azure',
+        label: 'Azure Database · PostgreSQL',
+        dbType: 'postgres',
+        port: 5432,
+        sslMode: 'verify-full',
+        hint: 'Use the full Azure server hostname so certificate verification succeeds.',
+    },
+    {
+        id: 'azure:mysql',
+        provider: 'azure',
+        label: 'Azure Database · MySQL',
+        dbType: 'mysql',
+        port: 3306,
+        sslMode: 'verify_identity',
+        hint: 'Use the full Azure server hostname so certificate verification succeeds.',
+    },
+    {
+        id: 'neon:postgres',
+        provider: 'neon',
+        label: 'Neon · PostgreSQL',
+        dbType: 'postgres',
+        port: 5432,
+        sslMode: 'verify-full',
+        hint: 'Use the host and database from the Neon connection details; TLS identity checks stay enabled.',
+    },
+    {
+        id: 'supabase:postgres',
+        provider: 'supabase',
+        label: 'Supabase · PostgreSQL',
+        dbType: 'postgres',
+        port: 5432,
+        sslMode: 'verify-full',
+        hint: 'Use the direct or pooler hostname from Supabase connection settings.',
+    },
+    {
+        id: 'planetscale:mysql',
+        provider: 'planetscale',
+        label: 'PlanetScale · MySQL',
+        dbType: 'mysql',
+        port: 3306,
+        sslMode: 'verify_identity',
+        hint: 'Use the generated PlanetScale host and a dedicated vaulted credential.',
+    },
+];
 
-    const openMenu = () => {
-        const trigger = triggerRef.current;
-        if (!trigger) return;
-
-        const rect = trigger.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom - 8;
-        const spaceAbove = rect.top - 8;
-        const openAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
-        setMenuPosition({
-            left: rect.left,
-            top: openAbove ? rect.top - 4 : rect.bottom + 4,
-            width: rect.width,
-            maxHeight: Math.max(
-                96,
-                Math.min(240, openAbove ? spaceAbove - 4 : spaceBelow - 4),
-            ),
-            openAbove,
-        });
-        setActiveIndex(selectedIndex);
-        setIsOpen(true);
-    };
-
-    const chooseOption = (option: ConnectionSelectOption) => {
-        onChange(option.value);
-        setIsOpen(false);
-        requestAnimationFrame(() => triggerRef.current?.focus());
-    };
-
-    useEffect(() => {
-        if (!isOpen) return;
-
-        const handleOutsideClick = (event: MouseEvent) => {
-            const target = event.target as Node;
-            if (
-                !rootRef.current?.contains(target) &&
-                !menuRef.current?.contains(target)
-            ) {
-                setIsOpen(false);
-            }
-        };
-        const closeOnLayoutChange = () => setIsOpen(false);
-        document.addEventListener('mousedown', handleOutsideClick);
-        window.addEventListener('resize', closeOnLayoutChange);
-        window.addEventListener('scroll', closeOnLayoutChange, true);
-
-        return () => {
-            document.removeEventListener('mousedown', handleOutsideClick);
-            window.removeEventListener('resize', closeOnLayoutChange);
-            window.removeEventListener('scroll', closeOnLayoutChange, true);
-        };
-    }, [isOpen]);
-
-    const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-        if (event.key === 'Escape') {
-            setIsOpen(false);
-            return;
-        }
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            if (!isOpen) {
-                openMenu();
-                return;
-            }
-            const direction = event.key === 'ArrowDown' ? 1 : -1;
-            setActiveIndex((current) =>
-                (current + direction + options.length) % options.length,
-            );
-            return;
-        }
-        if (event.key === 'Home' && isOpen) {
-            event.preventDefault();
-            setActiveIndex(0);
-            return;
-        }
-        if (event.key === 'End' && isOpen) {
-            event.preventDefault();
-            setActiveIndex(options.length - 1);
-            return;
-        }
-        if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            if (isOpen) chooseOption(options[activeIndex]);
-            else openMenu();
-        }
-    };
-
-    return (
-        <div ref={rootRef} className={connectionStyles.selectRoot}>
-            <button
-                ref={triggerRef}
-                type="button"
-                className={`${connectionStyles.selectTrigger} ${compact ? connectionStyles.selectTriggerCompact : ''}`}
-                aria-label={ariaLabel}
-                aria-haspopup="listbox"
-                aria-expanded={isOpen}
-                onClick={() => isOpen ? setIsOpen(false) : openMenu()}
-                onKeyDown={handleKeyDown}
-            >
-                <span className={connectionStyles.selectValue}>
-                    {selectedOption?.label}
-                </span>
-                <RiArrowDownSLine
-                    size={18}
-                    className={`${connectionStyles.selectChevron} ${isOpen ? connectionStyles.selectChevronOpen : ''}`}
-                />
-            </button>
-            {isOpen && createPortal(
-                <div
-                    ref={menuRef}
-                    className={connectionStyles.selectMenu}
-                    role="listbox"
-                    aria-label={ariaLabel}
-                    style={{
-                        left: menuPosition.left,
-                        width: menuPosition.width,
-                        maxHeight: menuPosition.maxHeight,
-                        ...(menuPosition.openAbove
-                            ? { bottom: window.innerHeight - menuPosition.top }
-                            : { top: menuPosition.top }),
-                    }}
-                >
-                    {options.map((option, index) => {
-                        const selected = option.value === value;
-                        return (
-                            <button
-                                key={option.value}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                className={`${connectionStyles.selectOption} ${index === activeIndex ? connectionStyles.selectOptionActive : ''} ${selected ? connectionStyles.selectOptionSelected : ''}`}
-                                onMouseEnter={() => setActiveIndex(index)}
-                                onClick={() => chooseOption(option)}
-                            >
-                                <span className={connectionStyles.selectOptionLabel}>
-                                    {option.label}
-                                </span>
-                                {selected && (
-                                    <RiCheckLine
-                                        size={16}
-                                        className={connectionStyles.selectOptionCheck}
-                                    />
-                                )}
-                            </button>
-                        );
-                    })}
-                </div>,
-                document.body,
-            )}
-        </div>
-    );
+const inputStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '0.68rem 0.75rem',
+    border: '1px solid var(--border-color)',
+    borderRadius: 6,
+    background: 'var(--bg-tertiary)',
+    color: 'var(--text-primary)',
+    boxSizing: 'border-box',
 };
 
-const updatePortValue = (
-    rawValue: string,
-    setter: React.Dispatch<React.SetStateAction<number>>,
-) => {
-    if (!/^\d{0,5}$/.test(rawValue)) return;
-    if (rawValue === '') {
-        setter(0);
-        return;
-    }
-    const nextValue = Number(rawValue);
-    if (nextValue <= 65535) setter(nextValue);
+const labelStyle: React.CSSProperties = {
+    display: 'block',
+    marginBottom: 5,
+    color: 'var(--text-secondary)',
+    fontSize: '0.8rem',
+    fontWeight: 600,
 };
 
-const preventNonNumericPortKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.key.length !== 1
-    ) {
-        return;
-    }
-    if (!/^\d$/.test(event.key)) event.preventDefault();
+const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <section
+        style={{
+            border: '1px solid var(--border-color)',
+            borderRadius: 9,
+            background: 'var(--bg-secondary)',
+            padding: '1rem',
+            marginBottom: '1rem',
+        }}
+    >
+        <div style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.85rem' }}>{title}</div>
+        {children}
+    </section>
+);
+
+const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <label style={{ display: 'block', flex: 1 }}>
+        <span style={labelStyle}>{label}</span>
+        {children}
+    </label>
+);
+
+const boundedNumber = (raw: string, min: number, max: number, setter: (value: number) => void) => {
+    if (!/^\d*$/.test(raw)) return;
+    if (!raw) return setter(min);
+    setter(Math.min(max, Math.max(min, Number(raw))));
 };
 
 export const ConnectionWindow: React.FC = () => {
-    // Parse connection ID from URL
-    const params = new URLSearchParams(window.location.search);
-    const connectionId = params.get('id');
-
-    // State
-
+    const connectionId = new URLSearchParams(window.location.search).get('id');
     const [dbType, setDbType] = useState<DbType>('mysql');
     const [name, setName] = useState('');
     const [host, setHost] = useState('localhost');
     const [port, setPort] = useState(3306);
     const [databaseName, setDatabaseName] = useState('');
-    const [credentialId, setCredentialId] = useState<string | undefined>();
-    const [sslMode, setSslMode] = useState('');
+    const [credentialId, setCredentialId] = useState('');
+    const [sslMode, setSslMode] = useState('preferred');
+    const [tlsCertificateId, setTlsCertificateId] = useState('');
+    const [cloudPresetId, setCloudPresetId] = useState('');
+    const [cloudProvider, setCloudProvider] = useState<string | undefined>();
+    const [environment, setEnvironment] = useState<ConnectionEnvironment>('development');
+    const [readOnly, setReadOnly] = useState(false);
+
     const [sshEnabled, setSshEnabled] = useState(false);
     const [sshHost, setSshHost] = useState('');
     const [sshPort, setSshPort] = useState(22);
     const [sshUsername, setSshUsername] = useState('');
-    const [sshKeyId, setSshKeyId] = useState<string | undefined>();
+    const [sshKeyId, setSshKeyId] = useState('');
+    const [sshAuthMethod, setSshAuthMethod] = useState<SshAuthMethod>('key');
     const [sshHostKeyPolicy, setSshHostKeyPolicy] = useState<'strict' | 'accept-new'>('strict');
 
-    // Credential List
+    const [connectTimeoutSeconds, setConnectTimeoutSeconds] = useState(15);
+    const [queryTimeoutSeconds, setQueryTimeoutSeconds] = useState(120);
+    const [queryRowLimit, setQueryRowLimit] = useState(10_000);
+    const [queryResultLimitMb, setQueryResultLimitMb] = useState(10);
+    const [idleTimeoutSeconds, setIdleTimeoutSeconds] = useState(600);
+    const [sshTimeoutSeconds, setSshTimeoutSeconds] = useState(10);
+
     const [credentials, setCredentials] = useState<Credential[]>([]);
     const [sshKeys, setSshKeys] = useState<SshKey[]>([]);
-
-    // UI State
-    const [isLoading, setIsLoading] = useState(false);
+    const [tlsCertificates, setTlsCertificates] = useState<TlsCertificate[]>([]);
+    const [diagnostics, setDiagnostics] = useState<DiagnosticStage[]>([]);
     const [isTesting, setIsTesting] = useState(false);
+    const [diagnosticId, setDiagnosticId] = useState<string | null>(null);
+    const [isSaving, setIsSaving] = useState(false);
     const [testSuccess, setTestSuccess] = useState<boolean | null>(null);
 
-    // Reset status on any change
-    const resetStatus = () => {
-        setTestSuccess(null);
-    };
-
-    // Update default port
-    useEffect(() => {
-        if (!connectionId) {
-            const defaultPorts: Record<DbType, number> = {
-                mysql: 3306,
-                postgres: 5432,
-                sqlite: 0
-            };
-            setPort(defaultPorts[dbType]);
-        }
-    }, [dbType, connectionId]);
-
-    const fetchCredentials = useCallback(async () => {
-        try {
-            const creds = await invoke<Credential[]>('list_credentials');
-            setCredentials(creds);
-        } catch (e) {
-            console.error(e);
-        }
-    }, []);
-
-    const fetchSshKeys = useCallback(async () => {
-        try {
-            setSshKeys(await invoke<SshKey[]>('list_ssh_keys'));
-        } catch (e) {
-            console.error(e);
-        }
-    }, []);
+    const tlsModes = useMemo(
+        () =>
+            dbType === 'postgres'
+                ? [
+                      ['disable', 'Disabled'],
+                      ['prefer', 'Prefer encrypted'],
+                      ['require', 'Require encryption'],
+                      ['verify-ca', 'Verify certificate authority'],
+                      ['verify-full', 'Verify CA + hostname'],
+                  ]
+                : [
+                      ['disabled', 'Disabled'],
+                      ['preferred', 'Prefer encrypted'],
+                      ['required', 'Require encryption'],
+                      ['verify_ca', 'Verify certificate authority'],
+                      ['verify_identity', 'Verify CA + hostname'],
+                  ],
+        [dbType]
+    );
 
     const refreshVaultItems = useCallback(async () => {
-        await Promise.all([fetchCredentials(), fetchSshKeys()]);
-    }, [fetchCredentials, fetchSshKeys]);
+        const [credentialItems, keyItems, tlsItems] = await Promise.all([
+            api.listCredentials(),
+            api.listSshKeys(),
+            api.listTlsCertificates(),
+        ]);
+        setCredentials(credentialItems);
+        setSshKeys(keyItems);
+        setTlsCertificates(tlsItems);
+    }, []);
 
-    // Initial data load.
     useEffect(() => {
-        void refreshVaultItems();
-        if (connectionId) {
-            void loadConnection(parseInt(connectionId));
-        }
-    }, [connectionId, refreshVaultItems]);
-
-    // Refresh immediately after the vault changes, and also when this window
-    // regains focus in case the event occurred before its listener was ready.
-    useEffect(() => {
-        let disposed = false;
-        let unlistenVaultChange: (() => void) | undefined;
-        const refresh = () => {
-            if (!disposed) void refreshVaultItems();
-        };
-        const unlistenPromise = listen('vault-changed', refresh);
-        unlistenPromise.then((unlisten) => {
-            if (disposed) unlisten();
-            else unlistenVaultChange = unlisten;
-        });
-
-        const refreshWhenVisible = () => {
-            if (document.visibilityState === 'visible') refresh();
-        };
-        window.addEventListener('focus', refresh);
-        document.addEventListener('visibilitychange', refreshWhenVisible);
-
+        void refreshVaultItems().catch(console.error);
+        const unlisten = listen('vault-changed', () => void refreshVaultItems().catch(console.error));
+        const onFocus = () => void refreshVaultItems().catch(console.error);
+        window.addEventListener('focus', onFocus);
         return () => {
-            disposed = true;
-            unlistenVaultChange?.();
-            window.removeEventListener('focus', refresh);
-            document.removeEventListener('visibilitychange', refreshWhenVisible);
+            unlisten.then((dispose) => dispose());
+            window.removeEventListener('focus', onFocus);
         };
     }, [refreshVaultItems]);
 
-    const loadConnection = async (id: number) => {
-        try {
-            const conns = await invoke<Connection[]>('list_connections');
-            const target = conns.find(c => c.id === id);
-            if (target) {
-                setDbType(target.db_type);
-                setName(target.name);
-                setHost(target.host);
-                setPort(target.port);
-                setDatabaseName(target.database_name || '');
-                setCredentialId(target.credential_id);
-                setSslMode(target.ssl_mode || '');
-                setSshEnabled(Boolean(target.ssh_enabled));
-                setSshHost(target.ssh_host || '');
-                setSshPort(target.ssh_port || 22);
-                setSshUsername(target.ssh_username || '');
-                setSshKeyId(target.ssh_key_id);
-                setSshHostKeyPolicy(target.ssh_host_key_policy || 'strict');
-            }
-        } catch (e) {
-            console.error(e);
-            openErrorWindow("Failed to load connection data", typeof e === 'string' ? e : 'An unknown error occurred.');
-        }
+    useEffect(() => {
+        if (!connectionId) return;
+        void api
+            .listConnections()
+            .then((connections) => {
+                const connection = connections.find((item) => item.id === Number(connectionId));
+                if (!connection) throw new Error('Connection not found');
+                setDbType(connection.db_type);
+                setName(connection.name);
+                setHost(connection.host);
+                setPort(connection.port);
+                setDatabaseName(connection.database_name ?? '');
+                setCredentialId(connection.credential_id ?? '');
+                setSslMode(connection.ssl_mode ?? (connection.db_type === 'postgres' ? 'prefer' : 'preferred'));
+                setTlsCertificateId(connection.tls_certificate_id ?? '');
+                setSshEnabled(Boolean(connection.ssh_enabled));
+                setSshHost(connection.ssh_host ?? '');
+                setSshPort(connection.ssh_port ?? 22);
+                setSshUsername(connection.ssh_username ?? '');
+                setSshKeyId(connection.ssh_key_id ?? '');
+                setSshAuthMethod(connection.ssh_auth_method ?? 'key');
+                setSshHostKeyPolicy(connection.ssh_host_key_policy ?? 'strict');
+                setEnvironment(connection.environment ?? 'development');
+                setReadOnly(Boolean(connection.read_only));
+                setConnectTimeoutSeconds(connection.connect_timeout_seconds ?? 15);
+                setQueryTimeoutSeconds(connection.query_timeout_seconds ?? 120);
+                setQueryRowLimit(connection.query_row_limit ?? 10_000);
+                setQueryResultLimitMb(
+                    Math.round((connection.query_result_limit_bytes ?? 10 * 1024 * 1024) / (1024 * 1024))
+                );
+                setIdleTimeoutSeconds(connection.idle_timeout_seconds ?? 600);
+                setSshTimeoutSeconds(connection.ssh_timeout_seconds ?? 10);
+                setCloudProvider(connection.cloud_provider);
+                const matchingPreset = CLOUD_PRESETS.find(
+                    (preset) => preset.provider === connection.cloud_provider && preset.dbType === connection.db_type
+                );
+                setCloudPresetId(matchingPreset?.id ?? '');
+            })
+            .catch((error) => openErrorWindow('Load Failed', String(error)));
+    }, [connectionId]);
+
+    const resetStatus = () => {
+        setTestSuccess(null);
+        setDiagnostics([]);
     };
 
+    const changeDatabaseType = (type: DbType) => {
+        setDbType(type);
+        setCloudPresetId('');
+        setCloudProvider(undefined);
+        setPort(type === 'postgres' ? 5432 : type === 'mysql' ? 3306 : 0);
+        setSslMode(type === 'postgres' ? 'prefer' : type === 'mysql' ? 'preferred' : '');
+        if (type === 'sqlite') {
+            setTlsCertificateId('');
+            setSshEnabled(false);
+        }
+        resetStatus();
+    };
+
+    const applyCloudPreset = (id: string) => {
+        setCloudPresetId(id);
+        const preset = CLOUD_PRESETS.find((item) => item.id === id);
+        if (!preset) {
+            setCloudProvider(undefined);
+            return;
+        }
+        setCloudProvider(preset.provider);
+        setDbType(preset.dbType);
+        setPort(preset.port);
+        setSslMode(preset.sslMode);
+        if (host === 'localhost') setHost('');
+        resetStatus();
+    };
+
+    const payload = () => ({
+        dbType,
+        host,
+        port,
+        databaseName: databaseName || null,
+        credentialId: credentialId || null,
+        sslMode: dbType === 'sqlite' ? null : sslMode || null,
+        tlsCertificateId: dbType === 'sqlite' ? null : tlsCertificateId || null,
+        sshEnabled: dbType === 'sqlite' ? false : sshEnabled,
+        sshHost: sshEnabled ? sshHost || null : null,
+        sshPort: sshEnabled ? sshPort : null,
+        sshUsername: sshEnabled ? sshUsername || null : null,
+        sshKeyId: sshEnabled && sshAuthMethod === 'key' ? sshKeyId || null : null,
+        sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
+        sshAuthMethod,
+        environment,
+        readOnly,
+        connectTimeoutSeconds,
+        queryTimeoutSeconds,
+        queryRowLimit,
+        queryResultLimitBytes: queryResultLimitMb * 1024 * 1024,
+        idleTimeoutSeconds,
+        sshTimeoutSeconds,
+        cloudProvider: cloudProvider ?? null,
+    });
+
     const handleTestConnection = async () => {
+        if (isTesting && diagnosticId) {
+            await api.cancelConnectionDiagnostics(diagnosticId).catch(() => undefined);
+            return;
+        }
+        const nextDiagnosticId = crypto.randomUUID();
+        setDiagnosticId(nextDiagnosticId);
         setIsTesting(true);
         setTestSuccess(null);
-
+        setDiagnostics([]);
         try {
-            await invoke('verify_connection_config', {
-                dbType,
-                host,
-                port,
-                databaseName: databaseName || null,
-                credentialId: credentialId || null,
-                sslMode: sslMode || null,
-                sshEnabled,
-                sshHost: sshEnabled ? sshHost : null,
-                sshPort: sshEnabled ? sshPort : null,
-                sshUsername: sshEnabled ? sshUsername : null,
-                sshKeyId: sshEnabled ? sshKeyId || null : null,
-                sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
-            });
-            setTestSuccess(true);
-        } catch (e) {
+            const result = await api.diagnoseConnectionConfig(nextDiagnosticId, payload());
+            setDiagnostics(result);
+            setTestSuccess(!result.some((stage) => stage.status === 'failed'));
+        } catch (error) {
             setTestSuccess(false);
-            const msg = typeof e === 'string' ? e : 'Connection test failed';
-            // Show inline error for small feedback, but also open window if critical
-
-            // Open separate Error Window as requested
-            openErrorWindow('Connection Failed', msg);
+            openErrorWindow(
+                'Diagnostics Failed',
+                typeof error === 'string' ? error : 'Unable to run connection diagnostics'
+            );
         } finally {
+            setDiagnosticId(null);
             setIsTesting(false);
         }
     };
 
     const handleSave = async () => {
-        if (!name || !host || (sshEnabled && (!sshHost || !sshUsername || !sshKeyId))) {
-            openErrorWindow(
-                'Validation Error',
-                sshEnabled
-                    ? 'Name, database host, SSH host, SSH username, and a vaulted SSH key are required'
-                    : 'Name and Host are required'
-            );
-            return;
+        if (!name.trim() || !host.trim()) {
+            return openErrorWindow('Validation Error', 'Connection name and database host/path are required.');
         }
-
-        setIsLoading(true);
-
+        if (sshEnabled && (!sshHost.trim() || !sshUsername.trim() || (sshAuthMethod === 'key' && !sshKeyId))) {
+            return openErrorWindow(
+                'Validation Error',
+                'SSH host, username, and the selected authentication method are required.'
+            );
+        }
+        if (environment === 'production' && !readOnly) {
+            const confirmation = window.prompt(
+                `This profile permits writes to production.\n\nType ${name.trim()} to save:`
+            );
+            if (confirmation !== name.trim()) {
+                return openErrorWindow(
+                    'Production Write Guard',
+                    'Connection name did not match. The writable production profile was not saved.'
+                );
+            }
+        }
+        setIsSaving(true);
         try {
             if (connectionId) {
-                await invoke('update_connection', {
-                    id: parseInt(connectionId),
-                    name,
-                    dbType,
-                    host,
-                    port,
-                    databaseName: databaseName || null,
-                    credentialId: credentialId || null,
-                    sslMode: sslMode || null,
-                    sshEnabled,
-                    sshHost: sshEnabled ? sshHost : null,
-                    sshPort: sshEnabled ? sshPort : null,
-                    sshUsername: sshEnabled ? sshUsername : null,
-                    sshKeyId: sshEnabled ? sshKeyId || null : null,
-                    sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
-                });
+                await api.updateConnectionProfile(Number(connectionId), name.trim(), payload());
             } else {
-                await invoke('save_connection', {
-                    name,
-                    dbType,
-                    host,
-                    port,
-                    databaseName: databaseName || null,
-                    credentialId: credentialId || null,
-                    sslMode: sslMode || null,
-                    sshEnabled,
-                    sshHost: sshEnabled ? sshHost : null,
-                    sshPort: sshEnabled ? sshPort : null,
-                    sshUsername: sshEnabled ? sshUsername : null,
-                    sshKeyId: sshEnabled ? sshKeyId || null : null,
-                    sshHostKeyPolicy: sshEnabled ? sshHostKeyPolicy : null,
-                });
+                await api.saveConnectionProfile(name.trim(), payload());
             }
-            // Close window on success
-            const win = getCurrentWindow();
-            await win.close();
-        } catch (e) {
-            const msg = typeof e === 'string' ? e : 'Failed to save connection';
-            openErrorWindow('Save Failed', msg);
+            await getCurrentWindow().close();
+        } catch (error) {
+            openErrorWindow('Save Failed', typeof error === 'string' ? error : 'Failed to save connection');
         } finally {
-            setIsLoading(false);
+            setIsSaving(false);
         }
     };
 
-    const handleCancel = async () => {
-        const win = getCurrentWindow();
-        await win.close();
-    };
-
-    const handleOpenVault = () => {
-        void openVaultWindow();
-    };
+    const presetHint = CLOUD_PRESETS.find((item) => item.id === cloudPresetId)?.hint;
 
     return (
-        <div style={{
-            height: '100vh',
-            background: 'var(--bg-primary)',
-            color: 'var(--text-primary)',
-            padding: '1.5rem',
-            display: 'flex',
-            flexDirection: 'column',
-            fontFamily: 'Inter, system-ui, sans-serif'
-        }}>
-            <h2 className={styles.sectionTitle} style={{ marginBottom: '1.5rem' }}>
-                {connectionId ? 'Edit Connection' : 'New Connection'}
-            </h2>
+        <div
+            style={{
+                height: '100vh',
+                background: 'var(--bg-primary)',
+                color: 'var(--text-primary)',
+                display: 'flex',
+                flexDirection: 'column',
+                fontFamily: 'Inter, system-ui, sans-serif',
+            }}
+        >
+            <header style={{ padding: '1.1rem 1.5rem', borderBottom: '1px solid var(--border-color)' }}>
+                <h2 style={{ margin: 0, fontSize: '1.15rem' }}>
+                    {connectionId ? 'Edit Connection' : 'New Secure Connection'}
+                </h2>
+                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.78rem', marginTop: 4 }}>
+                    Secrets stay in the operating-system vault; connection profiles contain metadata only.
+                </div>
+            </header>
 
-            <div className={connectionStyles.formScroll}>
-                {/* Database Type */}
-                <div style={{ marginBottom: '1.5rem' }}>
-                    <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.5rem', display: 'block' }}>
-                        Database Type
-                    </label>
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        {(['mysql', 'postgres', 'sqlite'] as DbType[]).map(type => (
+            <main style={{ flex: 1, overflowY: 'auto', padding: '1.25rem 1.5rem' }}>
+                <Section title="Target and safety">
+                    <div style={{ display: 'flex', gap: 8, marginBottom: '0.9rem' }}>
+                        {(['mysql', 'postgres', 'sqlite'] as DbType[]).map((type) => (
                             <button
                                 key={type}
-                                onClick={() => setDbType(type)}
+                                type="button"
+                                onClick={() => changeDatabaseType(type)}
                                 style={{
                                     flex: 1,
-                                    padding: '0.75rem',
                                     border: `2px solid ${dbType === type ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                                    borderRadius: '8px',
-                                    background: dbType === type ? 'var(--accent-primary)15' : 'var(--bg-tertiary)',
-                                    cursor: 'pointer',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    alignItems: 'center',
-                                    gap: '0.5rem',
+                                    borderRadius: 8,
+                                    background:
+                                        dbType === type
+                                            ? 'color-mix(in srgb, var(--accent-primary) 12%, transparent)'
+                                            : 'var(--bg-tertiary)',
                                     color: 'var(--text-primary)',
-                                    transition: 'all 0.15s ease'
+                                    padding: 10,
+                                    cursor: 'pointer',
                                 }}
                             >
-                                {type === 'mysql' && <DiMysql size={36} color="#00758F" />}
-                                {type === 'postgres' && <BiLogoPostgresql size={36} color="#336791" />}
-                                {type === 'sqlite' && <SiSqlite size={32} color="#003B57" />}
-                                <span style={{ fontSize: '0.75rem', textTransform: 'capitalize' }}>
+                                {type === 'mysql' ? (
+                                    <DiMysql size={28} />
+                                ) : type === 'postgres' ? (
+                                    <BiLogoPostgresql size={28} />
+                                ) : (
+                                    <SiSqlite size={25} />
+                                )}
+                                <div style={{ fontSize: '0.75rem', marginTop: 3 }}>
                                     {type === 'postgres' ? 'PostgreSQL' : type === 'mysql' ? 'MySQL' : 'SQLite'}
-                                </span>
+                                </div>
                             </button>
                         ))}
                     </div>
-                </div>
-
-                {/* Form Fields */}
-                <div style={{ marginBottom: '1rem' }}>
-                    <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>
-                        Connection Name
-                    </label>
-                    <input
-                        type="text"
-                        value={name}
-                        onChange={e => { setName(e.target.value); resetStatus(); }}
-                        placeholder="My Database"
-                        style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                    />
-                </div>
-
-                {dbType !== 'sqlite' ? (
-                    <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem' }}>
-                        <div style={{ flex: 2 }}>
-                            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>Host</label>
-                            <input
-                                type="text"
-                                value={host}
-                                onChange={e => { setHost(e.target.value); resetStatus(); }}
-                                placeholder="localhost"
-                                style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                            />
+                    {dbType !== 'sqlite' && (
+                        <Field label="Cloud preset (optional)">
+                            <select
+                                style={inputStyle}
+                                value={cloudPresetId}
+                                onChange={(event) => applyCloudPreset(event.target.value)}
+                            >
+                                <option value="">Custom / self-hosted</option>
+                                {CLOUD_PRESETS.map((preset) => (
+                                    <option key={preset.id} value={preset.id}>
+                                        {preset.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </Field>
+                    )}
+                    {presetHint && (
+                        <div style={{ marginTop: 7, color: 'var(--text-tertiary)', fontSize: '0.76rem' }}>
+                            {presetHint}
                         </div>
-                        <div style={{ flex: 1 }}>
-                            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>Port</label>
+                    )}
+                    <div style={{ display: 'flex', gap: 12, marginTop: '0.9rem' }}>
+                        <Field label="Connection name">
                             <input
-                                type="text"
-                                inputMode="numeric"
-                                pattern="[0-9]*"
-                                maxLength={5}
-                                value={port || ''}
-                                onKeyDown={preventNonNumericPortKey}
-                                onChange={e => {
-                                    updatePortValue(e.target.value, setPort);
+                                style={inputStyle}
+                                value={name}
+                                maxLength={128}
+                                onChange={(event) => {
+                                    setName(event.target.value);
                                     resetStatus();
                                 }}
-                                style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
+                                placeholder="Production reporting (read-only)"
                             />
-                        </div>
-                    </div>
-                ) : (
-                    <div style={{ marginBottom: '1rem' }}>
-                        <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>Database File Path</label>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                            <input
-                                type="text"
-                                value={host}
-                                onChange={e => { setHost(e.target.value); resetStatus(); }}
-                                placeholder="/path/to/database.db"
-                                style={{ flex: 1, padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                            />
-                            <button
-                                className={mainLayoutStyles.browseBtn}
-                                onClick={async () => {
-                                    const { open } = await import('@tauri-apps/plugin-dialog');
-                                    const selected = await open({
-                                        multiple: false,
-                                        filters: [{
-                                            name: 'SQLite Database',
-                                            extensions: ['db', 'sqlite', 'sqlite3']
-                                        }]
-                                    });
-                                    if (selected) {
-                                        setHost(selected as string);
-                                        resetStatus();
-                                    }
+                        </Field>
+                        <Field label="Environment">
+                            <select
+                                style={inputStyle}
+                                value={environment}
+                                onChange={(event) => {
+                                    setEnvironment(event.target.value as ConnectionEnvironment);
+                                    resetStatus();
                                 }}
                             >
-                                <RiFolderOpenLine size={18} />
-                                Browse
+                                <option value="development">Development</option>
+                                <option value="test">Test</option>
+                                <option value="staging">Staging</option>
+                                <option value="production">Production</option>
+                            </select>
+                        </Field>
+                    </div>
+                    <label
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            marginTop: '0.9rem',
+                            cursor: 'pointer',
+                            padding: 9,
+                            borderRadius: 6,
+                            background: readOnly ? 'rgba(34,197,94,.12)' : 'var(--bg-tertiary)',
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={readOnly}
+                            onChange={(event) => {
+                                setReadOnly(event.target.checked);
+                                resetStatus();
+                            }}
+                        />
+                        <span>
+                            <strong>Read-only connection</strong>
+                            <small style={{ display: 'block', color: 'var(--text-tertiary)', marginTop: 2 }}>
+                                Enforced in the UI boundary, backend command layer, and database session.
+                            </small>
+                        </span>
+                    </label>
+                </Section>
+
+                <Section title="Database endpoint">
+                    {dbType === 'sqlite' ? (
+                        <Field label="SQLite database file">
+                            <div style={{ display: 'flex', gap: 8 }}>
+                                <input
+                                    style={inputStyle}
+                                    value={host}
+                                    onChange={(event) => {
+                                        setHost(event.target.value);
+                                        resetStatus();
+                                    }}
+                                    placeholder="/path/to/database.db"
+                                />
+                                <button
+                                    type="button"
+                                    style={{
+                                        ...inputStyle,
+                                        width: 'auto',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: 6,
+                                    }}
+                                    onClick={async () => {
+                                        const selected = await open({
+                                            multiple: false,
+                                            filters: [
+                                                { name: 'SQLite database', extensions: ['db', 'sqlite', 'sqlite3'] },
+                                            ],
+                                        });
+                                        if (selected) setHost(selected as string);
+                                    }}
+                                >
+                                    <RiFolderOpenLine /> Browse
+                                </button>
+                            </div>
+                        </Field>
+                    ) : (
+                        <>
+                            <div style={{ display: 'flex', gap: 12 }}>
+                                <Field label="Host">
+                                    <input
+                                        style={inputStyle}
+                                        value={host}
+                                        maxLength={253}
+                                        onChange={(event) => {
+                                            setHost(event.target.value);
+                                            resetStatus();
+                                        }}
+                                        placeholder="db.example.com"
+                                    />
+                                </Field>
+                                <Field label="Port">
+                                    <input
+                                        style={inputStyle}
+                                        type="number"
+                                        min={1}
+                                        max={65535}
+                                        value={port}
+                                        onChange={(event) => boundedNumber(event.target.value, 1, 65535, setPort)}
+                                    />
+                                </Field>
+                            </div>
+                            <div style={{ marginTop: '0.85rem' }}>
+                                <Field label="Database name (optional)">
+                                    <input
+                                        style={inputStyle}
+                                        value={databaseName}
+                                        maxLength={256}
+                                        onChange={(event) => {
+                                            setDatabaseName(event.target.value);
+                                            resetStatus();
+                                        }}
+                                    />
+                                </Field>
+                            </div>
+                        </>
+                    )}
+                </Section>
+
+                {dbType !== 'sqlite' && (
+                    <Section title="Authentication and TLS">
+                        <div style={{ display: 'flex', gap: 12 }}>
+                            <Field label="Database credential">
+                                <select
+                                    style={inputStyle}
+                                    value={credentialId}
+                                    onChange={(event) => {
+                                        setCredentialId(event.target.value);
+                                        resetStatus();
+                                    }}
+                                >
+                                    <option value="">Prompt when connecting</option>
+                                    {credentials.map((credential) => (
+                                        <option key={credential.id} value={credential.id}>
+                                            {credential.name} · {credential.username}
+                                        </option>
+                                    ))}
+                                </select>
+                            </Field>
+                            <Field label="TLS verification">
+                                <select
+                                    style={inputStyle}
+                                    value={sslMode}
+                                    onChange={(event) => {
+                                        setSslMode(event.target.value);
+                                        setCloudProvider(undefined);
+                                        setCloudPresetId('');
+                                        resetStatus();
+                                    }}
+                                >
+                                    {tlsModes.map(([value, label]) => (
+                                        <option key={value} value={value}>
+                                            {label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </Field>
+                        </div>
+                        <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
+                            <Field label="TLS certificate profile (optional)">
+                                <select
+                                    style={inputStyle}
+                                    value={tlsCertificateId}
+                                    onChange={(event) => {
+                                        setTlsCertificateId(event.target.value);
+                                        resetStatus();
+                                    }}
+                                >
+                                    <option value="">System trust store / no client certificate</option>
+                                    {tlsCertificates.map((profile) => (
+                                        <option key={profile.id} value={profile.id}>
+                                            {profile.name}
+                                            {profile.has_client_key ? ' · mTLS' : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </Field>
+                            <button
+                                type="button"
+                                onClick={() => void openVaultWindow()}
+                                style={{ ...inputStyle, width: 'auto', alignSelf: 'flex-end', cursor: 'pointer' }}
+                            >
+                                Manage vault
                             </button>
                         </div>
-                    </div>
+                    </Section>
                 )}
 
                 {dbType !== 'sqlite' && (
-                    <>
-                        <div style={{ marginBottom: '1rem' }}>
-                            <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '0.25rem', display: 'block' }}>
-                                Database Name <span style={{ color: 'var(--text-tertiary)' }}>(optional)</span>
-                            </label>
+                    <Section title="SSH tunnel">
+                        <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}>
                             <input
-                                type="text"
-                                value={databaseName}
-                                onChange={e => setDatabaseName(e.target.value)}
-                                placeholder="mydb"
-                                style={{ width: '100%', padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                            />
-                        </div>
-
-                        <div style={{ marginBottom: '1.5rem' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
-                                <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Credentials</label>
-                                <button
-                                    onClick={handleOpenVault}
-                                    style={{
-                                        background: 'none',
-                                        border: 'none',
-                                        color: 'var(--accent-primary)',
-                                        fontSize: '0.8rem',
-                                        cursor: 'pointer',
-                                        textDecoration: 'underline'
-                                    }}
-                                >
-                                    Open Vault
-                                </button>
-                            </div>
-                            <ConnectionSelect
-                                value={credentialId || ''}
-                                onChange={value => {
-                                    setCredentialId(value || undefined);
+                                type="checkbox"
+                                checked={sshEnabled}
+                                onChange={(event) => {
+                                    setSshEnabled(event.target.checked);
                                     resetStatus();
                                 }}
-                                ariaLabel="Credentials"
-                                options={[
-                                    { value: '', label: 'No credentials' },
-                                    ...credentials.map(credential => ({
-                                        value: credential.id,
-                                        label: `🔑 ${credential.name} (${credential.username})`,
-                                    })),
-                                ]}
                             />
-                            <div style={{ marginTop: '0.5rem', fontSize: '0.8rem', color: 'var(--text-tertiary)' }}>
-                                Manage your usernames and passwords securely in the Vault.
-                            </div>
-                        </div>
-
-                        <div style={{
-                            marginBottom: '1.5rem',
-                            padding: '1rem',
-                            border: `1px solid ${sshEnabled ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                            borderRadius: 8,
-                            background: 'var(--bg-secondary)'
-                        }}>
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', cursor: 'pointer', fontWeight: 600 }}>
-                                <input
-                                    type="checkbox"
-                                    checked={sshEnabled}
-                                    onChange={e => { setSshEnabled(e.target.checked); resetStatus(); }}
-                                />
-                                Connect through an SSH tunnel
-                            </label>
-
-                            {sshEnabled && (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginTop: '1rem' }}>
-                                    <div style={{ display: 'flex', gap: '0.75rem' }}>
-                                        <div style={{ flex: 2 }}>
-                                            <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Server</label>
-                                            <input value={sshHost} onChange={e => { setSshHost(e.target.value); resetStatus(); }} placeholder="bastion.example.com" style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }} />
-                                        </div>
-                                        <div style={{ flex: 1 }}>
-                                            <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Port</label>
-                                            <input
-                                                type="text"
-                                                inputMode="numeric"
-                                                pattern="[0-9]*"
-                                                maxLength={5}
-                                                value={sshPort || ''}
-                                                onKeyDown={preventNonNumericPortKey}
-                                                onChange={e => {
-                                                    updatePortValue(e.target.value, setSshPort);
+                            <strong>Connect through OpenSSH</strong>
+                        </label>
+                        {sshEnabled && (
+                            <div style={{ marginTop: '0.9rem' }}>
+                                <div style={{ display: 'flex', gap: 12 }}>
+                                    <Field label="SSH host">
+                                        <input
+                                            style={inputStyle}
+                                            value={sshHost}
+                                            onChange={(event) => {
+                                                setSshHost(event.target.value);
+                                                resetStatus();
+                                            }}
+                                            placeholder="bastion.example.com"
+                                        />
+                                    </Field>
+                                    <Field label="SSH port">
+                                        <input
+                                            style={inputStyle}
+                                            type="number"
+                                            min={1}
+                                            max={65535}
+                                            value={sshPort}
+                                            onChange={(event) =>
+                                                boundedNumber(event.target.value, 1, 65535, setSshPort)
+                                            }
+                                        />
+                                    </Field>
+                                    <Field label="SSH username">
+                                        <input
+                                            style={inputStyle}
+                                            value={sshUsername}
+                                            onChange={(event) => {
+                                                setSshUsername(event.target.value);
+                                                resetStatus();
+                                            }}
+                                            placeholder="deploy"
+                                        />
+                                    </Field>
+                                </div>
+                                <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
+                                    <Field label="Authentication">
+                                        <select
+                                            style={inputStyle}
+                                            value={sshAuthMethod}
+                                            onChange={(event) => {
+                                                setSshAuthMethod(event.target.value as SshAuthMethod);
+                                                resetStatus();
+                                            }}
+                                        >
+                                            <option value="key">Vaulted private key</option>
+                                            <option value="agent">ssh-agent / Pageant</option>
+                                        </select>
+                                    </Field>
+                                    {sshAuthMethod === 'key' && (
+                                        <Field label="Private key">
+                                            <select
+                                                style={inputStyle}
+                                                value={sshKeyId}
+                                                onChange={(event) => {
+                                                    setSshKeyId(event.target.value);
                                                     resetStatus();
                                                 }}
-                                                style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }}
-                                            />
-                                        </div>
-                                    </div>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>SSH Username</label>
-                                        <input value={sshUsername} onChange={e => { setSshUsername(e.target.value); resetStatus(); }} placeholder="ubuntu" style={{ width: '100%', padding: '0.65rem', border: '1px solid var(--border-color)', borderRadius: 6, background: 'var(--bg-tertiary)', color: 'var(--text-primary)' }} />
-                                    </div>
-                                    <div>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                                            <label style={{ fontSize: '0.78rem' }}>Private Key</label>
-                                            <button onClick={handleOpenVault} style={{ border: 0, background: 'none', color: 'var(--accent-primary)', cursor: 'pointer' }}>Manage SSH keys</button>
-                                        </div>
-                                        <ConnectionSelect
-                                            compact
-                                            value={sshKeyId || ''}
-                                            onChange={value => {
-                                                setSshKeyId(value || undefined);
-                                                resetStatus();
-                                            }}
-                                            ariaLabel="Private SSH key"
-                                            options={[
-                                                { value: '', label: 'Select a vaulted SSH key' },
-                                                ...sshKeys.map(key => ({
-                                                    value: key.id,
-                                                    label: `🔐 ${key.name}`,
-                                                })),
-                                            ]}
-                                        />
-                                    </div>
-                                    <div>
-                                        <label style={{ display: 'block', fontSize: '0.78rem', marginBottom: 4 }}>Host-key verification</label>
-                                        <ConnectionSelect
-                                            compact
+                                            >
+                                                <option value="">Select a vaulted key</option>
+                                                {sshKeys.map((key) => (
+                                                    <option key={key.id} value={key.id}>
+                                                        {key.name}
+                                                        {key.is_encrypted ? ' · encrypted' : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </Field>
+                                    )}
+                                    <Field label="Host-key policy">
+                                        <select
+                                            style={inputStyle}
                                             value={sshHostKeyPolicy}
-                                            onChange={value => {
-                                                setSshHostKeyPolicy(value as 'strict' | 'accept-new');
+                                            onChange={(event) => {
+                                                setSshHostKeyPolicy(event.target.value as 'strict' | 'accept-new');
                                                 resetStatus();
                                             }}
-                                            ariaLabel="Host-key verification"
-                                            options={[
-                                                {
-                                                    value: 'strict',
-                                                    label: 'Strict — host must already be trusted',
-                                                },
-                                                {
-                                                    value: 'accept-new',
-                                                    label: 'Trust on first use — reject changed keys',
-                                                },
-                                            ]}
-                                        />
-                                    </div>
-                                    <div style={{ fontSize: '0.76rem', color: 'var(--text-tertiary)', lineHeight: 1.4 }}>
-                                        Database Host above is resolved from the SSH server. Private keys remain in the OS vault; host identities are checked through OpenSSH known_hosts.
-                                    </div>
+                                        >
+                                            <option value="strict">Strict (recommended)</option>
+                                            <option value="accept-new">Trust first use; reject changes</option>
+                                        </select>
+                                    </Field>
                                 </div>
-                            )}
-                        </div>
-                    </>
+                                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: 8 }}>
+                                    Password authentication is disabled. Encrypted key passphrases are fetched by a
+                                    one-shot askpass helper directly from the OS vault.
+                                </div>
+                            </div>
+                        )}
+                    </Section>
                 )}
-            </div>
 
-            {/* Error & Test Status */}
-            {/* Error & Test Status (Error is now handled by popup, but we keep error state for button logic if needed) */}
-            {/* Inline messages removed as per request */}
+                <Section title="Query and connection budgets">
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(110px, 1fr))', gap: 12 }}>
+                        <Field label="Connect (seconds)">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={3}
+                                max={120}
+                                value={connectTimeoutSeconds}
+                                onChange={(event) =>
+                                    boundedNumber(event.target.value, 3, 120, setConnectTimeoutSeconds)
+                                }
+                            />
+                        </Field>
+                        <Field label="Query (seconds)">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={1}
+                                max={3600}
+                                value={queryTimeoutSeconds}
+                                onChange={(event) => boundedNumber(event.target.value, 1, 3600, setQueryTimeoutSeconds)}
+                            />
+                        </Field>
+                        <Field label="Maximum result rows">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={100}
+                                max={100000}
+                                value={queryRowLimit}
+                                onChange={(event) => boundedNumber(event.target.value, 100, 100000, setQueryRowLimit)}
+                            />
+                        </Field>
+                        <Field label="Maximum result (MiB)">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={1}
+                                max={100}
+                                value={queryResultLimitMb}
+                                onChange={(event) => boundedNumber(event.target.value, 1, 100, setQueryResultLimitMb)}
+                            />
+                        </Field>
+                        <Field label="Idle pool (seconds)">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={30}
+                                max={86400}
+                                value={idleTimeoutSeconds}
+                                onChange={(event) =>
+                                    boundedNumber(event.target.value, 30, 86400, setIdleTimeoutSeconds)
+                                }
+                            />
+                        </Field>
+                        <Field label="SSH (seconds)">
+                            <input
+                                style={inputStyle}
+                                type="number"
+                                min={3}
+                                max={120}
+                                value={sshTimeoutSeconds}
+                                onChange={(event) => boundedNumber(event.target.value, 3, 120, setSshTimeoutSeconds)}
+                            />
+                        </Field>
+                    </div>
+                    <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: 8 }}>
+                        Budgets apply independently to every raw query. A one-time relaxed run still has a hard
+                        15-minute, 100,000-row, and 100 MiB safety ceiling.
+                    </div>
+                </Section>
 
-            {/* Footer Actions */}
-            <div style={{ display: 'flex', gap: '1rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+                {diagnostics.length > 0 && (
+                    <Section title="Connection diagnostics">
+                        <div style={{ display: 'grid', gap: 7 }}>
+                            {diagnostics.map((stage) => (
+                                <div
+                                    key={stage.stage}
+                                    style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: '22px 170px 1fr auto',
+                                        gap: 8,
+                                        alignItems: 'start',
+                                        fontSize: '0.78rem',
+                                        padding: 7,
+                                        borderRadius: 5,
+                                        background: 'var(--bg-tertiary)',
+                                    }}
+                                >
+                                    <span
+                                        style={{
+                                            color:
+                                                stage.status === 'passed'
+                                                    ? '#22c55e'
+                                                    : stage.status === 'failed'
+                                                      ? '#ef4444'
+                                                      : '#f59e0b',
+                                        }}
+                                    >
+                                        {stage.status === 'passed'
+                                            ? '●'
+                                            : stage.status === 'failed'
+                                              ? '×'
+                                              : stage.status === 'cancelled'
+                                                ? '■'
+                                                : '!'}
+                                    </span>
+                                    <strong>{stage.stage}</strong>
+                                    <span style={{ color: 'var(--text-secondary)' }}>
+                                        {stage.message}
+                                        {stage.recovery && (
+                                            <span
+                                                style={{
+                                                    display: 'block',
+                                                    color: 'var(--text-tertiary)',
+                                                    marginTop: 3,
+                                                }}
+                                            >
+                                                {stage.recovery}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span style={{ color: 'var(--text-tertiary)' }}>
+                                        {stage.duration_ms ? `${stage.duration_ms} ms` : ''}
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </Section>
+                )}
+            </main>
+
+            <footer
+                style={{
+                    display: 'flex',
+                    gap: 10,
+                    padding: '0.9rem 1.5rem',
+                    borderTop: '1px solid var(--border-color)',
+                    background: 'var(--bg-secondary)',
+                }}
+            >
                 <button
+                    type="button"
                     onClick={handleTestConnection}
-                    disabled={isTesting}
                     style={{
-                        flex: 1,
-                        padding: '0.75rem',
-                        border: testSuccess ? '1px solid #22c55e' : '1px solid var(--border-color)',
-                        borderRadius: '6px',
-                        background: testSuccess ? '#22c55e' : 'var(--bg-tertiary)',
-                        color: testSuccess ? 'white' : 'var(--text-primary)',
-                        cursor: isTesting ? 'wait' : 'pointer',
+                        ...inputStyle,
+                        width: 'auto',
+                        minWidth: 175,
+                        cursor: 'pointer',
+                        borderColor: isTesting
+                            ? '#d97706'
+                            : testSuccess
+                              ? '#22c55e'
+                              : testSuccess === false
+                                ? '#ef4444'
+                                : 'var(--border-color)',
                         display: 'flex',
-                        alignItems: 'center',
+                        gap: 7,
                         justifyContent: 'center',
-                        gap: '0.5rem',
-                        transition: 'all 0.2s'
+                        alignItems: 'center',
                     }}
                 >
                     {isTesting ? (
-                        <>Testing...</>
+                        <>
+                            <IoFlaskOutline /> Cancel diagnostics
+                        </>
                     ) : testSuccess ? (
-                        <><RiCheckLine size={20} /> Connected</>
+                        <>
+                            <RiShieldCheckLine /> Checks passed
+                        </>
                     ) : (
-                        <><IoFlaskOutline size={20} /> Test Connection</>
+                        <>
+                            <IoFlaskOutline /> Test & diagnose
+                        </>
                     )}
                 </button>
-                <div style={{ flex: 0.5 }}></div>
-                <button onClick={handleCancel} style={{ flex: 1, padding: '0.75rem', border: '1px solid var(--border-color)', borderRadius: '6px', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <div style={{ flex: 1 }} />
+                <button
+                    type="button"
+                    onClick={() => void getCurrentWindow().close()}
+                    style={{ ...inputStyle, width: 'auto', cursor: 'pointer' }}
+                >
                     Cancel
                 </button>
-                <button onClick={handleSave} disabled={isLoading} style={{ flex: 1, padding: '0.75rem', border: 'none', borderRadius: '6px', background: 'var(--accent-primary)', color: 'white', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                    <CiFloppyDisk size={20} /> Save
+                <button
+                    type="button"
+                    onClick={handleSave}
+                    disabled={isSaving}
+                    style={{
+                        ...inputStyle,
+                        width: 'auto',
+                        minWidth: 120,
+                        border: 0,
+                        background: 'var(--accent-primary)',
+                        color: '#fff',
+                        cursor: isSaving ? 'wait' : 'pointer',
+                        display: 'flex',
+                        gap: 7,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                    }}
+                >
+                    <CiFloppyDisk size={18} /> {isSaving ? 'Saving…' : 'Save'}
                 </button>
-            </div>
+            </footer>
         </div>
     );
 };

@@ -1,14 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { RiCloseLine, RiCheckboxCircleLine, RiErrorWarningLine, RiInformationLine } from 'react-icons/ri';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
-
-export interface ToastMessage {
-    id: string;
-    title: string;
-    message: string;
-    filePath?: string;
-    type?: 'success' | 'error' | 'info';
-}
+import { type ToastMessage } from '../../types';
 
 interface ToastProps {
     toast: ToastMessage;
@@ -17,16 +10,24 @@ interface ToastProps {
 
 const ToastIcon = ({ type }: { type?: 'success' | 'error' | 'info' }) => {
     switch (type) {
-        case 'error': return <RiErrorWarningLine size={20} style={{ color: '#ef4444', flexShrink: 0 }} />; // Red
-        case 'info': return <RiInformationLine size={20} style={{ color: '#3b82f6', flexShrink: 0 }} />; // Blue
+        case 'error':
+            return <RiErrorWarningLine size={20} style={{ color: '#ef4444', flexShrink: 0 }} />; // Red
+        case 'info':
+            return <RiInformationLine size={20} style={{ color: '#3b82f6', flexShrink: 0 }} />; // Blue
         case 'success':
-        default: return <RiCheckboxCircleLine size={20} style={{ color: '#22c55e', flexShrink: 0 }} />; // Green
+        default:
+            return <RiCheckboxCircleLine size={20} style={{ color: '#22c55e', flexShrink: 0 }} />; // Green
     }
 };
 
 const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
     const [isVisible, setIsVisible] = useState(false);
     const [isExiting, setIsExiting] = useState(false);
+
+    const handleDismiss = useCallback(() => {
+        setIsExiting(true);
+        setTimeout(() => onDismiss(toast.id), 300);
+    }, [onDismiss, toast.id]);
 
     useEffect(() => {
         // Slide in
@@ -38,12 +39,7 @@ const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
         }, 3000);
 
         return () => clearTimeout(timer);
-    }, []);
-
-    const handleDismiss = () => {
-        setIsExiting(true);
-        setTimeout(() => onDismiss(toast.id), 300);
-    };
+    }, [handleDismiss]);
 
     const handleClick = async () => {
         if (toast.filePath) {
@@ -75,20 +71,21 @@ const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
                 boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
                 cursor: toast.filePath ? 'pointer' : 'default',
                 minWidth: '280px',
-                maxWidth: '400px'
+                maxWidth: '400px',
             }}
         >
             <ToastIcon type={toast.type} />
             <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-                    {toast.title}
-                </div>
+                <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--text-primary)' }}>{toast.title}</div>
                 <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
                     {toast.message}
                 </div>
             </div>
             <button
-                onClick={(e) => { e.stopPropagation(); handleDismiss(); }}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    handleDismiss();
+                }}
                 style={{
                     background: 'transparent',
                     border: 'none',
@@ -98,10 +95,10 @@ const Toast: React.FC<ToastProps> = ({ toast, onDismiss }) => {
                     alignItems: 'center',
                     justifyContent: 'center',
                     color: 'var(--text-secondary)',
-                    borderRadius: '4px'
+                    borderRadius: '4px',
                 }}
-                onMouseOver={(e) => e.currentTarget.style.background = 'var(--bg-tertiary)'}
-                onMouseOut={(e) => e.currentTarget.style.background = 'transparent'}
+                onMouseOver={(e) => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
+                onMouseOut={(e) => (e.currentTarget.style.background = 'transparent')}
             >
                 <RiCloseLine size={16} />
             </button>
@@ -116,37 +113,22 @@ interface ToastContainerProps {
 
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onDismiss }) => {
     return (
-        <div style={{
-            position: 'fixed',
-            top: 16,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 9999,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '8px',
-            alignItems: 'center'
-        }}>
-            {toasts.map(toast => (
+        <div
+            style={{
+                position: 'fixed',
+                top: 16,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 9999,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                alignItems: 'center',
+            }}
+        >
+            {toasts.map((toast) => (
                 <Toast key={toast.id} toast={toast} onDismiss={onDismiss} />
             ))}
         </div>
     );
-};
-
-// Hook for managing toasts
-export const useToast = () => {
-    const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-    const addToast = (title: string, message: string, filePath?: string, type: 'success' | 'error' | 'info' = 'success') => {
-        const id = crypto.randomUUID();
-        setToasts(prev => [...prev, { id, title, message, filePath, type }]);
-        return id;
-    };
-
-    const dismissToast = (id: string) => {
-        setToasts(prev => prev.filter(t => t.id !== id));
-    };
-
-    return { toasts, addToast, dismissToast };
 };

@@ -1,13 +1,13 @@
 /**
  * Tab Management Hook
- * 
+ *
  * Manages editor tabs including creation, activation, closing,
  * drag-and-drop reordering, and saved query/function tab state.
  */
 
 import { useState, useCallback } from 'react';
-import { TabItem, SavedQuery } from '../types/index';
-import { DragEndEvent } from '@dnd-kit/core';
+import { type TabItem, type SavedQuery } from '../types/index';
+import { type DragEndEvent } from '@dnd-kit/core';
 import { arrayMove } from '@dnd-kit/sortable';
 
 export const useTabs = () => {
@@ -15,46 +15,49 @@ export const useTabs = () => {
     const [activeTabId, setActiveTabId] = useState<string>('');
     const [tabQueries, setTabQueries] = useState<Record<string, string>>({});
 
-    const activeTab = tabs.find(t => t.id === activeTabId);
+    const activeTab = tabs.find((t) => t.id === activeTabId);
 
     const handleAddTableTab = useCallback((databaseName?: string) => {
         const newTabId = `create-table-${Date.now()}`;
-        setTabs(prev => [...prev, { id: newTabId, type: 'create-table', title: 'New Table', databaseName }]);
+        setTabs((prev) => [...prev, { id: newTabId, type: 'create-table', title: 'New Table', databaseName }]);
         setActiveTabId(newTabId);
     }, []);
 
     const handleAddQuery = useCallback(() => {
         const newTabId = `query - ${Date.now()} `;
-        setTabs(prev => [...prev, { id: newTabId, type: 'query', title: 'New Query', isPreview: false }]);
+        setTabs((prev) => [...prev, { id: newTabId, type: 'query', title: 'New Query', isPreview: false }]);
         setActiveTabId(newTabId);
     }, []);
 
-    const closeTab = useCallback((e: React.MouseEvent, id: string) => {
-        e.stopPropagation();
-        setTabs(prev => {
-            const newTabs = prev.filter(t => t.id !== id);
-            if (activeTabId === id && newTabs.length > 0) {
-                return newTabs;
-            }
-            return newTabs;
-        });
-
-        if (activeTabId === id) {
-            setTabs(prev => {
-                const idx = prev.findIndex(t => t.id === id);
-                const newTabs = prev.filter(t => t.id !== id);
-                let nextId = '1';
-                if (newTabs.length > 0) {
-                    const nextIdx = Math.max(0, idx - 1);
-                    nextId = newTabs[nextIdx] ? newTabs[nextIdx].id : newTabs[0].id;
+    const closeTab = useCallback(
+        (e: React.MouseEvent, id: string) => {
+            e.stopPropagation();
+            setTabs((prev) => {
+                const newTabs = prev.filter((t) => t.id !== id);
+                if (activeTabId === id && newTabs.length > 0) {
+                    return newTabs;
                 }
-                setActiveTabId(nextId);
                 return newTabs;
             });
-        } else {
-            setTabs(prev => prev.filter(t => t.id !== id));
-        }
-    }, [activeTabId]);
+
+            if (activeTabId === id) {
+                setTabs((prev) => {
+                    const idx = prev.findIndex((t) => t.id === id);
+                    const newTabs = prev.filter((t) => t.id !== id);
+                    let nextId = '1';
+                    if (newTabs.length > 0) {
+                        const nextIdx = Math.max(0, idx - 1);
+                        nextId = newTabs[nextIdx] ? newTabs[nextIdx].id : newTabs[0].id;
+                    }
+                    setActiveTabId(nextId);
+                    return newTabs;
+                });
+            } else {
+                setTabs((prev) => prev.filter((t) => t.id !== id));
+            }
+        },
+        [activeTabId]
+    );
 
     const handleDragEnd = useCallback((event: DragEndEvent) => {
         const { active, over } = event;
@@ -68,14 +71,14 @@ export const useTabs = () => {
     }, []);
 
     const handleOpenSavedQuery = useCallback((query: SavedQuery) => {
-        setTabs(prev => {
-            const existing = prev.find(t => t.savedQueryId === query.id);
+        setTabs((prev) => {
+            const existing = prev.find((t) => t.savedQueryId === query.id);
             if (existing) {
                 setActiveTabId(existing.id);
                 return prev;
             }
             const tabId = `query - ${query.id} -${Date.now()} `;
-            setTabQueries(q => ({ ...q, [tabId]: query.query }));
+            setTabQueries((q) => ({ ...q, [tabId]: query.query }));
             setActiveTabId(tabId);
             return [...prev, { id: tabId, type: 'query', title: query.name, savedQueryId: query.id }];
         });
@@ -93,6 +96,6 @@ export const useTabs = () => {
         handleAddQuery,
         closeTab,
         handleDragEnd,
-        handleOpenSavedQuery
+        handleOpenSavedQuery,
     };
 };

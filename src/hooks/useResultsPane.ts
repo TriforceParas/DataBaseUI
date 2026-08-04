@@ -1,6 +1,6 @@
 /**
  * Results Pane Hook
- * 
+ *
  * Manages the resizable results pane UI state including
  * height, visibility, and drag-to-resize functionality.
  */
@@ -15,7 +15,7 @@ export const useResultsPane = (initialHeight: number = 300) => {
     useEffect(() => {
         const handleMouseMove = (e: MouseEvent) => {
             if (!isResizing) return;
-            setResultsHeight(h => Math.max(100, Math.min(800, h - e.movementY)));
+            setResultsHeight((h) => Math.max(100, Math.min(800, h - e.movementY)));
         };
         const handleMouseUp = () => setIsResizing(false);
 
@@ -30,7 +30,7 @@ export const useResultsPane = (initialHeight: number = 300) => {
     }, [isResizing]);
 
     const startResizing = useCallback(() => setIsResizing(true), []);
-    const toggleResults = useCallback(() => setResultsVisible(prev => !prev), []);
+    const toggleResults = useCallback(() => setResultsVisible((prev) => !prev), []);
 
     return {
         resultsHeight,
@@ -38,6 +38,6 @@ export const useResultsPane = (initialHeight: number = 300) => {
         resultsVisible,
         setResultsVisible, // Exposed for external control if needed
         startResizing,
-        toggleResults
+        toggleResults,
     };
 };

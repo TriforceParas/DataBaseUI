@@ -13,7 +13,7 @@ interface WindowControlsProps {
 export const WindowControls: React.FC<WindowControlsProps> = ({
     showMinimize = true,
     showMaximize = true,
-    showClose = true
+    showClose = true,
 }) => {
     const [showModal, setShowModal] = useState(false);
 
@@ -28,7 +28,7 @@ export const WindowControls: React.FC<WindowControlsProps> = ({
             if (action === 'minimize') await win.minimize();
             if (action === 'maximize') await win.toggleMaximize();
         } catch (err) {
-            console.error("Window control error:", err);
+            console.error('Window control error:', err);
         }
     };
 
@@ -37,7 +37,7 @@ export const WindowControls: React.FC<WindowControlsProps> = ({
             const win = getCurrentWindow();
             await win.close();
         } catch (err) {
-            console.error("Failed to close window:", err);
+            console.error('Failed to close window:', err);
         }
     };
 
@@ -47,11 +47,7 @@ export const WindowControls: React.FC<WindowControlsProps> = ({
 
     return (
         <>
-            <div
-                className={styles.container}
-                onMouseDown={stopDrag}
-                data-tauri-drag-region={false}
-            >
+            <div className={styles.container} onMouseDown={stopDrag} data-tauri-drag-region={false}>
                 {showMinimize && (
                     <button
                         type="button"
@@ -84,24 +80,29 @@ export const WindowControls: React.FC<WindowControlsProps> = ({
                 )}
             </div>
 
-            {showModal && createPortal(
-                <div
-                    className={styles.modalOverlay}
-                    onClick={() => setShowModal(false)}
-                    data-tauri-drag-region={false}
-                    onMouseDown={(e) => e.stopPropagation()} // Stop drag interaction with overlay
-                >
-                    <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
-                        <h3 className={styles.modalTitle}>Close Window?</h3>
-                        <p className={styles.modalText}>Are you sure you want to close this connection?</p>
-                        <div className={styles.modalButtons}>
-                            <button className={styles.cancelBtn} onClick={() => setShowModal(false)}>Cancel</button>
-                            <button className={styles.confirmBtn} onClick={confirmClose}>Yes, Close</button>
+            {showModal &&
+                createPortal(
+                    <div
+                        className={styles.modalOverlay}
+                        onClick={() => setShowModal(false)}
+                        data-tauri-drag-region={false}
+                        onMouseDown={(e) => e.stopPropagation()} // Stop drag interaction with overlay
+                    >
+                        <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+                            <h3 className={styles.modalTitle}>Close Window?</h3>
+                            <p className={styles.modalText}>Are you sure you want to close this connection?</p>
+                            <div className={styles.modalButtons}>
+                                <button className={styles.cancelBtn} onClick={() => setShowModal(false)}>
+                                    Cancel
+                                </button>
+                                <button className={styles.confirmBtn} onClick={confirmClose}>
+                                    Yes, Close
+                                </button>
+                            </div>
                         </div>
-                    </div>
-                </div>,
-                document.body
-            )}
+                    </div>,
+                    document.body
+                )}
         </>
     );
 };

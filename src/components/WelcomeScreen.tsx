@@ -1,21 +1,28 @@
 import React, { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import styles from '../styles/Welcome.module.css';
-import { Connection, DbType } from '../types/index';
+import { type Connection, type DbType } from '../types/index';
 import { RiEdit2Line, RiDeleteBin7Line, RiAddLine, RiShieldKeyholeLine } from 'react-icons/ri';
 import { openConnectionWindow, openVaultWindow, openCredentialPromptWindow } from '../utils/windowManager';
 import { DiMysql } from 'react-icons/di';
 import { BiLogoPostgresql } from 'react-icons/bi';
 import { SiSqlite } from 'react-icons/si';
 import { checkForUpdates } from '../utils/updateManager';
+import { getVersion } from '@tauri-apps/api/app';
+import { confirmWritableProduction } from '../utils/connectionSafety';
+import * as api from '../api';
+import { FullscreenLoader } from './common/FullscreenLoader';
 
 const getDbIcon = (dbType: DbType) => {
     switch (dbType) {
-        case 'mysql': return <DiMysql size={30} color="#00758F" />;
-        case 'postgres': return <BiLogoPostgresql size={30} color="#336791" />;
-        case 'sqlite': return <SiSqlite size={26} color="#003B57" />;
-        default: return <DiMysql size={30} color="#00758F" />;
+        case 'mysql':
+            return <DiMysql size={30} color="#00758F" />;
+        case 'postgres':
+            return <BiLogoPostgresql size={30} color="#336791" />;
+        case 'sqlite':
+            return <SiSqlite size={26} color="#003B57" />;
+        default:
+            return <DiMysql size={30} color="#00758F" />;
     }
 };
 
@@ -41,36 +48,17 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
     const [error, setError] = useState<string | null>(null);
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [updateAvailable, setUpdateAvailable] = useState(false);
+    const [appVersion, setAppVersion] = useState('');
 
     useEffect(() => {
-        const UPDATE_TIMEOUT_MS = 10000; // 10 seconds
-
-        const check = async () => {
-            setCheckingUpdate(true);
-
-            try {
-                // Race between update check and timeout
-                const updatePromise = checkForUpdates();
-                const timeoutPromise = new Promise<null>((_, reject) =>
-                    setTimeout(() => reject(new Error('Update check timed out')), UPDATE_TIMEOUT_MS)
-                );
-
-                const update = await Promise.race([updatePromise, timeoutPromise]);
-                if (update) {
-                    setUpdateAvailable(true);
-                }
-            } catch (e) {
-                console.error('Update check failed or timed out:', e);
-            } finally {
-                setCheckingUpdate(false);
-            }
-        };
-        check();
+        void getVersion()
+            .then(setAppVersion)
+            .catch(() => setAppVersion(''));
     }, []);
 
     const fetchConnections = async () => {
         try {
-            const conns = await invoke<Connection[]>('list_connections');
+            const conns = await api.listConnections();
             setConnections(conns);
         } catch (e) {
             console.error(e);
@@ -87,7 +75,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
         });
 
         return () => {
-            unlisten.then(f => f());
+            unlisten.then((f) => f());
         };
     }, []);
 
@@ -105,7 +93,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
     const confirmDelete = async () => {
         if (deleteTargetId) {
             try {
-                await invoke('delete_connection', { id: deleteTargetId });
+                await api.deleteConnection(deleteTargetId);
                 fetchConnections();
             } catch (err) {
                 console.error(err);
@@ -122,6 +110,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
     const handleConnect = async (conn: Connection) => {
         setError(null);
 
+        if (!confirmWritableProduction(conn)) {
+            setError('Production connection cancelled. The connection name must match exactly.');
+            return;
+        }
+
         // Check if credential is required but missing (except for SQLite)
         if (conn.db_type !== 'sqlite' && !conn.credential_id) {
             openCredentialPromptWindow(conn.id, conn.name);
@@ -131,10 +124,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
         setIsConnecting(true);
         try {
             // Check connection first
-            await invoke('verify_connection_by_id', { connectionId: conn.id });
+            await api.verifyConnectionById(conn.id);
             onConnect(conn);
         } catch (e) {
-            console.error("Failed to connect:", e);
+            console.error('Failed to connect:', e);
             setError(typeof e === 'string' ? e : `Failed to connect: ${JSON.stringify(e)}`);
         } finally {
             setIsConnecting(false);
@@ -143,13 +136,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
 
     return (
         <div className={styles.container}>
+            <FullscreenLoader isVisible={isConnecting} message="Connecting to database..." />
+
             {/* Left Panel - Branding */}
             <div className={styles.leftPanel}>
                 <h1 className={styles.title}>DB+</h1>
                 <p className={styles.subtitle}>Premium SQL Client</p>
-                <div style={{ marginTop: '2rem', fontSize: '5rem', color: 'var(--accent-primary)' }}>
-                    ❖
-                </div>
+                <div style={{ marginTop: '2rem', fontSize: '5rem', color: 'var(--accent-primary)' }}>❖</div>
             </div>
 
             {/* Right Panel - Connections */}
@@ -163,32 +156,57 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
                     </div>
                 </div>
 
-                {isConnecting && (
-                    <div style={{ color: 'var(--accent-primary)', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        Connecting<span className={styles.dots}></span>
-                    </div>
-                )}
-
                 {error && (
-                    <div style={{ color: '#ef4444', marginBottom: '1rem', fontSize: '0.9rem' }}>
-                        Error: {error}
-                    </div>
+                    <div style={{ color: '#ef4444', marginBottom: '1rem', fontSize: '0.9rem' }}>Error: {error}</div>
                 )}
 
                 {/* Connections List */}
                 <div className={styles.connectionList}>
-                    {connections.map(conn => (
+                    {connections.map((conn) => (
                         <div key={conn.id} className={styles.connectionCard} onClick={() => handleConnect(conn)}>
-                            <div className={styles.iconPlaceholder}>
-                                {getDbIcon(conn.db_type)}
-                            </div>
+                            <div className={styles.iconPlaceholder}>{getDbIcon(conn.db_type)}</div>
                             <div className={styles.cardDetails}>
-                                <div className={styles.cardTitle}>{conn.name}</div>
+                                <div
+                                    className={styles.cardTitle}
+                                    style={{ display: 'flex', alignItems: 'center', gap: 7 }}
+                                >
+                                    {conn.name}
+                                    <span
+                                        style={{
+                                            padding: '2px 6px',
+                                            borderRadius: 999,
+                                            fontSize: 9,
+                                            fontWeight: 800,
+                                            letterSpacing: '.06em',
+                                            textTransform: 'uppercase',
+                                            background:
+                                                conn.environment === 'production'
+                                                    ? '#dc2626'
+                                                    : conn.environment === 'staging'
+                                                      ? '#d97706'
+                                                      : '#475569',
+                                            color: '#fff',
+                                        }}
+                                    >
+                                        {conn.environment ?? 'development'}
+                                    </span>
+                                    {conn.read_only && (
+                                        <span style={{ color: '#16a34a', fontSize: 10, fontWeight: 800 }}>
+                                            READ ONLY
+                                        </span>
+                                    )}
+                                </div>
                                 <div className={styles.cardSubtitle}>{formatConnectionDisplay(conn)}</div>
                             </div>
 
                             <div className={styles.cardActions}>
-                                <button className={styles.actionBtn} onClick={(e) => { e.stopPropagation(); handleEdit(conn); }}>
+                                <button
+                                    className={styles.actionBtn}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleEdit(conn);
+                                    }}
+                                >
                                     <RiEdit2Line size={16} />
                                 </button>
                                 <button className={styles.actionBtn} onClick={(e) => handleDeleteClick(e, conn.id)}>
@@ -210,22 +228,24 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
                 {/* Footer */}
                 <div className={styles.footer}>
                     <div className={styles.version}>
-                        Version 0.1.0
+                        Version {appVersion || '—'}
                         {checkingUpdate && <div className={styles.updateSpinner} title="Checking for updates..."></div>}
-                        {!checkingUpdate && updateAvailable && (
+                        {!checkingUpdate && (
                             <button
                                 className={styles.updateBtn}
-                                onClick={() => checkForUpdates()}
+                                onClick={async () => {
+                                    setCheckingUpdate(true);
+                                    const update = await checkForUpdates();
+                                    setUpdateAvailable(Boolean(update));
+                                    setCheckingUpdate(false);
+                                }}
                             >
-                                Update Available
+                                {updateAvailable ? 'Update Available' : 'Check for Updates'}
                             </button>
                         )}
                     </div>
                     <div className={styles.footerRight}>
-                        <div
-                            className={styles.testConnection}
-                            onClick={openVaultWindow}
-                        >
+                        <div className={styles.testConnection} onClick={openVaultWindow}>
                             <RiShieldKeyholeLine size={16} /> Credential Vault
                         </div>
                     </div>
@@ -235,17 +255,22 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onConnect }) => {
             {/* Delete Confirmation Modal - Kept minimal for safety */}
             {deleteTargetId && (
                 <div className={styles.modalOverlay} onClick={() => setDeleteTargetId(null)}>
-                    <div className={styles.modalContent} onClick={e => e.stopPropagation()}>
-                        <h3 className={styles.sectionTitle} style={{ marginTop: 0 }}>Delete?</h3>
+                    <div className={styles.modalContent} onClick={(e) => e.stopPropagation()}>
+                        <h3 className={styles.sectionTitle} style={{ marginTop: 0 }}>
+                            Delete?
+                        </h3>
                         <p style={{ color: 'var(--text-secondary)' }}>Remove this connection?</p>
                         <div className={styles.modalActions}>
-                            <button className={styles.cancelButton} onClick={() => setDeleteTargetId(null)}>Cancel</button>
-                            <button className={styles.deleteButton} onClick={confirmDelete}>Delete</button>
+                            <button className={styles.cancelButton} onClick={() => setDeleteTargetId(null)}>
+                                Cancel
+                            </button>
+                            <button className={styles.deleteButton} onClick={confirmDelete}>
+                                Delete
+                            </button>
                         </div>
                     </div>
                 </div>
             )}
-
         </div>
     );
 };

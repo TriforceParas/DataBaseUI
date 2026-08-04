@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icons } from '../../assets/icons';
-import { PendingChange } from '../../types/index';
+import { type PendingChange } from '../../types/index';
 
 interface ContextMenuProps {
     x: number;
@@ -18,9 +18,17 @@ interface ContextMenuProps {
 }
 
 export const ContextMenu: React.FC<ContextMenuProps> = ({
-    x, y, rowIndex,
-    selectedIndices, pendingChanges, isInsertRow,
-    onEdit, onToggleRowSelection, onDeleteRow, onRecoverRow, onClose
+    x,
+    y,
+    rowIndex,
+    selectedIndices,
+    pendingChanges,
+    isInsertRow,
+    onEdit,
+    onToggleRowSelection,
+    onDeleteRow,
+    onRecoverRow,
+    onClose,
 }) => {
     // Adjust position to stay in viewport
     const menuWidth = 150;
@@ -28,7 +36,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     const adjustedX = x + menuWidth > window.innerWidth ? window.innerWidth - menuWidth - 10 : x;
     const adjustedY = y + menuHeight > window.innerHeight ? window.innerHeight - menuHeight - 10 : y;
 
-    const isPendingDelete = pendingChanges.some(c => c.type === 'DELETE' && c.rowIndex === rowIndex);
+    const isPendingDelete = pendingChanges.some((c) => c.type === 'DELETE' && c.rowIndex === rowIndex);
 
     return (
         <div
@@ -43,12 +51,15 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                 zIndex: 9999,
                 minWidth: '150px',
                 overflow: 'hidden',
-                userSelect: 'none'
+                userSelect: 'none',
             }}
-            onClick={e => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
         >
             <div
-                onClick={() => { onEdit(); onClose(); }}
+                onClick={() => {
+                    onEdit();
+                    onClose();
+                }}
                 style={{
                     padding: '0.6rem 0.8rem',
                     cursor: 'pointer',
@@ -56,15 +67,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     alignItems: 'center',
                     gap: '0.5rem',
                     fontSize: '0.9rem',
-                    color: 'var(--text-primary)'
+                    color: 'var(--text-primary)',
                 }}
-                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
                 <Icons.Pencil size={14} /> Edit Cell
             </div>
             <div
-                onClick={() => { onToggleRowSelection(); onClose(); }}
+                onClick={() => {
+                    onToggleRowSelection();
+                    onClose();
+                }}
                 style={{
                     padding: '0.6rem 0.8rem',
                     cursor: 'pointer',
@@ -72,17 +86,20 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     alignItems: 'center',
                     gap: '0.5rem',
                     fontSize: '0.9rem',
-                    color: 'var(--text-primary)'
+                    color: 'var(--text-primary)',
                 }}
-                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
+                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
             >
                 <Icons.MousePointer size={14} /> {selectedIndices.has(rowIndex) ? 'Unselect Row' : 'Select Row'}
             </div>
 
             {isInsertRow ? (
                 <div
-                    onClick={() => { onDeleteRow?.(); onClose(); }}
+                    onClick={() => {
+                        onDeleteRow?.();
+                        onClose();
+                    }}
                     style={{
                         padding: '0.6rem 0.8rem',
                         cursor: 'pointer',
@@ -91,16 +108,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                         gap: '0.5rem',
                         fontSize: '0.9rem',
                         color: '#ef4444',
-                        borderTop: '1px solid var(--border-color)'
+                        borderTop: '1px solid var(--border-color)',
                     }}
-                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                     <Icons.Trash2 size={14} /> Remove Row
                 </div>
             ) : isPendingDelete ? (
                 <div
-                    onClick={() => { onRecoverRow?.(); onClose(); }}
+                    onClick={() => {
+                        onRecoverRow?.();
+                        onClose();
+                    }}
                     style={{
                         padding: '0.6rem 0.8rem',
                         cursor: 'pointer',
@@ -109,16 +129,19 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                         gap: '0.5rem',
                         fontSize: '0.9rem',
                         color: '#22c55e',
-                        borderTop: '1px solid var(--border-color)'
+                        borderTop: '1px solid var(--border-color)',
                     }}
-                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                     <Icons.Trash2 size={14} /> Recover Row
                 </div>
             ) : (
                 <div
-                    onClick={() => { onDeleteRow?.(); onClose(); }}
+                    onClick={() => {
+                        onDeleteRow?.();
+                        onClose();
+                    }}
                     style={{
                         padding: '0.6rem 0.8rem',
                         cursor: 'pointer',
@@ -127,10 +150,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                         gap: '0.5rem',
                         fontSize: '0.9rem',
                         color: '#ef4444',
-                        borderTop: '1px solid var(--border-color)'
+                        borderTop: '1px solid var(--border-color)',
                     }}
-                    onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                    onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'transparent'}
+                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
+                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                 >
                     <Icons.Trash2 size={14} /> Delete Row
                 </div>

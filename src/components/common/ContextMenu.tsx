@@ -44,8 +44,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, onClose, childre
             {/* Backdrop for clicking outside */}
             <div
                 style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9998 }}
-                onClick={(e) => { e.stopPropagation(); onClose(); }}
-                onContextMenu={(e) => { e.preventDefault(); onClose(); }}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    onClose();
+                }}
+                onContextMenu={(e) => {
+                    e.preventDefault();
+                    onClose();
+                }}
             />
 
             <div
@@ -57,7 +63,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, onClose, childre
                     top: position.top,
                     left: position.left,
                     zIndex: 9999,
-                    ...style
+                    ...style,
                 }}
                 onClick={(e) => e.stopPropagation()}
             >

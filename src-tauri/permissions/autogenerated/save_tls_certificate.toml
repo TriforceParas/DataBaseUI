@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-tls-certificate"
+description = "Enables the save_tls_certificate command without any pre-configured scope."
+commands.allow = ["save_tls_certificate"]
+
+[[permission]]
+identifier = "deny-save-tls-certificate"
+description = "Denies the save_tls_certificate command without any pre-configured scope."
+commands.deny = ["save_tls_certificate"]

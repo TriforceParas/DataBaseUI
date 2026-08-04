@@ -1,0 +1,151 @@
+use crate::models::ColumnSchema;
+use crate::utils::escape_identifier;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForeignKeyInput {
+    pub column: String,
+    pub ref_table: String,
+    pub ref_column: String,
+    pub on_delete: String,
+    pub on_update: String,
+}
+
+pub(crate) fn validate_type_name(type_name: &str) -> Result<(), String> {
+    let value = type_name.trim();
+    if value.is_empty()
+        || value.len() > 128
+        || !value.chars().all(|ch| {
+            ch.is_ascii_alphanumeric()
+                || matches!(ch, '_' | ' ' | '(' | ')' | ',' | '.' | '[' | ']')
+        })
+    {
+        return Err(format!("Unsupported or unsafe SQL type: {type_name}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
+    match action.trim().to_ascii_uppercase().as_str() {
+        "NO ACTION" => Ok("NO ACTION"),
+        "RESTRICT" => Ok("RESTRICT"),
+        "CASCADE" => Ok("CASCADE"),
+        "SET NULL" => Ok("SET NULL"),
+        "SET DEFAULT" => Ok("SET DEFAULT"),
+        _ => Err("Unsupported foreign-key action".to_string()),
+    }
+}
+
+pub(crate) fn generate_create_table_sql(
+    table_name: &str,
+    columns: &[ColumnSchema],
+    foreign_keys: &[ForeignKeyInput],
+    db_type: &str,
+) -> Result<String, String> {
+    if table_name.trim().is_empty() || columns.is_empty() || columns.len() > 256 {
+        return Err("A table must have a name and between 1 and 256 columns".to_string());
+    }
+    if foreign_keys.len() > 256 {
+        return Err("A table cannot contain more than 256 foreign keys".to_string());
+    }
+
+    let columns_sql: Vec<String> = columns
+        .iter()
+        .map(|column| -> Result<String, String> {
+            validate_type_name(&column.type_name)?;
+            if column.name.trim().is_empty() {
+                return Err("Column names cannot be empty".to_string());
+            }
+
+            let is_postgres_auto = db_type == "postgres"
+                && (column.is_auto_increment
+                    || column.default_value.as_deref() == Some("AUTO_INCREMENT"));
+            let type_name = if is_postgres_auto {
+                match column.type_name.to_lowercase().as_str() {
+                    "integer" | "int" | "int4" | "serial" => "SERIAL".to_string(),
+                    "bigint" | "int8" | "bigserial" => "BIGSERIAL".to_string(),
+                    "smallint" | "int2" => "SMALLSERIAL".to_string(),
+                    _ => column.type_name.clone(),
+                }
+            } else {
+                column.type_name.clone()
+            };
+
+            let mut definition =
+                format!("{} {}", escape_identifier(&column.name, db_type), type_name);
+            if !column.is_nullable && !is_postgres_auto {
+                definition.push_str(" NOT NULL");
+            }
+            if !is_postgres_auto {
+                if let Some(default_value) = &column.default_value {
+                    if !default_value.is_empty()
+                        && default_value != "AUTO_INCREMENT"
+                        && !default_value.starts_with("nextval")
+                        && !default_value.contains("::")
+                    {
+                        let value = if matches!(
+                            default_value.as_str(),
+                            "CURRENT_TIMESTAMP" | "NULL" | "TRUE" | "FALSE"
+                        ) || default_value
+                            .chars()
+                            .all(|character| character.is_numeric() || character == '.')
+                        {
+                            default_value.clone()
+                        } else {
+                            format!("'{}'", default_value.replace('\'', "''"))
+                        };
+                        definition.push_str(&format!(" DEFAULT {value}"));
+                    }
+                }
+            }
+            if column.is_primary_key {
+                definition.push_str(" PRIMARY KEY");
+            }
+            if column.is_auto_increment && db_type == "mysql" {
+                definition.push_str(" AUTO_INCREMENT");
+            }
+            if column.is_unique && !column.is_primary_key {
+                definition.push_str(" UNIQUE");
+            }
+            Ok(definition)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut definitions = columns_sql;
+    for foreign_key in foreign_keys {
+        if foreign_key.column.trim().is_empty()
+            || foreign_key.ref_table.trim().is_empty()
+            || foreign_key.ref_column.trim().is_empty()
+        {
+            return Err("Foreign-key identifiers cannot be empty".to_string());
+        }
+        definitions.push(format!(
+            "FOREIGN KEY ({}) REFERENCES {}({}) ON DELETE {} ON UPDATE {}",
+            escape_identifier(&foreign_key.column, db_type),
+            escape_identifier(&foreign_key.ref_table, db_type),
+            escape_identifier(&foreign_key.ref_column, db_type),
+            normalize_referential_action(&foreign_key.on_delete)?,
+            normalize_referential_action(&foreign_key.on_update)?,
+        ));
+    }
+
+    Ok(format!(
+        "CREATE TABLE IF NOT EXISTS {} (\n    {}\n);",
+        escape_identifier(table_name, db_type),
+        definitions.join(",\n    ")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_referential_action, validate_type_name};
+
+    #[test]
+    fn ddl_tokens_are_constrained() {
+        assert!(validate_type_name("VARCHAR(255)").is_ok());
+        assert!(validate_type_name("TEXT; DROP TABLE users").is_err());
+        assert_eq!(normalize_referential_action("cascade").unwrap(), "CASCADE");
+        assert!(normalize_referential_action("CASCADE; DROP TABLE users").is_err());
+    }
+}

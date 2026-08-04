@@ -1,8 +1,7 @@
-
 import React from 'react';
 import { Icons } from '../../assets/icons';
 import { DataGrid } from '../datagrid/DataGrid';
-import { TabResult, PendingChange } from '../../types/index';
+import { type TabResult, type PendingChange } from '../../types/index';
 import styles from '../../styles/MainLayout.module.css';
 
 interface ResultsPaneProps {
@@ -12,7 +11,7 @@ interface ResultsPaneProps {
     resultsVisible: boolean;
     resultsHeight: number;
     isResizing: boolean;
-    paginationMap: Record<string, { page: number, pageSize: number, total: number }>;
+    paginationMap: Record<string, { page: number; pageSize: number; total: number }>;
 
     // Actions
     toggleResults: () => void;
@@ -29,7 +28,7 @@ interface ResultsPaneProps {
     setActiveDropdown: (val: 'copy' | 'export' | 'pageSize' | null) => void;
 
     // For Editable DataGrid
-    onUpdateValue?: (rowIndex: number, column: string, value: any) => void;
+    onUpdateValue?: (rowIndex: number, column: string, value: string | null) => void;
     pendingChanges?: Record<string, PendingChange[]>;
 
     // Export handlers
@@ -64,9 +63,8 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
     onExport,
     onCopy,
     primaryKeys,
-    foreignKeys
+    foreignKeys,
 }) => {
-
     const currentResult = results[activeTabId];
     const pagination = paginationMap[activeTabId] || { page: 1, pageSize: 20, total: 0 };
     const totalPages = Math.ceil(pagination.total / pagination.pageSize);
@@ -74,20 +72,25 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
     if (!activeTabId) return null;
 
     return (
-        <div style={{
-            height: resultsVisible ? resultsHeight : '32px',
-            minHeight: resultsVisible ? '100px' : '32px',
-            display: 'flex',
-            flexDirection: 'column',
-            borderTop: '1px solid var(--border-color)',
-            transition: isResizing ? 'none' : 'height 0.2s ease',
-            backgroundColor: 'var(--bg-secondary)',
-            position: 'relative' // For resize handle positioning context
-        }}>
+        <div
+            style={{
+                height: resultsVisible ? resultsHeight : '32px',
+                minHeight: resultsVisible ? '100px' : '32px',
+                display: 'flex',
+                flexDirection: 'column',
+                borderTop: '1px solid var(--border-color)',
+                transition: isResizing ? 'none' : 'height 0.2s ease',
+                backgroundColor: 'var(--bg-secondary)',
+                position: 'relative', // For resize handle positioning context
+            }}
+        >
             {/* Resize Handle */}
             {resultsVisible && (
                 <div
-                    onMouseDown={(e) => { e.preventDefault(); startResizing(e); }}
+                    onMouseDown={(e) => {
+                        e.preventDefault();
+                        startResizing(e);
+                    }}
                     style={{
                         height: '4px',
                         cursor: 'ns-resize',
@@ -96,7 +99,7 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
                         top: 0,
                         left: 0,
                         right: 0,
-                        zIndex: 10
+                        zIndex: 10,
                     }}
                 />
             )}
@@ -105,13 +108,35 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
             <div
                 className={styles.panelHeader}
                 onDoubleClick={toggleResults}
-                style={{ userSelect: 'none', padding: '0 0.5rem', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--border-color)' }}
+                style={{
+                    userSelect: 'none',
+                    padding: '0 0.5rem',
+                    height: '32px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    borderBottom: '1px solid var(--border-color)',
+                }}
             >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, fontSize: '0.8rem' }}>
+                <div
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        fontWeight: 600,
+                        fontSize: '0.8rem',
+                    }}
+                >
                     <Icons.Table size={14} /> Query Results
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button className={styles.iconBtn} onClick={(e) => { e.stopPropagation(); toggleResults(); }}>
+                    <button
+                        className={styles.iconBtn}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            toggleResults();
+                        }}
+                    >
                         {resultsVisible ? <Icons.ChevronDown size={14} /> : <Icons.ChevronUp size={14} />}
                     </button>
                 </div>
@@ -124,14 +149,27 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
                     {(currentResult?.allData?.length ?? 0) > 1 ? (
                         <div style={{ flex: 1, overflowY: 'auto' }}>
                             {currentResult!.allData!.map((res, idx) => (
-                                <div key={idx} style={{ height: '300px', borderBottom: '2px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
-                                    <div style={{ padding: '4px 8px', fontSize: '0.75rem', fontWeight: 600, backgroundColor: 'var(--bg-tertiary)' }}>Result {idx + 1}</div>
+                                <div
+                                    key={idx}
+                                    style={{
+                                        height: '300px',
+                                        borderBottom: '2px solid var(--border-color)',
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                    }}
+                                >
+                                    <div
+                                        style={{
+                                            padding: '4px 8px',
+                                            fontSize: '0.75rem',
+                                            fontWeight: 600,
+                                            backgroundColor: 'var(--bg-tertiary)',
+                                        }}
+                                    >
+                                        Result {idx + 1}
+                                    </div>
                                     <div style={{ flex: 1, overflow: 'hidden' }}>
-                                        <DataGrid
-                                            data={res}
-                                            loading={false}
-                                            error={null}
-                                        />
+                                        <DataGrid data={res} loading={false} error={null} />
                                     </div>
                                 </div>
                             ))}
@@ -142,11 +180,27 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
                             {/* Toolbar (Pagination & Actions) */}
                             {/* Toolbar (Pagination & Actions) */}
                             {activeTabType === 'table' && (
-                                <div className={styles.toolbar} style={{ padding: '0.25rem 0.5rem', borderBottom: '1px solid var(--border-color)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                                <div
+                                    className={styles.toolbar}
+                                    style={{
+                                        padding: '0.25rem 0.5rem',
+                                        borderBottom: '1px solid var(--border-color)',
+                                        display: 'flex',
+                                        gap: '0.5rem',
+                                        alignItems: 'center',
+                                    }}
+                                >
                                     <button className={styles.toolbarBtn} onClick={onRefresh} title="Refresh">
                                         <Icons.RefreshCw size={14} />
                                     </button>
-                                    <div style={{ width: '1px', height: '16px', backgroundColor: 'var(--border-color)', margin: '0 4px' }} />
+                                    <div
+                                        style={{
+                                            width: '1px',
+                                            height: '16px',
+                                            backgroundColor: 'var(--border-color)',
+                                            margin: '0 4px',
+                                        }}
+                                    />
 
                                     {/* Pagination Controls */}
                                     <button
@@ -170,15 +224,32 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
                                     <div style={{ position: 'relative' }}>
                                         <button
                                             className={styles.toolbarBtn}
-                                            onClick={() => setActiveDropdown(activeDropdown === 'pageSize' ? null : 'pageSize')}
-                                            style={{ fontSize: '0.8rem', minWidth: '60px', justifyContent: 'space-between' }}
+                                            onClick={() =>
+                                                setActiveDropdown(activeDropdown === 'pageSize' ? null : 'pageSize')
+                                            }
+                                            style={{
+                                                fontSize: '0.8rem',
+                                                minWidth: '60px',
+                                                justifyContent: 'space-between',
+                                            }}
                                         >
                                             {pagination.pageSize} rows <Icons.ChevronDown size={12} />
                                         </button>
                                         {activeDropdown === 'pageSize' && (
-                                            <div className={styles.dropdownMenu} style={{ bottom: '100%', top: 'auto', marginBottom: '4px' }}>
-                                                {[20, 50, 100, 500, 1000].map(size => (
-                                                    <div key={size} className={styles.dropdownItem} onClick={() => { onPageSizeChange(size); setActiveDropdown(null); }} style={{ color: 'var(--text-primary)' }}>
+                                            <div
+                                                className={styles.dropdownMenu}
+                                                style={{ bottom: '100%', top: 'auto', marginBottom: '4px' }}
+                                            >
+                                                {[20, 50, 100, 500, 1000].map((size) => (
+                                                    <div
+                                                        key={size}
+                                                        className={styles.dropdownItem}
+                                                        onClick={() => {
+                                                            onPageSizeChange(size);
+                                                            setActiveDropdown(null);
+                                                        }}
+                                                        style={{ color: 'var(--text-primary)' }}
+                                                    >
                                                         {size} rows
                                                     </div>
                                                 ))}
@@ -190,25 +261,71 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
 
                                     {/* Export / Copy */}
                                     <div style={{ position: 'relative' }}>
-                                        <button className={styles.toolbarBtn} onClick={() => setActiveDropdown(activeDropdown === 'copy' ? null : 'copy')}>
+                                        <button
+                                            className={styles.toolbarBtn}
+                                            onClick={() => setActiveDropdown(activeDropdown === 'copy' ? null : 'copy')}
+                                        >
                                             <Icons.Copy size={14} /> Copy <Icons.ChevronDown size={12} />
                                         </button>
                                         {activeDropdown === 'copy' && (
-                                            <div className={styles.dropdownMenu} style={{ bottom: '100%', top: 'auto', marginBottom: '4px', right: 0 }}>
-                                                <div className={styles.dropdownItem} onClick={() => { onCopy('CSV'); setActiveDropdown(null); }}>Copy as CSV</div>
-                                                <div className={styles.dropdownItem} onClick={() => { onCopy('JSON'); setActiveDropdown(null); }}>Copy as JSON</div>
+                                            <div
+                                                className={styles.dropdownMenu}
+                                                style={{ bottom: '100%', top: 'auto', marginBottom: '4px', right: 0 }}
+                                            >
+                                                <div
+                                                    className={styles.dropdownItem}
+                                                    onClick={() => {
+                                                        onCopy('CSV');
+                                                        setActiveDropdown(null);
+                                                    }}
+                                                >
+                                                    Copy as CSV
+                                                </div>
+                                                <div
+                                                    className={styles.dropdownItem}
+                                                    onClick={() => {
+                                                        onCopy('JSON');
+                                                        setActiveDropdown(null);
+                                                    }}
+                                                >
+                                                    Copy as JSON
+                                                </div>
                                             </div>
                                         )}
                                     </div>
 
                                     <div style={{ position: 'relative' }}>
-                                        <button className={styles.toolbarBtn} onClick={() => setActiveDropdown(activeDropdown === 'export' ? null : 'export')}>
+                                        <button
+                                            className={styles.toolbarBtn}
+                                            onClick={() =>
+                                                setActiveDropdown(activeDropdown === 'export' ? null : 'export')
+                                            }
+                                        >
                                             <Icons.Download size={14} /> Export <Icons.ChevronDown size={12} />
                                         </button>
                                         {activeDropdown === 'export' && (
-                                            <div className={styles.dropdownMenu} style={{ bottom: '100%', top: 'auto', marginBottom: '4px', right: 0 }}>
-                                                <div className={styles.dropdownItem} onClick={() => { onExport('CSV'); setActiveDropdown(null); }}>Export CSV</div>
-                                                <div className={styles.dropdownItem} onClick={() => { onExport('JSON'); setActiveDropdown(null); }}>Export JSON</div>
+                                            <div
+                                                className={styles.dropdownMenu}
+                                                style={{ bottom: '100%', top: 'auto', marginBottom: '4px', right: 0 }}
+                                            >
+                                                <div
+                                                    className={styles.dropdownItem}
+                                                    onClick={() => {
+                                                        onExport('CSV');
+                                                        setActiveDropdown(null);
+                                                    }}
+                                                >
+                                                    Export CSV
+                                                </div>
+                                                <div
+                                                    className={styles.dropdownItem}
+                                                    onClick={() => {
+                                                        onExport('JSON');
+                                                        setActiveDropdown(null);
+                                                    }}
+                                                >
+                                                    Export JSON
+                                                </div>
                                             </div>
                                         )}
                                     </div>
@@ -225,7 +342,11 @@ export const ResultsPane: React.FC<ResultsPaneProps> = ({
                                     selectedIndices={selectedIndices}
                                     onSelectionChange={setSelectedIndices}
                                     onCellEdit={activeTabType === 'table' ? onUpdateValue : undefined}
-                                    pendingChanges={activeTabType === 'table' && pendingChanges ? pendingChanges[activeTabId] : undefined}
+                                    pendingChanges={
+                                        activeTabType === 'table' && pendingChanges
+                                            ? pendingChanges[activeTabId]
+                                            : undefined
+                                    }
                                     primaryKeys={primaryKeys}
                                     foreignKeys={foreignKeys}
                                 />

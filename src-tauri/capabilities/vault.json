@@ -11,6 +11,9 @@
     "allow-delete-credential",
     "allow-list-ssh-keys",
     "allow-save-ssh-key",
-    "allow-delete-ssh-key"
+    "allow-delete-ssh-key",
+    "allow-list-tls-certificates",
+    "allow-save-tls-certificate",
+    "allow-delete-tls-certificate"
   ]
 }

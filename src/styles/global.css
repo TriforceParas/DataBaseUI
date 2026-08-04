@@ -41,7 +41,6 @@ body {
 
 /* Reduce motion for users who prefer it and improve performance */
 @media (prefers-reduced-motion: reduce) {
-
     *,
     *::before,
     *::after {

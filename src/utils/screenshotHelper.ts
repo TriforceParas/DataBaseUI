@@ -26,7 +26,7 @@ export const captureSchemaScreenshot = async (
             skipFonts: true,
         });
 
-        const base64Data = dataUrl.replace(/^data:image\/png;base64,/, "");
+        const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
         const binaryString = atob(base64Data);
         const len = binaryString.length;
         const bytes = new Uint8Array(len);
@@ -37,14 +37,14 @@ export const captureSchemaScreenshot = async (
         let filePath = '';
         let fileWritePath = '';
         let options = undefined;
-        let timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-        let fileName = `schema_${timestamp}.png`;
+        const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const fileName = `schema_${timestamp}.png`;
 
         if (customPath && customPath.trim() !== '') {
             try {
                 await mkdir(customPath, { recursive: true });
             } catch (e) {
-                console.log("Mkdir check:", e);
+                console.warn('Could not create custom screenshot directory:', e);
             }
 
             const sep = customPath.includes('\\') ? '\\' : '/';
@@ -109,7 +109,7 @@ export const saveExportFile = async (
             try {
                 await mkdir(customPath, { recursive: true });
             } catch (e) {
-                console.log("Mkdir check:", e);
+                console.warn('Could not create custom export directory:', e);
             }
 
             const sep = customPath.includes('\\') ? '\\' : '/';

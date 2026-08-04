@@ -1,8 +1,18 @@
-use sqlx::{migrate::MigrateDatabase, sqlite::SqlitePoolOptions, MySql, Pool, Postgres, Sqlite};
+use crate::commands::tls::TlsMaterial;
+use sqlx::{
+    migrate::MigrateDatabase,
+    mysql::{MySqlConnectOptions, MySqlPoolOptions},
+    postgres::{PgConnectOptions, PgPoolOptions},
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    MySql, Pool, Postgres, Sqlite,
+};
 use std::fs;
+use std::str::FromStr;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::RwLock;
 use tokio::process::Child;
@@ -17,24 +27,128 @@ pub enum PoolWrapper {
 }
 
 impl PoolWrapper {
-    pub async fn new(connection_string: &str) -> Result<Self, String> {
+    pub async fn new(
+        connection_string: &str,
+        tls: &TlsMaterial,
+        connect_timeout_seconds: u64,
+        idle_timeout_seconds: u64,
+        read_only: bool,
+    ) -> Result<Self, String> {
+        let connect_timeout = Duration::from_secs(connect_timeout_seconds);
+        let idle_timeout = Duration::from_secs(idle_timeout_seconds);
         if connection_string.starts_with("mysql") {
-            let pool = sqlx::MySqlPool::connect(connection_string)
+            let mut options = MySqlConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid MySQL connection configuration".to_string())?;
+            if let Some(ca) = &tls.ca_certificate {
+                options = options.ssl_ca_from_pem(ca.as_bytes().to_vec());
+            }
+            if let Some(cert) = &tls.client_certificate {
+                options = options.ssl_client_cert_from_pem(cert.as_bytes());
+            }
+            if let Some(key) = &tls.client_key {
+                options = options.ssl_client_key_from_pem(key.as_bytes());
+            }
+            let pool_options = MySqlPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("SET SESSION TRANSACTION READ ONLY")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|_| {
+                    format!("MySQL connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|error| format!("MySQL connection failed: {error}"))?;
             Ok(PoolWrapper::Mysql(pool))
         } else if connection_string.starts_with("postgres") {
-            let pool = sqlx::PgPool::connect(connection_string)
+            let mut options = PgConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid PostgreSQL connection configuration".to_string())?;
+            if let Some(ca) = &tls.ca_certificate {
+                options = options.ssl_root_cert_from_pem(ca.as_bytes().to_vec());
+            }
+            if let Some(cert) = &tls.client_certificate {
+                options = options.ssl_client_cert_from_pem(cert.as_bytes());
+            }
+            if let Some(key) = &tls.client_key {
+                options = options.ssl_client_key_from_pem(key.as_bytes());
+            }
+            let pool_options = PgPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("SET default_transaction_read_only = on")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|_| {
+                    format!(
+                        "PostgreSQL connection timed out after {connect_timeout_seconds} seconds"
+                    )
+                })?
+                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
             Ok(PoolWrapper::Postgres(pool))
         } else {
-            // Assume sqlite or try sqlite
-            let pool = sqlx::SqlitePool::connect(connection_string)
+            let options = SqliteConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid SQLite connection configuration".to_string())?;
+            let pool_options = SqlitePoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("PRAGMA query_only = ON")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|_| {
+                    format!("SQLite connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|error| format!("SQLite connection failed: {error}"))?;
             Ok(PoolWrapper::Sqlite(pool))
         }
+    }
+
+    pub async fn ping(&self, timeout_seconds: u64) -> Result<u128, String> {
+        let started = std::time::Instant::now();
+        let ping = async {
+            match self {
+                PoolWrapper::Mysql(pool) => sqlx::query("SELECT 1").execute(pool).await.map(|_| ()),
+                PoolWrapper::Postgres(pool) => {
+                    sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
+                }
+                PoolWrapper::Sqlite(pool) => {
+                    sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(timeout_seconds), ping)
+            .await
+            .map_err(|_| "Connection health check timed out".to_string())?
+            .map_err(|_| "The database connection is unavailable".to_string())?;
+        Ok(started.elapsed().as_millis())
     }
 }
 
@@ -48,12 +162,29 @@ pub struct Session {
     /// Keeps an SSH forwarding process alive for the lifetime of this session.
     #[allow(dead_code)]
     pub tunnel: Option<Arc<Mutex<Child>>>,
+    pub read_only: bool,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+    pub environment: String,
     #[allow(dead_code)]
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 pub struct SessionManager {
     sessions: RwLock<HashMap<String, Session>>,
+}
+
+pub struct NewSession {
+    pub connection_id: i64,
+    pub database_name: Option<String>,
+    pub pool: PoolWrapper,
+    pub tunnel: Option<Arc<Mutex<Child>>>,
+    pub read_only: bool,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+    pub environment: String,
 }
 
 impl SessionManager {
@@ -63,13 +194,18 @@ impl SessionManager {
         }
     }
 
-    pub fn create_session(
-        &self,
-        connection_id: i64,
-        database_name: Option<String>,
-        pool: PoolWrapper,
-        tunnel: Option<Arc<Mutex<Child>>>,
-    ) -> String {
+    pub fn create_session(&self, config: NewSession) -> String {
+        let NewSession {
+            connection_id,
+            database_name,
+            pool,
+            tunnel,
+            read_only,
+            query_timeout_seconds,
+            query_row_limit,
+            query_result_limit_bytes,
+            environment,
+        } = config;
         let id = format!("session:{}", uuid::Uuid::new_v4());
         let session = Session {
             id: id.clone(),
@@ -77,6 +213,11 @@ impl SessionManager {
             database_name,
             pool,
             tunnel,
+            read_only,
+            query_timeout_seconds,
+            query_row_limit,
+            query_result_limit_bytes,
+            environment,
             created_at: chrono::Utc::now(),
         };
         self.sessions
@@ -131,11 +272,49 @@ pub async fn get_connection(
     )
 }
 
+pub async fn get_write_connection(
+    state: &AppState,
+    session_id: &str,
+) -> Result<PoolWrapper, String> {
+    let session = state
+        .sessions
+        .get_session(session_id)
+        .ok_or_else(|| "Session expired or invalid".to_string())?;
+    if session.read_only {
+        return Err(
+            "This connection is read-only; write operations are blocked by DB+".to_string(),
+        );
+    }
+    Ok(session.pool)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SessionPolicy {
+    pub read_only: bool,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+}
+
+pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionPolicy, String> {
+    let session = state
+        .sessions
+        .get_session(session_id)
+        .ok_or_else(|| "Session expired or invalid".to_string())?;
+    Ok(SessionPolicy {
+        read_only: session.read_only,
+        query_timeout_seconds: session.query_timeout_seconds,
+        query_row_limit: session.query_row_limit,
+        query_result_limit_bytes: session.query_result_limit_bytes,
+    })
+}
+
 pub struct AppState {
     pub db: Pool<Sqlite>,
     pub sessions: SessionManager,
     manual_credentials: RwLock<HashMap<String, ManualCredentials>>,
     window_errors: RwLock<HashMap<String, WindowError>>,
+    cancellable_operations: RwLock<HashMap<String, (Arc<AtomicBool>, std::time::Instant)>>,
 }
 
 pub struct ManualCredentials {
@@ -157,6 +336,7 @@ impl AppState {
             sessions: SessionManager::new(),
             manual_credentials: RwLock::new(HashMap::new()),
             window_errors: RwLock::new(HashMap::new()),
+            cancellable_operations: RwLock::new(HashMap::new()),
         }
     }
 
@@ -208,6 +388,45 @@ impl AppState {
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(window_label)
+    }
+
+    pub fn start_cancellable_operation(&self, id: &str) -> Result<Arc<AtomicBool>, String> {
+        uuid::Uuid::parse_str(id).map_err(|_| "Invalid operation ID".to_string())?;
+        let mut operations = self
+            .cancellable_operations
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        operations.retain(|_, (_, created)| created.elapsed().as_secs() < 15 * 60);
+        if operations.len() >= 64 || operations.contains_key(id) {
+            return Err("Too many active operations or duplicate operation ID".to_string());
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        operations.insert(
+            id.to_string(),
+            (cancelled.clone(), std::time::Instant::now()),
+        );
+        Ok(cancelled)
+    }
+
+    pub fn cancel_operation(&self, id: &str) -> Result<bool, String> {
+        uuid::Uuid::parse_str(id).map_err(|_| "Invalid operation ID".to_string())?;
+        let operations = self
+            .cancellable_operations
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cancelled, _)) = operations.get(id) {
+            cancelled.store(true, Ordering::Release);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    pub fn finish_operation(&self, id: &str) {
+        self.cancellable_operations
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
     }
 }
 
@@ -276,6 +495,25 @@ pub async fn init_db<R: Runtime>(app: &AppHandle<R>) -> Result<Pool<Sqlite>, Str
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             public_key_fingerprint TEXT,
+            is_encrypted INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        );",
+    )
+    .await?;
+
+    let _ = sqlx::query("ALTER TABLE ssh_keys ADD COLUMN is_encrypted INTEGER NOT NULL DEFAULT 0")
+        .execute(&pool)
+        .await;
+
+    create_table_schema(
+        &pool,
+        "tls_certificates",
+        "CREATE TABLE IF NOT EXISTS tls_certificates (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            has_ca_certificate INTEGER NOT NULL DEFAULT 0,
+            has_client_certificate INTEGER NOT NULL DEFAULT 0,
+            has_client_key INTEGER NOT NULL DEFAULT 0,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );",
     )
@@ -317,15 +555,27 @@ pub async fn init_db<R: Runtime>(app: &AppHandle<R>) -> Result<Pool<Sqlite>, Str
             database_name TEXT,
             credential_id TEXT,
             ssl_mode TEXT,
+            tls_certificate_id TEXT,
             ssh_enabled INTEGER NOT NULL DEFAULT 0,
             ssh_host TEXT,
             ssh_port INTEGER DEFAULT 22,
             ssh_username TEXT,
             ssh_key_id TEXT,
             ssh_host_key_policy TEXT DEFAULT 'strict',
+            ssh_auth_method TEXT NOT NULL DEFAULT 'key',
+            environment TEXT NOT NULL DEFAULT 'development',
+            read_only INTEGER NOT NULL DEFAULT 0,
+            connect_timeout_seconds INTEGER NOT NULL DEFAULT 15,
+            query_timeout_seconds INTEGER NOT NULL DEFAULT 120,
+            query_row_limit INTEGER NOT NULL DEFAULT 10000,
+            query_result_limit_bytes INTEGER NOT NULL DEFAULT 10485760,
+            idle_timeout_seconds INTEGER NOT NULL DEFAULT 600,
+            ssh_timeout_seconds INTEGER NOT NULL DEFAULT 10,
+            cloud_provider TEXT,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY(credential_id) REFERENCES credentials(id) ON DELETE SET NULL,
-            FOREIGN KEY(ssh_key_id) REFERENCES ssh_keys(id) ON DELETE SET NULL
+            FOREIGN KEY(ssh_key_id) REFERENCES ssh_keys(id) ON DELETE SET NULL,
+            FOREIGN KEY(tls_certificate_id) REFERENCES tls_certificates(id) ON DELETE SET NULL
         );",
     )
     .await?;
@@ -338,6 +588,17 @@ pub async fn init_db<R: Runtime>(app: &AppHandle<R>) -> Result<Pool<Sqlite>, Str
         "ALTER TABLE connections ADD COLUMN ssh_username TEXT",
         "ALTER TABLE connections ADD COLUMN ssh_key_id TEXT",
         "ALTER TABLE connections ADD COLUMN ssh_host_key_policy TEXT DEFAULT 'strict'",
+        "ALTER TABLE connections ADD COLUMN tls_certificate_id TEXT",
+        "ALTER TABLE connections ADD COLUMN ssh_auth_method TEXT NOT NULL DEFAULT 'key'",
+        "ALTER TABLE connections ADD COLUMN environment TEXT NOT NULL DEFAULT 'development'",
+        "ALTER TABLE connections ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE connections ADD COLUMN connect_timeout_seconds INTEGER NOT NULL DEFAULT 15",
+        "ALTER TABLE connections ADD COLUMN query_timeout_seconds INTEGER NOT NULL DEFAULT 120",
+        "ALTER TABLE connections ADD COLUMN query_row_limit INTEGER NOT NULL DEFAULT 10000",
+        "ALTER TABLE connections ADD COLUMN query_result_limit_bytes INTEGER NOT NULL DEFAULT 10485760",
+        "ALTER TABLE connections ADD COLUMN idle_timeout_seconds INTEGER NOT NULL DEFAULT 600",
+        "ALTER TABLE connections ADD COLUMN ssh_timeout_seconds INTEGER NOT NULL DEFAULT 10",
+        "ALTER TABLE connections ADD COLUMN cloud_provider TEXT",
     ] {
         let _ = sqlx::query(migration).execute(&pool).await;
     }
@@ -754,6 +1015,28 @@ pub async fn init_db<R: Runtime>(app: &AppHandle<R>) -> Result<Pool<Sqlite>, Str
         );",
     )
     .await?;
+
+    create_table_schema(
+        &pool,
+        "app_events",
+        "CREATE TABLE IF NOT EXISTS app_events (
+            id TEXT PRIMARY KEY,
+            timestamp DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            correlation_id TEXT NOT NULL,
+            level TEXT NOT NULL,
+            event TEXT NOT NULL,
+            component TEXT NOT NULL,
+            outcome TEXT NOT NULL,
+            duration_ms INTEGER,
+            rows_affected INTEGER,
+            error_code TEXT
+        );",
+    )
+    .await?;
+    sqlx::query("DELETE FROM app_events WHERE timestamp < datetime('now', '-7 days')")
+        .execute(&pool)
+        .await
+        .map_err(|_| "Failed to expire application events".to_string())?;
 
     // Legacy releases stored complete connection URLs in SQLite. After migrating
     // that column away, compact the file so deleted pages cannot retain passwords.

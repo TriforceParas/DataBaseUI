@@ -1,8 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import React, { useCallback, useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
-import { Connection } from '../../types';
-import { RiCloseLine, RiAddLine, RiFileCopyLine, RiDeleteBinLine, RiUploadLine, RiDownloadLine, RiDatabase2Line, RiLoader4Line, RiErrorWarningLine, RiFolderOpenLine, RiArrowRightSLine } from 'react-icons/ri';
+import { type Connection } from '../../types';
+import {
+    RiCloseLine,
+    RiAddLine,
+    RiFileCopyLine,
+    RiDeleteBinLine,
+    RiUploadLine,
+    RiDownloadLine,
+    RiDatabase2Line,
+    RiLoader4Line,
+    RiErrorWarningLine,
+    RiFolderOpenLine,
+    RiArrowRightSLine,
+} from 'react-icons/ri';
+import * as api from '../../api';
 
 interface DatabaseManagementModalProps {
     isOpen: boolean;
@@ -17,7 +29,10 @@ type TabType = 'create' | 'import' | 'export' | 'duplicate' | 'delete';
 const SYSTEM_DATABASES = ['sys', 'information_schema', 'mysql', 'performance_schema'];
 
 export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = ({
-    isOpen, onClose, connection, onSuccess, /* onDatabaseChange */
+    isOpen,
+    onClose,
+    connection,
+    onSuccess /* onDatabaseChange */,
 }) => {
     const [activeTab, setActiveTab] = useState<TabType>('create');
     const [databases, setDatabases] = useState<string[]>([]);
@@ -43,9 +58,23 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
     const [directoryPath, setDirectoryPath] = useState('');
     const [isExecuting, setIsExecuting] = useState(false);
 
+    const fetchDatabases = useCallback(async () => {
+        setIsLoading(true);
+        try {
+            const connectionString = await api.getConnectionString(connection.id);
+            const dbs = await api.getDatabases(connectionString);
+            const filteredDbs = dbs.filter((db) => !SYSTEM_DATABASES.includes(db.toLowerCase()));
+            setDatabases(filteredDbs);
+        } catch (e) {
+            setError(`Failed to fetch databases: ${e}`);
+        } finally {
+            setIsLoading(false);
+        }
+    }, [connection.id]);
+
     useEffect(() => {
         if (isOpen) {
-            fetchDatabases();
+            void fetchDatabases();
             setError(null);
             setLogs([]);
             setNewDbName('');
@@ -55,26 +84,12 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
             setConfirmDeleteName('');
             setDirectoryPath('');
         }
-    }, [isOpen, connection]);
-
-    const fetchDatabases = async () => {
-        setIsLoading(true);
-        try {
-            const connectionString = await invoke<string>('get_connection_string', { connectionId: connection.id });
-            const dbs = await invoke<string[]>('get_databases', { connectionString });
-            const filteredDbs = dbs.filter(db => !SYSTEM_DATABASES.includes(db.toLowerCase()));
-            setDatabases(filteredDbs);
-        } catch (e) {
-            setError(`Failed to fetch databases: ${e}`);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+    }, [fetchDatabases, isOpen]);
 
     if (!isOpen) return null;
 
     const addLog = (message: string) => {
-        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${message}`]);
+        setLogs((prev) => [...prev, `[${new Date().toLocaleTimeString()}] ${message}`]);
     };
 
     const handleCreateDatabase = async () => {
@@ -89,11 +104,8 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         setError(null);
         try {
             addLog(`Creating database "${newDbName}"...`);
-            const connectionString = await invoke<string>('get_connection_string', { connectionId: connection.id });
-            await invoke('create_database', {
-                connectionString,
-                databaseName: newDbName
-            });
+            const connectionString = await api.getConnectionString(connection.id);
+            await api.createDatabase(connectionString, newDbName);
             addLog(`Database "${newDbName}" created successfully!`);
             setNewDbName('');
             await fetchDatabases();
@@ -118,12 +130,8 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         setError(null);
         try {
             addLog(`Duplicating database "${selectedDbToDuplicate}" to "${duplicateNewName}"...`);
-            const connectionString = await invoke<string>('get_connection_string', { connectionId: connection.id });
-            await invoke('duplicate_database', {
-                connectionString,
-                sourceDatabase: selectedDbToDuplicate,
-                targetDatabase: duplicateNewName
-            });
+            const connectionString = await api.getConnectionString(connection.id);
+            await api.duplicateDatabase(connectionString, selectedDbToDuplicate, duplicateNewName);
             addLog(`Database duplicated successfully!`);
             setSelectedDbToDuplicate('');
             setDuplicateNewName('');
@@ -144,11 +152,8 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         setError(null);
         try {
             addLog(`Deleting database "${selectedDbToDelete}"...`);
-            const connectionString = await invoke<string>('get_connection_string', { connectionId: connection.id });
-            await invoke('delete_database', {
-                connectionString,
-                databaseName: selectedDbToDelete
-            });
+            const connectionString = await api.getConnectionString(connection.id);
+            await api.deleteDatabase(connectionString, selectedDbToDelete);
             addLog(`Database "${selectedDbToDelete}" deleted successfully!`);
             setSelectedDbToDelete('');
             setConfirmDeleteName('');
@@ -167,7 +172,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
             const selected = await open({
                 directory: true,
                 multiple: false,
-                title: activeTab === 'export' ? 'Select Export Directory' : 'Select Import Directory'
+                title: activeTab === 'export' ? 'Select Export Directory' : 'Select Import Directory',
             });
 
             if (selected && typeof selected === 'string') {
@@ -184,20 +189,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         setIsExecuting(true);
         setError(null);
         try {
-            const connectionString = await invoke<string>('get_connection_string', { connectionId: connection.id });
+            const connectionString = await api.getConnectionString(connection.id);
             if (activeTab === 'export') {
                 addLog(`Exporting schemas to "${directoryPath}"...`);
-                const result = await invoke<string>('export_schema', {
-                    connectionString,
-                    directoryPath: directoryPath
-                });
+                const result = await api.exportSchema(connectionString, directoryPath);
                 addLog(result);
             } else {
                 addLog(`Importing schemas from "${directoryPath}"...`);
-                const result = await invoke<string>('import_schema', {
-                    connectionString,
-                    directoryPath: directoryPath
-                });
+                const result = await api.importSchema(connectionString, directoryPath);
                 addLog(result);
             }
             onSuccess?.();
@@ -219,7 +218,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 10000
+        zIndex: 10000,
     };
 
     const modalStyle: React.CSSProperties = {
@@ -229,7 +228,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         minHeight: '40vh',
         overflow: 'hidden',
         boxShadow: '0 20px 60px rgba(0, 0, 0, 0.4)',
-        border: '1px solid var(--border-color)'
+        border: '1px solid var(--border-color)',
     };
 
     const headerStyle: React.CSSProperties = {
@@ -238,7 +237,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         justifyContent: 'space-between',
         padding: '1rem 1.25rem',
         borderBottom: '1px solid var(--border-color)',
-        backgroundColor: 'var(--bg-secondary)'
+        backgroundColor: 'var(--bg-secondary)',
     };
 
     const tabsStyle: React.CSSProperties = {
@@ -247,7 +246,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         padding: '0.75rem 1rem',
         borderBottom: '1px solid var(--border-color)',
         backgroundColor: 'var(--bg-secondary)',
-        overflowX: 'auto'
+        overflowX: 'auto',
     };
 
     const tabStyle = (isActive: boolean): React.CSSProperties => ({
@@ -263,20 +262,20 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         display: 'flex',
         alignItems: 'center',
         gap: '0.4rem',
-        whiteSpace: 'nowrap'
+        whiteSpace: 'nowrap',
     });
 
     const bodyStyle: React.CSSProperties = {
         padding: '1.25rem',
         overflowY: 'auto',
-        maxHeight: 'calc(80vh - 180px)'
+        maxHeight: 'calc(80vh - 180px)',
     };
 
     const sectionStyle: React.CSSProperties = {
         padding: '1rem',
         backgroundColor: 'var(--bg-secondary)',
         borderRadius: '8px',
-        border: '1px solid var(--border-color)'
+        border: '1px solid var(--border-color)',
     };
 
     const sectionTitleStyle: React.CSSProperties = {
@@ -286,7 +285,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         marginBottom: '0.75rem',
         display: 'flex',
         alignItems: 'center',
-        gap: '0.5rem'
+        gap: '0.5rem',
     };
 
     const inputStyle: React.CSSProperties = {
@@ -297,7 +296,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         backgroundColor: 'var(--bg-tertiary)',
         color: 'var(--text-primary)',
         fontSize: '0.9rem',
-        outline: 'none'
+        outline: 'none',
     };
 
     const selectStyle: React.CSSProperties = {
@@ -314,7 +313,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E")`,
         backgroundRepeat: 'no-repeat',
         backgroundPosition: 'right 0.75rem center',
-        paddingRight: '2rem'
+        paddingRight: '2rem',
     };
 
     const buttonStyle = (variant: 'primary' | 'danger' | 'secondary'): React.CSSProperties => ({
@@ -327,16 +326,16 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
         display: 'flex',
         alignItems: 'center',
         gap: '0.5rem',
-        backgroundColor: variant === 'primary' ? 'var(--accent-primary)' :
-            variant === 'danger' ? '#dc2626' : 'var(--bg-tertiary)',
+        backgroundColor:
+            variant === 'primary' ? 'var(--accent-primary)' : variant === 'danger' ? '#dc2626' : 'var(--bg-tertiary)',
         color: variant === 'secondary' ? 'var(--text-primary)' : '#fff',
-        transition: 'all 0.2s ease'
+        transition: 'all 0.2s ease',
     });
 
     const inputGroupStyle: React.CSSProperties = {
         display: 'flex',
         gap: '0.5rem',
-        alignItems: 'center'
+        alignItems: 'center',
     };
 
     const tabData: { id: TabType; label: string; icon: React.ReactNode }[] = [
@@ -365,7 +364,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             border: 'none',
                             cursor: 'pointer',
                             color: 'var(--text-secondary)',
-                            padding: '0.25rem'
+                            padding: '0.25rem',
                         }}
                     >
                         <RiCloseLine size={20} />
@@ -374,7 +373,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
 
                 {/* Tabs */}
                 <div style={tabsStyle}>
-                    {tabData.map(tab => (
+                    {tabData.map((tab) => (
                         <button
                             key={tab.id}
                             style={tabStyle(activeTab === tab.id)}
@@ -392,18 +391,20 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                 <div style={bodyStyle}>
                     {/* Error Display */}
                     {error && (
-                        <div style={{
-                            padding: '0.75rem',
-                            backgroundColor: 'rgba(220, 38, 38, 0.1)',
-                            border: '1px solid rgba(220, 38, 38, 0.3)',
-                            borderRadius: '6px',
-                            marginBottom: '1rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.5rem',
-                            color: '#dc2626',
-                            fontSize: '0.85rem'
-                        }}>
+                        <div
+                            style={{
+                                padding: '0.75rem',
+                                backgroundColor: 'rgba(220, 38, 38, 0.1)',
+                                border: '1px solid rgba(220, 38, 38, 0.3)',
+                                borderRadius: '6px',
+                                marginBottom: '1rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.5rem',
+                                color: '#dc2626',
+                                fontSize: '0.85rem',
+                            }}
+                        >
                             <RiErrorWarningLine size={16} />
                             {error}
                         </div>
@@ -415,7 +416,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             <div style={sectionTitleStyle}>
                                 <RiAddLine size={16} /> Create New Database
                             </div>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '2rem', marginTop: 0 }}>
+                            <p
+                                style={{
+                                    fontSize: '0.85rem',
+                                    color: 'var(--text-secondary)',
+                                    marginBottom: '2rem',
+                                    marginTop: 0,
+                                }}
+                            >
                                 Create a new empty database on the connected server.
                             </p>
                             <div style={inputGroupStyle}>
@@ -432,7 +440,11 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleCreateDatabase}
                                     disabled={!newDbName.trim() || isCreating}
                                 >
-                                    {isCreating ? <RiLoader4Line size={14} className="spin" /> : <RiAddLine size={14} />}
+                                    {isCreating ? (
+                                        <RiLoader4Line size={14} className="spin" />
+                                    ) : (
+                                        <RiAddLine size={14} />
+                                    )}
                                     Create
                                 </button>
                             </div>
@@ -445,7 +457,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             <div style={sectionTitleStyle}>
                                 <RiUploadLine size={16} /> Import Schemas
                             </div>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem', marginTop: 0 }}>
+                            <p
+                                style={{
+                                    fontSize: '0.85rem',
+                                    color: 'var(--text-secondary)',
+                                    marginBottom: '1rem',
+                                    marginTop: 0,
+                                }}
+                            >
                                 Select a directory containing SQL schema files to import into the current database.
                             </p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -468,7 +487,11 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleImportExport}
                                     disabled={!directoryPath.trim() || isExecuting}
                                 >
-                                    {isExecuting ? <RiLoader4Line size={14} className="spin" /> : <RiUploadLine size={14} />}
+                                    {isExecuting ? (
+                                        <RiLoader4Line size={14} className="spin" />
+                                    ) : (
+                                        <RiUploadLine size={14} />
+                                    )}
                                     Import
                                 </button>
                             </div>
@@ -481,7 +504,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             <div style={sectionTitleStyle}>
                                 <RiDownloadLine size={16} /> Export Schemas
                             </div>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem', marginTop: 0 }}>
+                            <p
+                                style={{
+                                    fontSize: '0.85rem',
+                                    color: 'var(--text-secondary)',
+                                    marginBottom: '1rem',
+                                    marginTop: 0,
+                                }}
+                            >
                                 Export all table schemas from the current database to SQL files.
                             </p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -504,7 +534,11 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleImportExport}
                                     disabled={!directoryPath.trim() || isExecuting}
                                 >
-                                    {isExecuting ? <RiLoader4Line size={14} className="spin" /> : <RiDownloadLine size={14} />}
+                                    {isExecuting ? (
+                                        <RiLoader4Line size={14} className="spin" />
+                                    ) : (
+                                        <RiDownloadLine size={14} />
+                                    )}
                                     Export
                                 </button>
                             </div>
@@ -517,7 +551,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             <div style={sectionTitleStyle}>
                                 <RiFileCopyLine size={16} /> Duplicate Database
                             </div>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem', marginTop: 0 }}>
+                            <p
+                                style={{
+                                    fontSize: '0.85rem',
+                                    color: 'var(--text-secondary)',
+                                    marginBottom: '1rem',
+                                    marginTop: 0,
+                                }}
+                            >
                                 Create a copy of an existing database with a new name.
                             </p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -528,11 +569,16 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                         style={{ ...selectStyle, flex: 1 }}
                                     >
                                         <option value="">Select source database...</option>
-                                        {databases.map(db => (
-                                            <option key={db} value={db}>{db}</option>
+                                        {databases.map((db) => (
+                                            <option key={db} value={db}>
+                                                {db}
+                                            </option>
                                         ))}
                                     </select>
-                                    <RiArrowRightSLine size={16} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
+                                    <RiArrowRightSLine
+                                        size={16}
+                                        style={{ color: 'var(--text-muted)', flexShrink: 0 }}
+                                    />
                                     <input
                                         type="text"
                                         placeholder="New database name..."
@@ -546,7 +592,11 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleDuplicateDatabase}
                                     disabled={!selectedDbToDuplicate || !duplicateNewName.trim() || isDuplicating}
                                 >
-                                    {isDuplicating ? <RiLoader4Line size={14} className="spin" /> : <RiFileCopyLine size={14} />}
+                                    {isDuplicating ? (
+                                        <RiLoader4Line size={14} className="spin" />
+                                    ) : (
+                                        <RiFileCopyLine size={14} />
+                                    )}
                                     Duplicate
                                 </button>
                             </div>
@@ -559,7 +609,14 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                             <div style={{ ...sectionTitleStyle, color: '#dc2626' }}>
                                 <RiDeleteBinLine size={16} /> Delete Database
                             </div>
-                            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '1rem', marginTop: 0 }}>
+                            <p
+                                style={{
+                                    fontSize: '0.85rem',
+                                    color: 'var(--text-secondary)',
+                                    marginBottom: '1rem',
+                                    marginTop: 0,
+                                }}
+                            >
                                 Permanently delete a database. This action cannot be undone.
                             </p>
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -572,14 +629,17 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     style={selectStyle}
                                 >
                                     <option value="">Select database to delete...</option>
-                                    {databases.map(db => (
-                                        <option key={db} value={db}>{db}</option>
+                                    {databases.map((db) => (
+                                        <option key={db} value={db}>
+                                            {db}
+                                        </option>
                                     ))}
                                 </select>
                                 {selectedDbToDelete && (
                                     <>
                                         <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: 0 }}>
-                                            Type <strong style={{ color: '#dc2626' }}>{selectedDbToDelete}</strong> to confirm deletion:
+                                            Type <strong style={{ color: '#dc2626' }}>{selectedDbToDelete}</strong> to
+                                            confirm deletion:
                                         </p>
                                         <div style={inputGroupStyle}>
                                             <input
@@ -587,14 +647,22 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                                 placeholder="Type database name to confirm..."
                                                 value={confirmDeleteName}
                                                 onChange={(e) => setConfirmDeleteName(e.target.value)}
-                                                style={{ ...inputStyle, flex: 1, borderColor: 'rgba(220, 38, 38, 0.3)' }}
+                                                style={{
+                                                    ...inputStyle,
+                                                    flex: 1,
+                                                    borderColor: 'rgba(220, 38, 38, 0.3)',
+                                                }}
                                             />
                                             <button
                                                 style={buttonStyle('danger')}
                                                 onClick={handleDeleteDatabase}
                                                 disabled={confirmDeleteName !== selectedDbToDelete || isDeleting}
                                             >
-                                                {isDeleting ? <RiLoader4Line size={14} className="spin" /> : <RiDeleteBinLine size={14} />}
+                                                {isDeleting ? (
+                                                    <RiLoader4Line size={14} className="spin" />
+                                                ) : (
+                                                    <RiDeleteBinLine size={14} />
+                                                )}
                                                 Delete
                                             </button>
                                         </div>
@@ -606,22 +674,30 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
 
                     {/* Logs */}
                     {logs.length > 0 && (
-                        <div style={{
-                            marginTop: '1rem',
-                            padding: '0.75rem',
-                            backgroundColor: 'var(--bg-tertiary)',
-                            borderRadius: '6px',
-                            maxHeight: '150px',
-                            overflowY: 'auto',
-                            fontFamily: 'monospace',
-                            fontSize: '0.8rem'
-                        }}>
+                        <div
+                            style={{
+                                marginTop: '1rem',
+                                padding: '0.75rem',
+                                backgroundColor: 'var(--bg-tertiary)',
+                                borderRadius: '6px',
+                                maxHeight: '150px',
+                                overflowY: 'auto',
+                                fontFamily: 'monospace',
+                                fontSize: '0.8rem',
+                            }}
+                        >
                             {logs.map((log, idx) => (
-                                <div key={idx} style={{
-                                    color: log.includes('Error') ? '#dc2626' :
-                                        log.includes('successfully') ? '#16a34a' : 'var(--text-secondary)',
-                                    marginBottom: '0.25rem'
-                                }}>
+                                <div
+                                    key={idx}
+                                    style={{
+                                        color: log.includes('Error')
+                                            ? '#dc2626'
+                                            : log.includes('successfully')
+                                              ? '#16a34a'
+                                              : 'var(--text-secondary)',
+                                        marginBottom: '0.25rem',
+                                    }}
+                                >
                                     {log}
                                 </div>
                             ))}

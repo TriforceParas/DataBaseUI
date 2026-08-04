@@ -34,6 +34,7 @@ futures-util = "0.3"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
+base64 = "0.22"
 urlencoding = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"

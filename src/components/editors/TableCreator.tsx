@@ -1,8 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import styles from '../../styles/TableCreator.module.css';
-import { RiAddLine, RiDeleteBinLine, RiKey2Line, RiCloseLine, RiSaveLine, RiFingerprintLine, RiRefreshLine } from 'react-icons/ri';
-import { PendingChange, Connection } from '../../types/index';
+import {
+    RiAddLine,
+    RiDeleteBinLine,
+    RiKey2Line,
+    RiCloseLine,
+    RiSaveLine,
+    RiFingerprintLine,
+    RiRefreshLine,
+} from 'react-icons/ri';
+import { type PendingChange, type Connection } from '../../types/index';
+import * as api from '../../api';
 
 export interface ColumnDef {
     name: string;
@@ -29,7 +37,6 @@ export interface TableCreatorState {
     foreignKeys: ForeignKeyDef[];
 }
 
-
 interface TableCreatorProps {
     connection: Connection;
     onSuccess: () => void;
@@ -43,8 +50,19 @@ interface TableCreatorProps {
 
 const DEFAULT_STATE: TableCreatorState = {
     tableName: '',
-    columns: [{ name: 'id', type: 'INTEGER', length: '', defaultValue: 'AUTO_INCREMENT', isNullable: false, isPrimaryKey: true, isAutoIncrement: true, isUnique: true }],
-    foreignKeys: []
+    columns: [
+        {
+            name: 'id',
+            type: 'INTEGER',
+            length: '',
+            defaultValue: 'AUTO_INCREMENT',
+            isNullable: false,
+            isPrimaryKey: true,
+            isAutoIncrement: true,
+            isUnique: true,
+        },
+    ],
+    foreignKeys: [],
 };
 
 // Database-specific column types
@@ -98,13 +116,23 @@ const COLUMN_TYPES = {
         { value: 'REAL', label: 'REAL' },
         { value: 'BLOB', label: 'BLOB' },
         { value: 'NUMERIC', label: 'NUMERIC' },
-    ]
+    ],
 };
 
-export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSuccess, mode = 'create', initialState, onStateChange, originalColumns, onSchemaChange }) => {
+export const TableCreator: React.FC<TableCreatorProps> = ({
+    connection,
+    onSuccess,
+    mode = 'create',
+    initialState,
+    onStateChange,
+    originalColumns,
+    onSchemaChange,
+}) => {
     const [tableName, setTableName] = useState(initialState?.tableName ?? DEFAULT_STATE.tableName);
     const [columns, setColumns] = useState<ColumnDef[]>(initialState?.columns ?? DEFAULT_STATE.columns);
-    const [foreignKeys, setForeignKeys] = useState<ForeignKeyDef[]>(initialState?.foreignKeys ?? DEFAULT_STATE.foreignKeys);
+    const [foreignKeys, setForeignKeys] = useState<ForeignKeyDef[]>(
+        initialState?.foreignKeys ?? DEFAULT_STATE.foreignKeys
+    );
     const [availableTables, setAvailableTables] = useState<string[]>([]);
     const [refTableColumns, setRefTableColumns] = useState<Record<string, string[]>>({});
 
@@ -125,7 +153,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     useEffect(() => {
         if (mode === 'edit' && originalColumns && prevOriginalColumnsRef.current !== originalColumns) {
             if (deletedColumns.size > 0) {
-                setColumns(prev => prev.filter(c => !deletedColumns.has(c.name)));
+                setColumns((prev) => prev.filter((c) => !deletedColumns.has(c.name)));
             }
 
             setDeletedColumns(new Set());
@@ -146,13 +174,25 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     }, [tableName, columns, foreignKeys]);
 
     const addColumn = () => {
-        setColumns([...columns, { name: '', type: 'TEXT', length: '', defaultValue: '', isNullable: true, isPrimaryKey: false, isAutoIncrement: false, isUnique: false }]);
+        setColumns([
+            ...columns,
+            {
+                name: '',
+                type: 'TEXT',
+                length: '',
+                defaultValue: '',
+                isNullable: true,
+                isPrimaryKey: false,
+                isAutoIncrement: false,
+                isUnique: false,
+            },
+        ]);
     };
 
     const removeColumn = (idx: number) => {
         const col = columns[idx];
-        if (mode === 'edit' && originalColumns?.find(oc => oc.name === col.name)) {
-            setDeletedColumns(prev => new Set([...prev, col.name]));
+        if (mode === 'edit' && originalColumns?.find((oc) => oc.name === col.name)) {
+            setDeletedColumns((prev) => new Set([...prev, col.name]));
         } else {
             const newCols = [...columns];
             newCols.splice(idx, 1);
@@ -161,14 +201,14 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     };
 
     const recoverColumn = (colName: string) => {
-        setDeletedColumns(prev => {
+        setDeletedColumns((prev) => {
             const newSet = new Set(prev);
             newSet.delete(colName);
             return newSet;
         });
     };
 
-    const updateColumn = (idx: number, field: keyof ColumnDef, value: any) => {
+    const updateColumn = <K extends keyof ColumnDef>(idx: number, field: K, value: ColumnDef[K]) => {
         const newCols = [...columns];
         const col = newCols[idx];
 
@@ -191,20 +231,17 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     };
 
     const getConnectionString = useCallback(async (): Promise<string> => {
-        return await invoke<string>('get_connection_string', {
-            connectionId: connection.id,
-            databaseName: connection.database_name
-        });
+        return await api.getConnectionString(connection.id, connection.database_name);
     }, [connection.id, connection.database_name]);
 
     useEffect(() => {
         const fetchTables = async () => {
             try {
                 const connectionString = await getConnectionString();
-                const tables = await invoke<string[]>('get_tables', { connectionString });
+                const tables = await api.getTables(connectionString);
                 setAvailableTables(tables);
             } catch (e) {
-                console.error("Failed to fetch tables", e);
+                console.error('Failed to fetch tables', e);
             }
         };
         fetchTables();
@@ -214,15 +251,18 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
         if (refTableColumns[tableName]) return;
         try {
             const connectionString = await getConnectionString();
-            const cols = await invoke<string[]>('get_columns', { connectionString, tableName });
-            setRefTableColumns(prev => ({ ...prev, [tableName]: cols }));
+            const cols = await api.getColumns(connectionString, tableName);
+            setRefTableColumns((prev) => ({ ...prev, [tableName]: cols }));
         } catch (e) {
-            console.error("Failed to fetch columns", e);
+            console.error('Failed to fetch columns', e);
         }
     };
 
     const addForeignKey = () => {
-        setForeignKeys([...foreignKeys, { column: '', refTable: '', refColumn: '', onDelete: 'NO ACTION', onUpdate: 'NO ACTION' }]);
+        setForeignKeys([
+            ...foreignKeys,
+            { column: '', refTable: '', refColumn: '', onDelete: 'NO ACTION', onUpdate: 'NO ACTION' },
+        ]);
     };
 
     const removeForeignKey = (idx: number) => {
@@ -231,12 +271,12 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
         setForeignKeys(newFks);
     };
 
-    const updateForeignKey = (idx: number, field: keyof ForeignKeyDef, value: any) => {
+    const updateForeignKey = <K extends keyof ForeignKeyDef>(idx: number, field: K, value: ForeignKeyDef[K]) => {
         const newFks = [...foreignKeys];
         newFks[idx] = { ...newFks[idx], [field]: value };
 
         if (field === 'refTable') {
-            fetchColumnsForTable(value);
+            fetchColumnsForTable(String(value));
             newFks[idx].refColumn = '';
         }
 
@@ -246,11 +286,11 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     const handleCreate = async () => {
         setError(null);
         if (!tableName) {
-            setError("Table name is required");
+            setError('Table name is required');
             return;
         }
         if (columns.length === 0) {
-            setError("At least one column is required");
+            setError('At least one column is required');
             return;
         }
 
@@ -270,20 +310,22 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
             let def = `${q}${col.name}${q} ${typeStr}`;
 
             if (col.isPrimaryKey) {
-                def += " PRIMARY KEY";
+                def += ' PRIMARY KEY';
                 if (col.defaultValue === 'AUTO_INCREMENT') {
-                    if (dialect === 'mysql') def += " AUTO_INCREMENT";
-                    else if (dialect === 'sqlite' && col.type === 'INTEGER') def += " AUTOINCREMENT";
+                    if (dialect === 'mysql') def += ' AUTO_INCREMENT';
+                    else if (dialect === 'sqlite' && col.type === 'INTEGER') def += ' AUTOINCREMENT';
                     // PostgreSQL uses SERIAL types handled in type itself
                 }
             }
 
-            if (!col.isNullable && !col.isPrimaryKey) def += " NOT NULL";
-            if (col.isUnique && !col.isPrimaryKey) def += " UNIQUE";
+            if (!col.isNullable && !col.isPrimaryKey) def += ' NOT NULL';
+            if (col.isUnique && !col.isPrimaryKey) def += ' UNIQUE';
 
             if (col.defaultValue && col.defaultValue !== '' && col.defaultValue !== 'AUTO_INCREMENT') {
                 const isNum = !isNaN(Number(col.defaultValue));
-                const isSqlFunc = ['CURRENT_TIMESTAMP', 'NULL', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(col.defaultValue);
+                const isSqlFunc = ['CURRENT_TIMESTAMP', 'NULL', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(
+                    col.defaultValue
+                );
                 def += ` DEFAULT ${isNum || isSqlFunc ? col.defaultValue : `'${col.defaultValue}'`}`;
             }
 
@@ -293,35 +335,41 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
         try {
             if (mode === 'edit' && originalColumns) {
                 // Edit mode: Add changes to changelog (not immediate execution)
-                const originalColNames = new Set(originalColumns.map(c => c.name));
+                const originalColNames = new Set(originalColumns.map((c) => c.name));
 
                 // Use deletedColumns state directly for columns to remove
-                const columnsToRemove = originalColumns.filter(c => deletedColumns.has(c.name));
+                const columnsToRemove = originalColumns.filter((c) => deletedColumns.has(c.name));
 
                 // Find new columns (in current but not in original, and not deleted)
-                const columnsToAdd = columns.filter(c => !originalColNames.has(c.name) && !deletedColumns.has(c.name));
+                const columnsToAdd = columns.filter(
+                    (c) => !originalColNames.has(c.name) && !deletedColumns.has(c.name)
+                );
 
                 const pendingChanges: PendingChange[] = [];
 
                 // Generate DROP COLUMN pending changes
                 columnsToRemove.forEach((col, idx) => {
-                    const dropQuery = dialect === 'mysql'
-                        ? `ALTER TABLE ${q}${tableName}${q} DROP COLUMN ${q}${col.name}${q}`
-                        : `ALTER TABLE ${q}${tableName}${q} DROP COLUMN ${q}${col.name}${q}`;
+                    const dropQuery =
+                        dialect === 'mysql'
+                            ? `ALTER TABLE ${q}${tableName}${q} DROP COLUMN ${q}${col.name}${q}`
+                            : `ALTER TABLE ${q}${tableName}${q} DROP COLUMN ${q}${col.name}${q}`;
                     pendingChanges.push({
                         type: 'DROP_COLUMN',
                         tableName,
                         rowIndex: idx,
                         column: col.name,
                         rowData: col,
-                        generatedSql: dropQuery
+                        generatedSql: dropQuery,
                     });
                 });
 
                 // Generate ADD COLUMN pending changes
                 columnsToAdd.forEach((col, idx) => {
                     const colDef = buildColumnDef(col);
-                    let addColDef = colDef.replace(' PRIMARY KEY', '').replace(' AUTO_INCREMENT', '').replace(' AUTOINCREMENT', '');
+                    const addColDef = colDef
+                        .replace(' PRIMARY KEY', '')
+                        .replace(' AUTO_INCREMENT', '')
+                        .replace(' AUTOINCREMENT', '');
                     const addQuery = `ALTER TABLE ${q}${tableName}${q} ADD COLUMN ${addColDef}`;
                     pendingChanges.push({
                         type: 'ADD_COLUMN',
@@ -329,7 +377,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                         rowIndex: idx,
                         column: col.name,
                         rowData: col,
-                        generatedSql: addQuery
+                        generatedSql: addQuery,
                     });
                 });
 
@@ -337,7 +385,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                     if (onSchemaChange) {
                         onSchemaChange([]);
                     }
-                    setError("No changes detected");
+                    setError('No changes detected');
                     return;
                 }
 
@@ -348,19 +396,24 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                 // Don't call onSuccess() - keep tab open
             } else {
                 // Create mode: Use backend create_table command
-                const mappedColumns = columns.map(col => {
+                const mappedColumns = columns.map((col) => {
                     let typeName = col.type || 'TEXT';
 
                     // Add precision/length for applicable types
-                    if (['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC'].includes(typeName) && col.length && col.length !== 'N/A') {
+                    if (
+                        ['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC'].includes(typeName) &&
+                        col.length &&
+                        col.length !== 'N/A'
+                    ) {
                         typeName = `${typeName}(${col.length})`;
                     }
 
                     // For PostgreSQL, SERIAL/BIGSERIAL types imply auto-increment
                     const isSerialType = ['SERIAL', 'BIGSERIAL', 'SMALLSERIAL'].includes(col.type.toUpperCase());
-                    const isAutoIncrement = connection.db_type === 'postgres'
-                        ? isSerialType
-                        : col.isAutoIncrement || col.defaultValue === 'AUTO_INCREMENT';
+                    const isAutoIncrement =
+                        connection.db_type === 'postgres'
+                            ? isSerialType
+                            : col.isAutoIncrement || col.defaultValue === 'AUTO_INCREMENT';
 
                     return {
                         name: col.name,
@@ -370,26 +423,26 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                         is_auto_increment: isAutoIncrement,
                         is_unique: col.isUnique,
                         default_value: col.defaultValue || null,
-                        foreign_key: null
+                        foreign_key: null,
                     };
                 });
 
                 const mappedFKs = foreignKeys
-                    .filter(fk => fk.column && fk.refTable && fk.refColumn)
-                    .map(fk => ({
+                    .filter((fk) => fk.column && fk.refTable && fk.refColumn)
+                    .map((fk) => ({
                         column: fk.column,
                         refTable: fk.refTable,
                         refColumn: fk.refColumn,
                         onDelete: fk.onDelete,
-                        onUpdate: fk.onUpdate
+                        onUpdate: fk.onUpdate,
                     }));
 
                 const connectionString = await getConnectionString();
-                await invoke('create_table', {
+                await api.createTable({
                     connectionString,
                     tableName,
                     columns: mappedColumns,
-                    foreignKeys: mappedFKs
+                    foreignKeys: mappedFKs,
                 });
 
                 onSuccess();
@@ -401,7 +454,8 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
     };
 
     // Helper to check if value is a preset
-    const isPreset = (val: string) => ['', 'NULL', 'CURRENT_TIMESTAMP', 'AUTO_INCREMENT', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(val);
+    const isPreset = (val: string) =>
+        ['', 'NULL', 'CURRENT_TIMESTAMP', 'AUTO_INCREMENT', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(val);
 
     return (
         <div className={styles.container}>
@@ -414,19 +468,27 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                         <input
                             className={styles.mainInput}
                             value={tableName}
-                            onChange={e => setTableName(e.target.value)}
+                            onChange={(e) => setTableName(e.target.value)}
                             placeholder="Enter table name..."
                             style={{ flex: 1 }}
                         />
                         <button className={styles.saveButton} onClick={handleCreate}>
                             {mode === 'edit' ? (
-                                <><RiSaveLine size={14} /> Save Changes</>
+                                <>
+                                    <RiSaveLine size={14} /> Save Changes
+                                </>
                             ) : (
-                                <><RiAddLine size={14} /> Create Table</>
+                                <>
+                                    <RiAddLine size={14} /> Create Table
+                                </>
                             )}
                         </button>
                     </div>
-                    {error && <span style={{ color: '#ef4444', fontSize: '0.85rem', marginTop: '0.5rem', display: 'block' }}>{error}</span>}
+                    {error && (
+                        <span style={{ color: '#ef4444', fontSize: '0.85rem', marginTop: '0.5rem', display: 'block' }}>
+                            {error}
+                        </span>
+                    )}
                 </div>
 
                 {/* Columns */}
@@ -446,17 +508,24 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
                         {columns.map((col, idx) => {
                             // Determine column status for visual indicators
-                            const isNewColumn = mode === 'edit' && originalColumns && !originalColumns.find(oc => oc.name === col.name);
+                            const isNewColumn =
+                                mode === 'edit' &&
+                                originalColumns &&
+                                !originalColumns.find((oc) => oc.name === col.name);
                             const isDeletedColumn = mode === 'edit' && deletedColumns.has(col.name);
                             const rowStyle: React.CSSProperties = {
-                                ...(isDeletedColumn ? {
-                                    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-                                    borderLeft: '3px solid #ef4444',
-                                    opacity: 0.7
-                                } : isNewColumn ? {
-                                    backgroundColor: 'rgba(34, 197, 94, 0.15)',
-                                    borderLeft: '3px solid #22c55e'
-                                } : {})
+                                ...(isDeletedColumn
+                                    ? {
+                                          backgroundColor: 'rgba(239, 68, 68, 0.15)',
+                                          borderLeft: '3px solid #ef4444',
+                                          opacity: 0.7,
+                                      }
+                                    : isNewColumn
+                                      ? {
+                                            backgroundColor: 'rgba(34, 197, 94, 0.15)',
+                                            borderLeft: '3px solid #22c55e',
+                                        }
+                                      : {}),
                             };
 
                             return (
@@ -467,7 +536,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                     <input
                                         className={styles.rowInput}
                                         value={col.name}
-                                        onChange={e => updateColumn(idx, 'name', e.target.value)}
+                                        onChange={(e) => updateColumn(idx, 'name', e.target.value)}
                                         placeholder="column_name"
                                     />
 
@@ -475,10 +544,12 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                     <select
                                         className={styles.rowSelect}
                                         value={col.type}
-                                        onChange={e => updateColumn(idx, 'type', e.target.value)}
+                                        onChange={(e) => updateColumn(idx, 'type', e.target.value)}
                                     >
-                                        {COLUMN_TYPES[connection.db_type].map(typeOpt => (
-                                            <option key={typeOpt.value} value={typeOpt.value}>{typeOpt.label}</option>
+                                        {COLUMN_TYPES[connection.db_type].map((typeOpt) => (
+                                            <option key={typeOpt.value} value={typeOpt.value}>
+                                                {typeOpt.label}
+                                            </option>
                                         ))}
                                     </select>
 
@@ -486,8 +557,12 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                     <input
                                         className={styles.rowInput}
                                         value={col.length}
-                                        onChange={e => updateColumn(idx, 'length', e.target.value)}
-                                        placeholder={['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC'].includes(col.type) ? "precision" : "N/A"}
+                                        onChange={(e) => updateColumn(idx, 'length', e.target.value)}
+                                        placeholder={
+                                            ['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC'].includes(col.type)
+                                                ? 'precision'
+                                                : 'N/A'
+                                        }
                                         disabled={!['VARCHAR', 'CHAR', 'DECIMAL', 'NUMERIC'].includes(col.type)}
                                     />
 
@@ -497,7 +572,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                             <select
                                                 className={styles.rowSelect}
                                                 value={col.defaultValue}
-                                                onChange={e => {
+                                                onChange={(e) => {
                                                     const val = e.target.value;
                                                     if (val === '_CUSTOM_') {
                                                         updateColumn(idx, 'defaultValue', ' ');
@@ -512,13 +587,14 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                                 {col.isPrimaryKey && connection.db_type !== 'postgres' && (
                                                     <option value="AUTO_INCREMENT">AUTO_INCREMENT</option>
                                                 )}
-                                                {['timestamp', 'date', 'datetime', 'timestamptz'].includes(col.type.toLowerCase()) && (
-                                                    <option value="CURRENT_TIMESTAMP">CURRENT_TIMESTAMP</option>
-                                                )}
+                                                {['timestamp', 'date', 'datetime', 'timestamptz'].includes(
+                                                    col.type.toLowerCase()
+                                                ) && <option value="CURRENT_TIMESTAMP">CURRENT_TIMESTAMP</option>}
                                                 {/* PostgreSQL-specific: gen_random_uuid() for UUID columns */}
-                                                {connection.db_type === 'postgres' && col.type.toUpperCase() === 'UUID' && (
-                                                    <option value="gen_random_uuid()">gen_random_uuid()</option>
-                                                )}
+                                                {connection.db_type === 'postgres' &&
+                                                    col.type.toUpperCase() === 'UUID' && (
+                                                        <option value="gen_random_uuid()">gen_random_uuid()</option>
+                                                    )}
                                                 <option value="_CUSTOM_">Value...</option>
                                             </select>
                                         ) : (
@@ -526,7 +602,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                                 <input
                                                     className={styles.rowInput}
                                                     value={col.defaultValue === ' ' ? '' : col.defaultValue}
-                                                    onChange={e => updateColumn(idx, 'defaultValue', e.target.value)}
+                                                    onChange={(e) => updateColumn(idx, 'defaultValue', e.target.value)}
                                                     placeholder="Enter default..."
                                                     autoFocus
                                                     onBlur={(e) => {
@@ -538,9 +614,12 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                                 <div
                                                     onClick={() => updateColumn(idx, 'defaultValue', '')}
                                                     style={{
-                                                        position: 'absolute', right: '4px', top: '50%', transform: 'translateY(-50%)',
+                                                        position: 'absolute',
+                                                        right: '4px',
+                                                        top: '50%',
+                                                        transform: 'translateY(-50%)',
                                                         cursor: 'pointer',
-                                                        opacity: 0.5
+                                                        opacity: 0.5,
                                                     }}
                                                     title="Clear"
                                                 >
@@ -553,16 +632,28 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                                     {/* Constraints */}
                                     <div className={styles.constraintsGroup}>
                                         <label className={styles.constraintLabel} title="Primary Key">
-                                            <input type="checkbox" checked={col.isPrimaryKey} onChange={e => updateColumn(idx, 'isPrimaryKey', e.target.checked)} />
+                                            <input
+                                                type="checkbox"
+                                                checked={col.isPrimaryKey}
+                                                onChange={(e) => updateColumn(idx, 'isPrimaryKey', e.target.checked)}
+                                            />
                                             <RiKey2Line size={12} className={styles.constraintIcon} /> PK
                                         </label>
 
                                         <label className={styles.constraintLabel} title="Unique">
-                                            <input type="checkbox" checked={col.isUnique} onChange={e => updateColumn(idx, 'isUnique', e.target.checked)} />
+                                            <input
+                                                type="checkbox"
+                                                checked={col.isUnique}
+                                                onChange={(e) => updateColumn(idx, 'isUnique', e.target.checked)}
+                                            />
                                             <RiFingerprintLine size={12} className={styles.constraintIcon} /> Unique
                                         </label>
                                         <label className={styles.constraintLabel} title="Nullable">
-                                            <input type="checkbox" checked={col.isNullable} onChange={e => updateColumn(idx, 'isNullable', e.target.checked)} />
+                                            <input
+                                                type="checkbox"
+                                                checked={col.isNullable}
+                                                onChange={(e) => updateColumn(idx, 'isNullable', e.target.checked)}
+                                            />
                                             <span style={{ fontSize: '0.9rem', opacity: 0.7 }}>?</span> Nullable
                                         </label>
                                     </div>
@@ -601,7 +692,10 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
                 <div style={{ marginBottom: '2rem' }}>
                     <label className={styles.label}>Foreign Keys</label>
 
-                    <div className={styles.columnsHeader} style={{ gridTemplateColumns: '40px 1fr 1fr 1fr 0.8fr 0.8fr 40px' }}>
+                    <div
+                        className={styles.columnsHeader}
+                        style={{ gridTemplateColumns: '40px 1fr 1fr 1fr 0.8fr 0.8fr 40px' }}
+                    >
                         <div>#</div>
                         <div>Column</div>
                         <div>Ref Table</div>
@@ -613,45 +707,71 @@ export const TableCreator: React.FC<TableCreatorProps> = ({ connection, onSucces
 
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
                         {foreignKeys.map((fk, idx) => (
-                            <div key={idx} className={styles.columnRow} style={{ gridTemplateColumns: '40px 1fr 1fr 1fr 0.8fr 0.8fr 40px' }}>
+                            <div
+                                key={idx}
+                                className={styles.columnRow}
+                                style={{ gridTemplateColumns: '40px 1fr 1fr 1fr 0.8fr 0.8fr 40px' }}
+                            >
                                 <div style={{ opacity: 0.5, textAlign: 'center' }}>{idx + 1}</div>
 
                                 <select
                                     className={styles.rowSelect}
                                     value={fk.column}
-                                    onChange={e => updateForeignKey(idx, 'column', e.target.value)}
+                                    onChange={(e) => updateForeignKey(idx, 'column', e.target.value)}
                                 >
                                     <option value="">Select Col...</option>
-                                    {columns.filter(c => c.name).map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
+                                    {columns
+                                        .filter((c) => c.name)
+                                        .map((c) => (
+                                            <option key={c.name} value={c.name}>
+                                                {c.name}
+                                            </option>
+                                        ))}
                                 </select>
 
                                 <select
                                     className={styles.rowSelect}
                                     value={fk.refTable}
-                                    onChange={e => updateForeignKey(idx, 'refTable', e.target.value)}
+                                    onChange={(e) => updateForeignKey(idx, 'refTable', e.target.value)}
                                 >
                                     <option value="">Select Table...</option>
-                                    {availableTables.map(t => <option key={t} value={t}>{t}</option>)}
+                                    {availableTables.map((t) => (
+                                        <option key={t} value={t}>
+                                            {t}
+                                        </option>
+                                    ))}
                                 </select>
 
                                 <select
                                     className={styles.rowSelect}
                                     value={fk.refColumn}
-                                    onChange={e => updateForeignKey(idx, 'refColumn', e.target.value)}
+                                    onChange={(e) => updateForeignKey(idx, 'refColumn', e.target.value)}
                                     disabled={!fk.refTable}
                                 >
                                     <option value="">Ref Col...</option>
-                                    {(refTableColumns[fk.refTable] || []).map(c => <option key={c} value={c}>{c}</option>)}
+                                    {(refTableColumns[fk.refTable] || []).map((c) => (
+                                        <option key={c} value={c}>
+                                            {c}
+                                        </option>
+                                    ))}
                                 </select>
 
-                                <select className={styles.rowSelect} value={fk.onDelete} onChange={e => updateForeignKey(idx, 'onDelete', e.target.value)}>
+                                <select
+                                    className={styles.rowSelect}
+                                    value={fk.onDelete}
+                                    onChange={(e) => updateForeignKey(idx, 'onDelete', e.target.value)}
+                                >
                                     <option value="NO ACTION">No Action</option>
                                     <option value="CASCADE">Cascade</option>
                                     <option value="SET NULL">Set Null</option>
                                     <option value="RESTRICT">Restrict</option>
                                 </select>
 
-                                <select className={styles.rowSelect} value={fk.onUpdate} onChange={e => updateForeignKey(idx, 'onUpdate', e.target.value)}>
+                                <select
+                                    className={styles.rowSelect}
+                                    value={fk.onUpdate}
+                                    onChange={(e) => updateForeignKey(idx, 'onUpdate', e.target.value)}
+                                >
                                     <option value="NO ACTION">No Action</option>
                                     <option value="CASCADE">Cascade</option>
                                     <option value="SET NULL">Set Null</option>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { RiShieldKeyholeLine, RiLockPasswordLine, RiUserLine } from 'react-icons/ri';
+import * as api from '../../api';
+import { FullscreenLoader } from '../common/FullscreenLoader';
 
 export const CredentialPromptWindow: React.FC = () => {
     const params = new URLSearchParams(window.location.search);
@@ -14,7 +15,7 @@ export const CredentialPromptWindow: React.FC = () => {
 
     const handleConnect = async () => {
         if (!username || !password) {
-            setError("Both fields are required");
+            setError('Both fields are required');
             return;
         }
 
@@ -22,27 +23,18 @@ export const CredentialPromptWindow: React.FC = () => {
         setError(null);
 
         try {
-            await invoke('verify_connection_manual', {
-                connectionId: Number(connectionId),
-                username,
-                password
-            });
+            await api.verifyConnectionManual(Number(connectionId), username, password);
 
             // If successful, open the main window with these credentials
-            await invoke('open_connection_window', {
-                connectionId: Number(connectionId),
-                username,
-                password
-            });
+            await api.openConnectionWorkspace(Number(connectionId), { username, password });
             setPassword('');
 
             // Close this window
-            import('@tauri-apps/api/window').then(win => {
+            import('@tauri-apps/api/window').then((win) => {
                 win.getCurrentWindow().close();
             });
-
         } catch (e) {
-            setError(typeof e === 'string' ? e : "Connection failed");
+            setError(typeof e === 'string' ? e : 'Connection failed');
             console.error(e);
         } finally {
             setIsSaving(false);
@@ -50,15 +42,19 @@ export const CredentialPromptWindow: React.FC = () => {
     };
 
     return (
-        <div style={{
-            height: '100vh',
-            background: '#1a1b1e',
-            color: '#e2e8f0',
-            fontFamily: 'Inter, sans-serif',
-            display: 'flex',
-            flexDirection: 'column',
-            padding: '2rem'
-        }}>
+        <div
+            style={{
+                height: '100vh',
+                background: '#1a1b1e',
+                color: '#e2e8f0',
+                fontFamily: 'Inter, sans-serif',
+                display: 'flex',
+                flexDirection: 'column',
+                padding: '2rem',
+            }}
+        >
+            <FullscreenLoader isVisible={isSaving} message={`Connecting to ${connectionName}...`} />
+
             <div style={{ textAlign: 'center', marginBottom: '2rem' }}>
                 <RiShieldKeyholeLine size={48} color="#fbbf24" style={{ marginBottom: '1rem' }} />
                 <h1 style={{ fontSize: '1.25rem', margin: '0 0 0.5rem 0' }}>Credentials Required</h1>
@@ -69,7 +65,9 @@ export const CredentialPromptWindow: React.FC = () => {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.5rem' }}>Username</label>
+                    <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.5rem' }}>
+                        Username
+                    </label>
                     <div style={{ position: 'relative' }}>
                         <RiUserLine style={{ position: 'absolute', left: '12px', top: '12px', color: '#718096' }} />
                         <input
@@ -84,16 +82,20 @@ export const CredentialPromptWindow: React.FC = () => {
                                 border: '1px solid #4a5568',
                                 borderRadius: '8px',
                                 color: 'white',
-                                outline: 'none'
+                                outline: 'none',
                             }}
                         />
                     </div>
                 </div>
 
                 <div>
-                    <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.5rem' }}>Password</label>
+                    <label style={{ display: 'block', fontSize: '0.8rem', color: '#cbd5e0', marginBottom: '0.5rem' }}>
+                        Password
+                    </label>
                     <div style={{ position: 'relative' }}>
-                        <RiLockPasswordLine style={{ position: 'absolute', left: '12px', top: '12px', color: '#718096' }} />
+                        <RiLockPasswordLine
+                            style={{ position: 'absolute', left: '12px', top: '12px', color: '#718096' }}
+                        />
                         <input
                             type="password"
                             value={password}
@@ -106,17 +108,13 @@ export const CredentialPromptWindow: React.FC = () => {
                                 border: '1px solid #4a5568',
                                 borderRadius: '8px',
                                 color: 'white',
-                                outline: 'none'
+                                outline: 'none',
                             }}
                         />
                     </div>
                 </div>
 
-                {error && (
-                    <div style={{ color: '#fc8181', fontSize: '0.85rem', textAlign: 'center' }}>
-                        {error}
-                    </div>
-                )}
+                {error && <div style={{ color: '#fc8181', fontSize: '0.85rem', textAlign: 'center' }}>{error}</div>}
 
                 <button
                     disabled={isSaving}
@@ -131,10 +129,10 @@ export const CredentialPromptWindow: React.FC = () => {
                         fontWeight: 600,
                         cursor: isSaving ? 'not-allowed' : 'pointer',
                         opacity: isSaving ? 0.7 : 1,
-                        transition: 'background 0.2s'
+                        transition: 'background 0.2s',
                     }}
                 >
-                    {isSaving ? 'Connecting...' : 'Connect to Database'}
+                    Connect to Database
                 </button>
             </div>
 

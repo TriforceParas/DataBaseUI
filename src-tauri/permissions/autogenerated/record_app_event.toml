@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-record-app-event"
+description = "Enables the record_app_event command without any pre-configured scope."
+commands.allow = ["record_app_event"]
+
+[[permission]]
+identifier = "deny-record-app-event"
+description = "Denies the record_app_event command without any pre-configured scope."
+commands.deny = ["record_app_event"]

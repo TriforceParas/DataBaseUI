@@ -1,13 +1,13 @@
 import React from 'react';
-import { TableCreator, TableCreatorState } from '../editors';
-import { PendingChange, Connection } from '../../types/index';
+import { TableCreator, type TableCreatorState } from '../editors';
+import { type PendingChange, type Connection } from '../../types/index';
 
 interface TableCreatorViewProps {
     activeTabId: string;
     activeTabTitle: string;
     connection: Connection;
     tableCreatorStates: Record<string, TableCreatorState>;
-    originalSchemas: Record<string, any>;
+    originalSchemas: Record<string, TableCreatorState>;
     setTableCreatorStates: React.Dispatch<React.SetStateAction<Record<string, TableCreatorState>>>;
     onSuccess: () => void;
     setPendingChanges: React.Dispatch<React.SetStateAction<Record<string, PendingChange[]>>>;
@@ -23,7 +23,7 @@ export const TableCreatorView: React.FC<TableCreatorViewProps> = ({
     setTableCreatorStates,
     onSuccess,
     setPendingChanges,
-    setShowChangelog
+    setShowChangelog,
 }) => {
     return (
         <TableCreator
@@ -32,18 +32,18 @@ export const TableCreatorView: React.FC<TableCreatorViewProps> = ({
             onSuccess={onSuccess}
             mode={activeTabTitle.startsWith('Edit:') ? 'edit' : 'create'}
             initialState={tableCreatorStates[activeTabId]}
-            onStateChange={(state) => setTableCreatorStates(prev => ({ ...prev, [activeTabId]: state }))}
+            onStateChange={(state) => setTableCreatorStates((prev) => ({ ...prev, [activeTabId]: state }))}
             originalColumns={originalSchemas[activeTabId]?.columns}
             tabId={activeTabId}
             onSchemaChange={(changes) => {
-                setPendingChanges(prev => {
+                setPendingChanges((prev) => {
                     const existing = prev[activeTabId] || [];
-                    const nonSchemaChanges = existing.filter(c =>
-                        c.type !== 'ADD_COLUMN' && c.type !== 'DROP_COLUMN'
+                    const nonSchemaChanges = existing.filter(
+                        (c) => c.type !== 'ADD_COLUMN' && c.type !== 'DROP_COLUMN'
                     );
                     return {
                         ...prev,
-                        [activeTabId]: [...nonSchemaChanges, ...changes]
+                        [activeTabId]: [...nonSchemaChanges, ...changes],
                     };
                 });
                 setShowChangelog(true);

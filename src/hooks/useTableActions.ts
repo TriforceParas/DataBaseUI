@@ -1,42 +1,30 @@
 /**
  * Table Actions Hook
- * 
+ *
  * Handles row-level operations on table data:
  * - Insert new rows
  * - Edit cell values
  * - Delete rows (single or batch)
- * 
+ *
  * Supports both immediate execution and changelog mode.
  */
 
 import { useCallback, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { Connection, PendingChange, QueryResult, Tab, ColumnSchema, RowIdentifier, CellUpdate, BatchChange } from '../types/index';
+import {
+    type Connection,
+    type PendingChange,
+    type QueryResult,
+    type Tab,
+    type ColumnSchema,
+    type CellUpdate,
+    type BatchChange,
+} from '../types/index';
 import * as api from '../api';
-
-/** Builds a row identifier using primary key columns, or all columns if no PK exists */
-const getRowIdentifier = (row: any[], columns: string[], schema: ColumnSchema[]): RowIdentifier => {
-    const pkCols = schema.filter(c => c.is_primary_key);
-    const targetCols = pkCols.length > 0 ? pkCols : schema;
-
-    const resultCols: string[] = [];
-    const resultVals: (string | null)[] = [];
-
-    targetCols.forEach(col => {
-        const idx = columns.indexOf(col.name);
-        if (idx !== -1) {
-            resultCols.push(col.name);
-            const val = row[idx];
-            resultVals.push(val === null ? null : String(val));
-        }
-    });
-
-    return { columns: resultCols, values: resultVals };
-};
+import { getRowIdentifier } from '../utils/rowIdentifiers';
 
 interface UseTableActionsProps {
     activeTab: Tab | undefined;
-    results: Record<string, { data: QueryResult | null, loading: boolean, error: string | null }>;
+    results: Record<string, { data: QueryResult | null; loading: boolean; error: string | null }>;
     pendingChanges: Record<string, PendingChange[]>;
     setPendingChanges: React.Dispatch<React.SetStateAction<Record<string, PendingChange[]>>>;
     selectedIndices: Set<number>;
@@ -44,7 +32,14 @@ interface UseTableActionsProps {
     connection: Connection;
     sessionId?: string | null;
     enableChangeLog: boolean;
-    addLog: (query: string, status: 'Success' | 'Error', table?: string, error?: string, rows?: number, user?: string) => void;
+    addLog: (
+        query: string,
+        status: 'Success' | 'Error',
+        table?: string,
+        error?: string,
+        rows?: number,
+        user?: string
+    ) => void;
     fetchTableData: (tableId: string, tableName: string) => Promise<void>;
     tableSchemas: Record<string, ColumnSchema[]>;
 }
@@ -61,224 +56,259 @@ export const useTableActions = ({
     enableChangeLog,
     addLog,
     fetchTableData,
-    tableSchemas
+    tableSchemas,
 }: UseTableActionsProps) => {
-
     const connectionStringRef = useRef<string | null>(null);
 
     const getConnectionString = useCallback(async (): Promise<string> => {
         if (sessionId) return sessionId;
         if (connectionStringRef.current) return connectionStringRef.current;
-        const connStr = await invoke<string>('get_connection_string', {
-            connectionId: connection.id,
-            databaseName: connection.database_name
-        });
+        const connStr = await api.getConnectionString(connection.id, connection.database_name);
         connectionStringRef.current = connStr;
         return connStr;
     }, [connection.id, connection.database_name, sessionId]);
 
     const handleInsertRow = useCallback(() => {
         if (!activeTab || activeTab.type !== 'table') return;
-        const currentData = results[activeTab.id]?.data!;
+        const currentData = results[activeTab.id]?.data;
         if (!currentData) return;
         const newRowArray = currentData.columns.map(() => '');
 
         const newChange: PendingChange = {
             type: 'INSERT',
             tableName: activeTab.title,
-            rowIndex: currentData.rows.length + (pendingChanges[activeTab.id]?.filter(p => p.type === 'INSERT').length || 0),
-            rowData: newRowArray
+            rowIndex:
+                currentData.rows.length +
+                (pendingChanges[activeTab.id]?.filter((p) => p.type === 'INSERT').length || 0),
+            rowData: newRowArray,
         };
 
-        setPendingChanges(prev => ({
+        setPendingChanges((prev) => ({
             ...prev,
-            [activeTab.id]: [...(prev[activeTab.id] || []), newChange]
+            [activeTab.id]: [...(prev[activeTab.id] || []), newChange],
         }));
 
         // Select the new virtual row
-        const newIdx = currentData.rows.length + (pendingChanges[activeTab.id]?.filter(p => p.type === 'INSERT').length || 0);
+        const newIdx =
+            currentData.rows.length + (pendingChanges[activeTab.id]?.filter((p) => p.type === 'INSERT').length || 0);
         setSelectedIndices((prev: Set<number>) => new Set([...prev, newIdx]));
     }, [activeTab, results, pendingChanges, setPendingChanges, setSelectedIndices]);
 
-    const handleCellEdit = useCallback(async (rowIndex: number, columnRaw: string, value: any) => {
-        const column = columnRaw.trim();
-        if (!activeTab || activeTab.type !== 'table') return;
-        const currentData = results[activeTab.id]?.data;
-        if (!currentData) return;
+    const handleCellEdit = useCallback(
+        async (rowIndex: number, columnRaw: string, value: string | null) => {
+            const column = columnRaw.trim();
+            if (!activeTab || activeTab.type !== 'table') return;
+            const currentData = results[activeTab.id]?.data;
+            if (!currentData) return;
 
-        const colIdx = currentData.columns.indexOf(column);
-        if (colIdx === -1) return;
+            const colIdx = currentData.columns.indexOf(column);
+            if (colIdx === -1) return;
 
-        const tabId = activeTab.id;
-        const existingRows = currentData.rows;
+            const tabId = activeTab.id;
+            const existingRows = currentData.rows;
 
-        // Check if this is a virtual INSERT row
-        if (rowIndex >= existingRows.length) {
-            const insertRowOffset = rowIndex - existingRows.length;
-            setPendingChanges(prev => {
-                const tabChanges = [...(prev[tabId] || [])];
-                const insertChanges = tabChanges.filter(c => c.type === 'INSERT');
-                if (insertRowOffset < insertChanges.length) {
-                    const insertChange = insertChanges[insertRowOffset];
-                    const newRowData = [...(insertChange.rowData as any[])];
-                    newRowData[colIdx] = value;
-                    const actualIdx = tabChanges.findIndex(c => c === insertChange);
-                    if (actualIdx !== -1) {
-                        tabChanges[actualIdx] = { ...insertChange, rowData: newRowData };
+            // Check if this is a virtual INSERT row
+            if (rowIndex >= existingRows.length) {
+                const insertRowOffset = rowIndex - existingRows.length;
+                setPendingChanges((prev) => {
+                    const tabChanges = [...(prev[tabId] || [])];
+                    const insertChanges = tabChanges.filter((c) => c.type === 'INSERT');
+                    if (insertRowOffset < insertChanges.length) {
+                        const insertChange = insertChanges[insertRowOffset];
+                        const newRowData = [...insertChange.rowData];
+                        newRowData[colIdx] = value ?? '';
+                        const actualIdx = tabChanges.findIndex((c) => c === insertChange);
+                        if (actualIdx !== -1) {
+                            tabChanges[actualIdx] = { ...insertChange, rowData: newRowData };
+                        }
                     }
-                }
-                return { ...prev, [tabId]: tabChanges };
-            });
-            return;
-        }
-
-        // UPDATE logic
-        const row = existingRows[rowIndex];
-        const oldValue = row[colIdx];
-
-        if (String(oldValue) === String(value)) {
-            const existingUpdate = pendingChanges[tabId]?.find(c => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === column);
-            if (!existingUpdate) return;
-        }
-
-        const schema = tableSchemas[activeTab.title] || [];
-        const identifier = getRowIdentifier(row, currentData.columns, schema);
-        const updates: CellUpdate[] = [{
-            column,
-            value: value === null ? null : String(value)
-        }];
-
-        // Display string for logs (approximate)
-        const displaySql = `UPDATE ${activeTab.title} SET ${column} = ${value} ...`;
-
-        if (!enableChangeLog) {
-            // Execute Immediately
-            try {
-                const connectionString = await getConnectionString();
-                await api.updateRecord(connectionString, activeTab.title, identifier, updates);
-                addLog(displaySql, 'Success', activeTab.title, undefined, 1);
-                await fetchTableData(activeTab.id, activeTab.title);
-            } catch (e) {
-                const errorMsg = String(e);
-                console.error("Immediate update failed:", e);
-                addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
-                alert(`Update failed: ${errorMsg}`);
+                    return { ...prev, [tabId]: tabChanges };
+                });
+                return;
             }
-            return;
-        }
 
-        // Add to Pending Changes
-        setPendingChanges(prev => {
-            const tabChanges = prev[tabId] || [];
-            const existingIdx = tabChanges.findIndex(c => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === column);
-            let newChanges = [...tabChanges];
+            // UPDATE logic
+            const row = existingRows[rowIndex];
+            const oldValue = row[colIdx];
 
             if (String(oldValue) === String(value)) {
-                if (existingIdx !== -1) {
-                    newChanges.splice(existingIdx, 1);
-                }
-                return { ...prev, [tabId]: newChanges };
+                const existingUpdate = pendingChanges[tabId]?.find(
+                    (c) => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === column
+                );
+                if (!existingUpdate) return;
             }
 
-            if (existingIdx !== -1) {
-                newChanges[existingIdx] = {
-                    ...newChanges[existingIdx],
-                    newValue: value,
-                    updates: updates,
-                    identifier: identifier
-                };
-            } else {
-                newChanges.push({
-                    type: 'UPDATE',
-                    tableName: activeTab.title,
-                    rowIndex,
-                    rowData: row,
-                    column,
-                    oldValue,
-                    newValue: value,
-                    generatedSql: displaySql, // Backward compat for UI display if needed
-                    identifier,
-                    updates
-                });
-            }
-            return { ...prev, [tabId]: newChanges };
-        });
-    }, [activeTab, results, connection.id, connection.db_type, setPendingChanges, enableChangeLog, addLog, fetchTableData, getConnectionString, tableSchemas]);
-
-    const handleRowDelete = useCallback(async (rowIndex: number) => {
-        if (!activeTab || activeTab.type !== 'table') return;
-        const existRows = results[activeTab.id]?.data?.rows?.length || 0;
-
-        // Check if this is an INSERT (virtual) row
-        if (rowIndex >= existRows) {
-            const insertRowOffset = rowIndex - existRows;
-            setPendingChanges(prev => {
-                const tabChanges = [...(prev[activeTab.id] || [])];
-                const insertChanges = tabChanges.filter(c => c.type === 'INSERT');
-                if (insertRowOffset < insertChanges.length) {
-                    const insertToRemove = insertChanges[insertRowOffset];
-                    return {
-                        ...prev,
-                        [activeTab.id]: tabChanges.filter(c => c !== insertToRemove)
-                    };
-                }
-                return prev;
-            });
-            setSelectedIndices(prev => {
-                const newSet = new Set(prev);
-                newSet.delete(rowIndex);
-                return newSet;
-            });
-            return;
-        }
-
-        // Existing row - DELETE logic
-        const displayRows = [...(results[activeTab.id]?.data?.rows || [])];
-        const rowData = displayRows[rowIndex];
-
-        if (rowData) {
-            const data = results[activeTab.id]?.data!;
             const schema = tableSchemas[activeTab.title] || [];
-            const identifier = getRowIdentifier(rowData, data.columns, schema);
-            const displaySql = `DELETE...`;
+            const identifier = getRowIdentifier(row, currentData.columns, schema);
+            const updates: CellUpdate[] = [
+                {
+                    column,
+                    value: value === null ? null : String(value),
+                },
+            ];
+
+            // Display string for logs (approximate)
+            const displaySql = `UPDATE ${activeTab.title} SET ${column} = ${value} ...`;
 
             if (!enableChangeLog) {
                 // Execute Immediately
-                if (confirm(`Are you sure you want to delete this row directly from ${activeTab.title}?`)) {
-                    try {
-                        const connectionString = await getConnectionString();
-                        await api.deleteRecord(connectionString, activeTab.title, identifier);
-                        addLog(displaySql, 'Success', activeTab.title, undefined, 1);
-                        await fetchTableData(activeTab.id, activeTab.title);
-                        setSelectedIndices(prev => {
-                            const newSet = new Set(prev);
-                            newSet.delete(rowIndex);
-                            return newSet;
-                        });
-                    } catch (e) {
-                        const errorMsg = String(e);
-                        console.error("Immediate delete failed:", e);
-                        addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
-                        alert(`Delete failed: ${errorMsg}`);
-                    }
+                try {
+                    const connectionString = await getConnectionString();
+                    await api.updateRecord(connectionString, activeTab.title, identifier, updates);
+                    addLog(displaySql, 'Success', activeTab.title, undefined, 1);
+                    await fetchTableData(activeTab.id, activeTab.title);
+                } catch (e) {
+                    const errorMsg = String(e);
+                    console.error('Immediate update failed:', e);
+                    addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
+                    alert(`Update failed: ${errorMsg}`);
                 }
                 return;
             }
 
-            const newChange: PendingChange = {
-                type: 'DELETE',
-                tableName: activeTab.title,
-                rowIndex,
-                rowData,
-                generatedSql: displaySql,
-                identifier
-            };
-            setPendingChanges(prev => ({
-                ...prev,
-                [activeTab.id]: [...(prev[activeTab.id] || []), newChange]
-            }));
-        }
-    }, [activeTab, results, pendingChanges, setPendingChanges, setSelectedIndices, enableChangeLog, connection.id, connection.db_type, addLog, fetchTableData, getConnectionString, tableSchemas]);
+            // Add to Pending Changes
+            setPendingChanges((prev) => {
+                const tabChanges = prev[tabId] || [];
+                const existingIdx = tabChanges.findIndex(
+                    (c) => c.type === 'UPDATE' && c.rowIndex === rowIndex && c.column === column
+                );
+                const newChanges = [...tabChanges];
+
+                if (String(oldValue) === String(value)) {
+                    if (existingIdx !== -1) {
+                        newChanges.splice(existingIdx, 1);
+                    }
+                    return { ...prev, [tabId]: newChanges };
+                }
+
+                if (existingIdx !== -1) {
+                    const existingChange = newChanges[existingIdx];
+                    if (existingChange.type === 'UPDATE') {
+                        newChanges[existingIdx] = {
+                            ...existingChange,
+                            newValue: value,
+                            updates,
+                            identifier,
+                        };
+                    }
+                } else {
+                    newChanges.push({
+                        type: 'UPDATE',
+                        tableName: activeTab.title,
+                        rowIndex,
+                        rowData: row,
+                        column,
+                        oldValue,
+                        newValue: value,
+                        generatedSql: displaySql, // Backward compat for UI display if needed
+                        identifier,
+                        updates,
+                    });
+                }
+                return { ...prev, [tabId]: newChanges };
+            });
+        },
+        [
+            activeTab,
+            results,
+            pendingChanges,
+            setPendingChanges,
+            enableChangeLog,
+            addLog,
+            fetchTableData,
+            getConnectionString,
+            tableSchemas,
+        ]
+    );
+
+    const handleRowDelete = useCallback(
+        async (rowIndex: number) => {
+            if (!activeTab || activeTab.type !== 'table') return;
+            const existRows = results[activeTab.id]?.data?.rows?.length || 0;
+
+            // Check if this is an INSERT (virtual) row
+            if (rowIndex >= existRows) {
+                const insertRowOffset = rowIndex - existRows;
+                setPendingChanges((prev) => {
+                    const tabChanges = [...(prev[activeTab.id] || [])];
+                    const insertChanges = tabChanges.filter((c) => c.type === 'INSERT');
+                    if (insertRowOffset < insertChanges.length) {
+                        const insertToRemove = insertChanges[insertRowOffset];
+                        return {
+                            ...prev,
+                            [activeTab.id]: tabChanges.filter((c) => c !== insertToRemove),
+                        };
+                    }
+                    return prev;
+                });
+                setSelectedIndices((prev) => {
+                    const newSet = new Set(prev);
+                    newSet.delete(rowIndex);
+                    return newSet;
+                });
+                return;
+            }
+
+            // Existing row - DELETE logic
+            const displayRows = [...(results[activeTab.id]?.data?.rows || [])];
+            const rowData = displayRows[rowIndex];
+
+            if (rowData) {
+                const data = results[activeTab.id]?.data;
+                if (!data) return;
+                const schema = tableSchemas[activeTab.title] || [];
+                const identifier = getRowIdentifier(rowData, data.columns, schema);
+                const displaySql = `DELETE...`;
+
+                if (!enableChangeLog) {
+                    // Execute Immediately
+                    if (confirm(`Are you sure you want to delete this row directly from ${activeTab.title}?`)) {
+                        try {
+                            const connectionString = await getConnectionString();
+                            await api.deleteRecord(connectionString, activeTab.title, identifier);
+                            addLog(displaySql, 'Success', activeTab.title, undefined, 1);
+                            await fetchTableData(activeTab.id, activeTab.title);
+                            setSelectedIndices((prev) => {
+                                const newSet = new Set(prev);
+                                newSet.delete(rowIndex);
+                                return newSet;
+                            });
+                        } catch (e) {
+                            const errorMsg = String(e);
+                            console.error('Immediate delete failed:', e);
+                            addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
+                            alert(`Delete failed: ${errorMsg}`);
+                        }
+                    }
+                    return;
+                }
+
+                const newChange: PendingChange = {
+                    type: 'DELETE',
+                    tableName: activeTab.title,
+                    rowIndex,
+                    rowData,
+                    generatedSql: displaySql,
+                    identifier,
+                };
+                setPendingChanges((prev) => ({
+                    ...prev,
+                    [activeTab.id]: [...(prev[activeTab.id] || []), newChange],
+                }));
+            }
+        },
+        [
+            activeTab,
+            results,
+            setPendingChanges,
+            setSelectedIndices,
+            enableChangeLog,
+            addLog,
+            fetchTableData,
+            getConnectionString,
+            tableSchemas,
+        ]
+    );
 
     const handleDeleteRows = useCallback(async () => {
         if (!activeTab || activeTab.type !== 'table' || !results[activeTab.id]?.data) return;
@@ -291,14 +321,14 @@ export const useTableActions = ({
         const insertIndicesToRemove: number[] = [];
         const batchDeletes: BatchChange[] = [];
 
-        selectedIndices.forEach(idx => {
+        selectedIndices.forEach((idx) => {
             if (idx >= existingRowsCount) {
                 insertIndicesToRemove.push(idx);
                 return;
             }
 
             const row = currentData.rows[idx];
-            const existing = pendingChanges[activeTab.id]?.find(c => c.type === 'DELETE' && c.rowIndex === idx);
+            const existing = pendingChanges[activeTab.id]?.find((c) => c.type === 'DELETE' && c.rowIndex === idx);
             if (!existing && row) {
                 const identifier = getRowIdentifier(row, cols, schema);
 
@@ -306,7 +336,7 @@ export const useTableActions = ({
                     batchDeletes.push({
                         operation: 'DELETE',
                         table_name: activeTab.title,
-                        identifier
+                        identifier,
                     });
                 } else {
                     newChanges.push({
@@ -315,14 +345,16 @@ export const useTableActions = ({
                         rowIndex: idx,
                         rowData: row,
                         generatedSql: 'DELETE...',
-                        identifier
+                        identifier,
                     });
                 }
             }
         });
 
         if (!enableChangeLog && batchDeletes.length > 0) {
-            if (confirm(`Are you sure you want to delete ${batchDeletes.length} rows directly from ${activeTab.title}?`)) {
+            if (
+                confirm(`Are you sure you want to delete ${batchDeletes.length} rows directly from ${activeTab.title}?`)
+            ) {
                 try {
                     const connectionString = await getConnectionString();
                     const affected = await api.applyBatchChanges(connectionString, batchDeletes);
@@ -332,26 +364,26 @@ export const useTableActions = ({
                 } catch (e) {
                     const errorMsg = String(e);
                     addLog('Batch Delete Failed', 'Error', activeTab.title, errorMsg, 0);
-                    console.error("Immediate delete error:", e);
+                    console.error('Immediate delete error:', e);
                 }
             }
         }
 
         // Always handle insert removals locally
         if (insertIndicesToRemove.length > 0) {
-            setPendingChanges(prev => {
+            setPendingChanges((prev) => {
                 let tabChanges = [...(prev[activeTab.id] || [])];
-                const insertChanges = tabChanges.filter(c => c.type === 'INSERT');
-                const insertOffsetsToRemove = insertIndicesToRemove.map(idx => idx - existingRowsCount);
+                const insertChanges = tabChanges.filter((c) => c.type === 'INSERT');
+                const insertOffsetsToRemove = insertIndicesToRemove.map((idx) => idx - existingRowsCount);
                 const insertsToRemove = insertOffsetsToRemove
-                    .filter(offset => offset >= 0 && offset < insertChanges.length)
-                    .map(offset => insertChanges[offset]);
-                tabChanges = tabChanges.filter(c => !insertsToRemove.includes(c));
+                    .filter((offset) => offset >= 0 && offset < insertChanges.length)
+                    .map((offset) => insertChanges[offset]);
+                tabChanges = tabChanges.filter((change) => !insertsToRemove.some((insert) => insert === change));
 
                 // Add new delete changes if log enabled
                 return {
                     ...prev,
-                    [activeTab.id]: [...tabChanges, ...newChanges]
+                    [activeTab.id]: [...tabChanges, ...newChanges],
                 };
             });
             if (enableChangeLog) {
@@ -360,19 +392,30 @@ export const useTableActions = ({
                 if (batchDeletes.length === 0) setSelectedIndices(new Set());
             }
         } else if (enableChangeLog && newChanges.length > 0) {
-            setPendingChanges(prev => ({
+            setPendingChanges((prev) => ({
                 ...prev,
-                [activeTab.id]: [...(prev[activeTab.id] || []), ...newChanges]
+                [activeTab.id]: [...(prev[activeTab.id] || []), ...newChanges],
             }));
             setSelectedIndices(new Set());
         }
-
-    }, [activeTab, results, connection.id, connection.db_type, selectedIndices, pendingChanges, setPendingChanges, setSelectedIndices, enableChangeLog, addLog, fetchTableData, getConnectionString, tableSchemas]);
+    }, [
+        activeTab,
+        results,
+        selectedIndices,
+        pendingChanges,
+        setPendingChanges,
+        setSelectedIndices,
+        enableChangeLog,
+        addLog,
+        fetchTableData,
+        getConnectionString,
+        tableSchemas,
+    ]);
 
     return {
         handleInsertRow,
         handleCellEdit,
         handleRowDelete,
-        handleDeleteRows
+        handleDeleteRows,
     };
 };

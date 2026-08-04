@@ -1,12 +1,12 @@
 /**
  * Window Management Utilities
- * 
+ *
  * Handles creation and management of Tauri windows for connections,
  * credential prompts, errors, and vault views.
  */
 
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { invoke } from '@tauri-apps/api/core';
+import * as api from '../api';
 
 export const openConnectionWindow = async (connectionId?: number) => {
     const label = connectionId ? `connection-${connectionId}` : 'connection-new';
@@ -24,12 +24,12 @@ export const openConnectionWindow = async (connectionId?: number) => {
         width: 800,
         height: 700,
         resizable: true,
-        center: true
+        center: true,
     });
 
     webview.once('tauri://created', function () {});
     webview.once('tauri://error', function (e) {
-        console.error("Error creating window", e);
+        console.error('Error creating window', e);
     });
 };
 
@@ -47,12 +47,12 @@ export const openVaultWindow = async () => {
         width: 800,
         height: 600,
         resizable: true,
-        center: true
+        center: true,
     });
 };
 
 export const openErrorWindow = async (title: string, message: string) => {
-    await invoke('open_error_window', { title, message });
+    await api.openErrorWindow(title, message);
 };
 
 export const openCredentialPromptWindow = async (connectionId: number, name: string) => {
@@ -69,6 +69,6 @@ export const openCredentialPromptWindow = async (connectionId: number, name: str
         width: 400,
         height: 500,
         resizable: false,
-        center: true
+        center: true,
     });
 };

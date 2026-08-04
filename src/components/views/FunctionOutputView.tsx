@@ -1,6 +1,6 @@
 import React from 'react';
 import { DataGrid } from '../datagrid/DataGrid';
-import { TableDataState } from '../../types/index';
+import { type TableDataState } from '../../types/index';
 
 interface FunctionOutputViewProps {
     tabId: string;
@@ -15,7 +15,7 @@ export const FunctionOutputView: React.FC<FunctionOutputViewProps> = ({
     results,
     selectedIndices,
     setSelectedIndices,
-    onSort
+    onSort,
 }) => {
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>

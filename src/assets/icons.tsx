@@ -1,20 +1,8 @@
-import {
-    PiPulse,
-    PiFunctionBold
-} from 'react-icons/pi';
-import {
-    TbLayoutSidebarLeftExpand,
-    TbLayoutSidebarLeftCollapse
-} from 'react-icons/tb';
-import {
-    IoSearchOutline
-} from 'react-icons/io5';
-import {
-    CiViewTable
-} from 'react-icons/ci';
-import {
-    LuRefreshCcw
-} from 'react-icons/lu';
+import { PiPulse, PiFunctionBold } from 'react-icons/pi';
+import { TbLayoutSidebarLeftExpand, TbLayoutSidebarLeftCollapse } from 'react-icons/tb';
+import { IoSearchOutline } from 'react-icons/io5';
+import { CiViewTable } from 'react-icons/ci';
+import { LuRefreshCcw } from 'react-icons/lu';
 import {
     RiAlertLine,
     RiErrorWarningLine,
@@ -56,7 +44,7 @@ import {
     RiGitMergeLine,
     RiCloseLine,
     RiZoomInLine,
-    RiZoomOutLine
+    RiZoomOutLine,
 } from 'react-icons/ri';
 import { FaCode, FaRegFolder } from 'react-icons/fa';
 
@@ -112,7 +100,7 @@ export const Icons = {
     X: RiCloseLine,
     ZoomIn: RiZoomInLine,
     ZoomOut: RiZoomOutLine,
-    Schema: (props: any) => (
+    Schema: (props: SVGProps<SVGSVGElement> & { size?: number }) => (
         <svg
             {...props}
             width={props.size || 24}
@@ -133,7 +121,8 @@ export const Icons = {
             <rect x="14" y="16" width="7" height="5" rx="1" />
         </svg>
     ),
-    MathFunction: PiFunctionBold
+    MathFunction: PiFunctionBold,
 };
 
 export type IconName = keyof typeof Icons;
+import { type SVGProps } from 'react';

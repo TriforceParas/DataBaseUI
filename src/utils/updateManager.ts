@@ -1,62 +1,65 @@
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { emit } from '@tauri-apps/api/event';
-import { check, Update } from '@tauri-apps/plugin-updater';
+import { check } from '@tauri-apps/plugin-updater';
 
-// Store the update globally so the notification window can access it
-let pendingUpdate: Update | null = null;
+export type AvailableUpdate = {
+    currentVersion: string;
+    version: string;
+};
 
-export const getPendingUpdate = () => pendingUpdate;
-export const clearPendingUpdate = () => { pendingUpdate = null; };
+let activeCheck: Promise<AvailableUpdate | null> | null = null;
 
-export const checkForUpdates = async (): Promise<Update | null> => {
-    console.log("Checking for updates...");
+/**
+ * Checks signed GitHub Releases metadata and opens the isolated update window.
+ * Concurrent callers share one request so React StrictMode cannot duplicate it.
+ */
+export const checkForUpdates = async (): Promise<AvailableUpdate | null> => {
+    if (activeCheck) return activeCheck;
 
-    try {
-        const update = await check();
+    activeCheck = (async () => {
+        try {
+            const update = await check({ timeout: 10_000 });
+            if (!update) return null;
 
-        if (update) {
-            console.log(`Update available: ${update.version}`);
-            pendingUpdate = update;
+            try {
+                const available = {
+                    currentVersion: update.currentVersion,
+                    version: update.version,
+                };
+                const label = 'update-notification';
+                const existing = await WebviewWindow.getByLabel(label);
+                if (existing) {
+                    await existing.show();
+                    await existing.setFocus();
+                    return available;
+                }
 
-            // Open notification window
-            const label = 'update-notification';
-            let updateWindow = await WebviewWindow.getByLabel(label);
-
-            const currentVersion = update.currentVersion;
-            const newVersion = update.version;
-
-            if (updateWindow) {
-                await updateWindow.show();
-                await updateWindow.setFocus();
-            } else {
-                updateWindow = new WebviewWindow(label, {
-                    url: `index.html?window=update-notification&current=${encodeURIComponent(currentVersion)}&new=${encodeURIComponent(newVersion)}`,
-                    title: 'Update Available',
+                const updateWindow = new WebviewWindow(label, {
+                    url: `index.html?window=update-notification&current=${encodeURIComponent(update.currentVersion)}&new=${encodeURIComponent(update.version)}`,
+                    title: 'Signed Update Available',
                     width: 800,
-                    height: 200,
+                    height: 220,
+                    minWidth: 640,
+                    minHeight: 220,
                     resizable: false,
                     alwaysOnTop: true,
                     skipTaskbar: true,
-                    center: true
+                    center: true,
                 });
+                updateWindow.once('tauri://error', (error) => {
+                    console.error('Unable to open the update window', error);
+                });
+                return available;
+            } finally {
+                await update.close().catch(() => undefined);
             }
-
-            // Emit version info to the window
-            setTimeout(async () => {
-                await emit('update-available', {
-                    current: currentVersion,
-                    new: newVersion,
-                    body: update.body
-                });
-            }, 1000);
-
-            return update;
-        } else {
-            console.log("No updates available.");
+        } catch (error) {
+            // Startup must remain usable when offline or when GitHub is unavailable.
+            console.warn('Signed update check was unavailable', error);
             return null;
+        } finally {
+            activeCheck = null;
         }
-    } catch (e) {
-        console.error("Failed to check for updates:", e);
-        return null;
-    }
+    })();
+
+    return activeCheck;
 };

@@ -7,13 +7,15 @@ interface ChangelogSidebarProps {
     isOpen: boolean;
     onClose: () => void;
     changes: Record<string, PendingChange[]>; // Keyed by Tab ID
-    tabs: { id: string; title: string, type: string }[];
+    tabs: { id: string; title: string; type: string }[];
     onConfirm: () => void;
     onDiscard: () => void;
     onConfirmSelected: (selected: { tabId: string; indices: number[] }[]) => void;
     onDiscardSelected: (selected: { tabId: string; indices: number[] }[]) => void;
     onRevert: (tabId: string, idx: number) => void;
     onNavigate: (tabId: string, rowIndex: number) => void;
+    activeOperationId: string | null;
+    onCancelOperation: () => Promise<void>;
 }
 
 export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
@@ -26,7 +28,9 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
     onConfirmSelected,
     onDiscardSelected,
     onRevert,
-    onNavigate
+    onNavigate,
+    activeOperationId,
+    onCancelOperation,
 }) => {
     const [viewMode, setViewMode] = useState<'visual' | 'sql'>('visual');
     // Track selected changes as "tabId:index" strings
@@ -40,7 +44,7 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
     // Parse selected changes into structured format
     const getSelectedStructured = useMemo(() => {
         const result: Record<string, number[]> = {};
-        selectedChanges.forEach(key => {
+        selectedChanges.forEach((key) => {
             const [tabId, idxStr] = key.split(':');
             const idx = parseInt(idxStr, 10);
             if (!result[tabId]) result[tabId] = [];
@@ -54,7 +58,7 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
     // Toggle selection for a single change
     const toggleSelection = (tabId: string, idx: number) => {
         const key = getChangeKey(tabId, idx);
-        setSelectedChanges(prev => {
+        setSelectedChanges((prev) => {
             const newSet = new Set(prev);
             if (newSet.has(key)) {
                 newSet.delete(key);
@@ -102,29 +106,33 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
     }, [changes]);
 
     return (
-        <div style={{
-            // Removed fixed positioning for layout shift
-            width: isOpen ? '400px' : '0',
-            height: '100%',
-            backgroundColor: 'var(--bg-secondary)',
-            borderLeft: isOpen ? '1px solid var(--border-color)' : 'none',
-            display: 'flex',
-            flexDirection: 'column',
-            zIndex: 100,
-            boxShadow: isOpen ? '-4px 0 15px rgba(0,0,0,0.1)' : 'none',
-            transition: 'width 0.3s ease',
-            overflow: 'hidden',
-            whiteSpace: 'nowrap',
-            flexShrink: 0
-        }}>
-            {/* Tabs / Toggle (Replaces Header) */}
-            <div style={{
-                padding: '0 1rem',
-                borderBottom: '1px solid var(--border-color)',
-                height: '40px',
+        <div
+            style={{
+                // Removed fixed positioning for layout shift
+                width: isOpen ? '400px' : '0',
+                height: '100%',
+                backgroundColor: 'var(--bg-secondary)',
+                borderLeft: isOpen ? '1px solid var(--border-color)' : 'none',
                 display: 'flex',
-                alignItems: 'center'
-            }}>
+                flexDirection: 'column',
+                zIndex: 100,
+                boxShadow: isOpen ? '-4px 0 15px rgba(0,0,0,0.1)' : 'none',
+                transition: 'width 0.3s ease',
+                overflow: 'hidden',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+            }}
+        >
+            {/* Tabs / Toggle (Replaces Header) */}
+            <div
+                style={{
+                    padding: '0 1rem',
+                    borderBottom: '1px solid var(--border-color)',
+                    height: '40px',
+                    display: 'flex',
+                    alignItems: 'center',
+                }}
+            >
                 <div className={styles.filterToggle} style={{ width: 'fit-content' }}>
                     <button
                         className={viewMode === 'visual' ? styles.filterBtnActive : styles.filterBtn}
@@ -143,7 +151,16 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
 
             <div style={{ flex: 1, overflowY: 'auto', padding: '1rem', backgroundColor: 'var(--bg-primary)' }}>
                 {totalChanges === 0 ? (
-                    <div style={{ textAlign: 'center', color: 'var(--text-secondary)', marginTop: '2rem', fontStyle: 'italic', fontSize: '0.9rem', userSelect: 'none' }}>
+                    <div
+                        style={{
+                            textAlign: 'center',
+                            color: 'var(--text-secondary)',
+                            marginTop: '2rem',
+                            fontStyle: 'italic',
+                            fontSize: '0.9rem',
+                            userSelect: 'none',
+                        }}
+                    >
                         No pending changes
                     </div>
                 ) : viewMode === 'visual' ? (
@@ -151,7 +168,8 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                         if (tabChanges.length === 0) return null;
 
                         // FIX: Use tableName from the changes themselves if available, fallback to tab title
-                        const tableName = tabChanges[0]?.tableName || tabs.find(t => t.id === tabId)?.title || 'Unknown Table';
+                        const tableName =
+                            tabChanges[0]?.tableName || tabs.find((t) => t.id === tabId)?.title || 'Unknown Table';
 
                         return (
                             <div key={tabId}>
@@ -190,7 +208,8 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                     };
 
                                     return (
-                                        <div key={idx}
+                                        <div
+                                            key={idx}
                                             onClick={() => !isSchemaChange && onNavigate(tabId, change.rowIndex)}
                                             style={{
                                                 backgroundColor: 'var(--bg-secondary)',
@@ -200,16 +219,32 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                 border: '1px solid var(--border-color)',
                                                 cursor: isSchemaChange ? 'default' : 'pointer',
                                                 transition: 'background-color 0.2s',
-                                                userSelect: 'none'
+                                                userSelect: 'none',
                                             }}
-                                            onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)'}
-                                            onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--bg-secondary)'}
+                                            onMouseEnter={(e) =>
+                                                (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')
+                                            }
+                                            onMouseLeave={(e) =>
+                                                (e.currentTarget.style.backgroundColor = 'var(--bg-secondary)')
+                                            }
                                         >
-                                            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.8rem', justifyContent: 'space-between' }}>
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    marginBottom: '0.5rem',
+                                                    color: 'var(--text-secondary)',
+                                                    fontSize: '0.8rem',
+                                                    justifyContent: 'space-between',
+                                                }}
+                                            >
                                                 <div style={{ display: 'flex', alignItems: 'center' }}>
                                                     {/* Checkbox for selection */}
                                                     <button
-                                                        onClick={(e) => { e.stopPropagation(); toggleSelection(tabId, idx); }}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            toggleSelection(tabId, idx);
+                                                        }}
                                                         style={{
                                                             background: 'none',
                                                             border: 'none',
@@ -218,9 +253,15 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                             marginRight: '0.5rem',
                                                             display: 'flex',
                                                             alignItems: 'center',
-                                                            color: selectedChanges.has(getChangeKey(tabId, idx)) ? 'var(--accent-color)' : 'var(--text-secondary)'
+                                                            color: selectedChanges.has(getChangeKey(tabId, idx))
+                                                                ? 'var(--accent-color)'
+                                                                : 'var(--text-secondary)',
                                                         }}
-                                                        title={selectedChanges.has(getChangeKey(tabId, idx)) ? 'Deselect' : 'Select'}
+                                                        title={
+                                                            selectedChanges.has(getChangeKey(tabId, idx))
+                                                                ? 'Deselect'
+                                                                : 'Select'
+                                                        }
                                                     >
                                                         {selectedChanges.has(getChangeKey(tabId, idx)) ? (
                                                             <RiCheckboxLine size={16} />
@@ -228,15 +269,21 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                             <RiCheckboxBlankLine size={16} />
                                                         )}
                                                     </button>
-                                                    <span style={{
-                                                        backgroundColor: getBgColor(),
-                                                        color: getColor(),
-                                                        borderRadius: '3px',
-                                                        width: isSchemaChange ? 22 : 18, height: 18,
-                                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                        fontWeight: 700, marginRight: '0.5rem',
-                                                        fontSize: '0.65rem'
-                                                    }}>
+                                                    <span
+                                                        style={{
+                                                            backgroundColor: getBgColor(),
+                                                            color: getColor(),
+                                                            borderRadius: '3px',
+                                                            width: isSchemaChange ? 22 : 18,
+                                                            height: 18,
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            justifyContent: 'center',
+                                                            fontWeight: 700,
+                                                            marginRight: '0.5rem',
+                                                            fontSize: '0.65rem',
+                                                        }}
+                                                    >
                                                         {getBadge()}
                                                     </span>
                                                     <span style={{ fontFamily: 'monospace', fontWeight: 500 }}>
@@ -252,7 +299,13 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                                 Row {change.rowIndex + 1}
                                                             </span>
                                                             {change.column && (
-                                                                <span style={{ marginLeft: '0.5rem', opacity: 0.7, fontStyle: 'italic' }}>
+                                                                <span
+                                                                    style={{
+                                                                        marginLeft: '0.5rem',
+                                                                        opacity: 0.7,
+                                                                        fontStyle: 'italic',
+                                                                    }}
+                                                                >
                                                                     ({change.column})
                                                                 </span>
                                                             )}
@@ -260,8 +313,17 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                     )}
                                                 </div>
                                                 <button
-                                                    onClick={(e) => { e.stopPropagation(); onRevert(tabId, idx); }}
-                                                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', opacity: 0.6 }}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onRevert(tabId, idx);
+                                                    }}
+                                                    style={{
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        color: 'var(--text-secondary)',
+                                                        cursor: 'pointer',
+                                                        opacity: 0.6,
+                                                    }}
                                                     title="Undo"
                                                 >
                                                     <RiArrowGoBackLine size={14} />
@@ -270,51 +332,127 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
 
                                             <div style={{ fontSize: '0.85rem' }}>
                                                 {isInsert ? (
-                                                    <div style={{
-                                                        color: '#34d399',
-                                                        fontFamily: 'monospace',
-                                                        display: 'flex',
-                                                        alignItems: 'center'
-                                                    }}>
-                                                        <span style={{ marginRight: '0.5rem', opacity: 0.6, width: '10px', display: 'inline-block' }}>+</span>
-                                                        <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>New Row</span>
+                                                    <div
+                                                        style={{
+                                                            color: '#34d399',
+                                                            fontFamily: 'monospace',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                        }}
+                                                    >
+                                                        <span
+                                                            style={{
+                                                                marginRight: '0.5rem',
+                                                                opacity: 0.6,
+                                                                width: '10px',
+                                                                display: 'inline-block',
+                                                            }}
+                                                        >
+                                                            +
+                                                        </span>
+                                                        <span
+                                                            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
+                                                        >
+                                                            New Row
+                                                        </span>
                                                     </div>
                                                 ) : isUpdate ? (
                                                     <>
-                                                        <div style={{
+                                                        <div
+                                                            style={{
+                                                                color: '#ff6b6b',
+                                                                marginBottom: '4px',
+                                                                fontFamily: 'monospace',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                            }}
+                                                        >
+                                                            <span
+                                                                style={{
+                                                                    marginRight: '0.5rem',
+                                                                    opacity: 0.6,
+                                                                    width: '10px',
+                                                                    display: 'inline-block',
+                                                                }}
+                                                            >
+                                                                -
+                                                            </span>
+                                                            <span
+                                                                style={{
+                                                                    whiteSpace: 'pre-wrap',
+                                                                    wordBreak: 'break-all',
+                                                                }}
+                                                            >
+                                                                {String(change.oldValue)}
+                                                            </span>
+                                                        </div>
+                                                        <div
+                                                            style={{
+                                                                color: '#34d399',
+                                                                fontFamily: 'monospace',
+                                                                display: 'flex',
+                                                                alignItems: 'center',
+                                                            }}
+                                                        >
+                                                            <span
+                                                                style={{
+                                                                    marginRight: '0.5rem',
+                                                                    opacity: 0.6,
+                                                                    width: '10px',
+                                                                    display: 'inline-block',
+                                                                }}
+                                                            >
+                                                                +
+                                                            </span>
+                                                            <span
+                                                                style={{
+                                                                    whiteSpace: 'pre-wrap',
+                                                                    wordBreak: 'break-all',
+                                                                }}
+                                                            >
+                                                                {String(change.newValue)}
+                                                            </span>
+                                                        </div>
+                                                    </>
+                                                ) : change.type === 'DELETE' ? (
+                                                    <div
+                                                        style={{
                                                             color: '#ff6b6b',
                                                             marginBottom: '4px',
                                                             fontFamily: 'monospace',
                                                             display: 'flex',
-                                                            alignItems: 'center'
-                                                        }}>
-                                                            <span style={{ marginRight: '0.5rem', opacity: 0.6, width: '10px', display: 'inline-block' }}>-</span>
-                                                            <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{String(change.oldValue)}</span>
-                                                        </div>
-                                                        <div style={{
-                                                            color: '#34d399',
-                                                            fontFamily: 'monospace',
-                                                            display: 'flex',
-                                                            alignItems: 'center'
-                                                        }}>
-                                                            <span style={{ marginRight: '0.5rem', opacity: 0.6, width: '10px', display: 'inline-block' }}>+</span>
-                                                            <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{String(change.newValue)}</span>
-                                                        </div>
-                                                    </>
-                                                ) : change.type === 'DELETE' ? (
-                                                    <div style={{
-                                                        color: '#ff6b6b',
-                                                        marginBottom: '4px',
-                                                        fontFamily: 'monospace',
-                                                        display: 'flex',
-                                                        alignItems: 'center'
-                                                    }}>
-                                                        <span style={{ marginRight: '0.5rem', opacity: 0.6, width: '10px', display: 'inline-block' }}>-</span>
-                                                        <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>Deleted Row</span>
+                                                            alignItems: 'center',
+                                                        }}
+                                                    >
+                                                        <span
+                                                            style={{
+                                                                marginRight: '0.5rem',
+                                                                opacity: 0.6,
+                                                                width: '10px',
+                                                                display: 'inline-block',
+                                                            }}
+                                                        >
+                                                            -
+                                                        </span>
+                                                        <span
+                                                            style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
+                                                        >
+                                                            Deleted Row
+                                                        </span>
                                                     </div>
                                                 ) : (
-                                                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.75rem', fontStyle: 'italic' }}>
-                                                        {change.type === 'ADD_COLUMN' ? 'New Column' : change.type === 'DROP_COLUMN' ? 'Drop Column' : change.type}
+                                                    <div
+                                                        style={{
+                                                            color: 'var(--text-secondary)',
+                                                            fontSize: '0.75rem',
+                                                            fontStyle: 'italic',
+                                                        }}
+                                                    >
+                                                        {change.type === 'ADD_COLUMN'
+                                                            ? 'New Column'
+                                                            : change.type === 'DROP_COLUMN'
+                                                              ? 'Drop Column'
+                                                              : change.type}
                                                     </div>
                                                 )}
                                             </div>
@@ -325,34 +463,68 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                         );
                     })
                 ) : (
-                    <div style={{ padding: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.85rem', fontFamily: 'monospace' }}>
-                        <div style={{ color: 'var(--accent-color)', marginBottom: '1rem', fontStyle: 'italic' }}>-- Generated SQL Preview</div>
-                        {Object.entries(changes).flatMap(([_, list]) => list.map(c => c.generatedSql || '-- No SQL generated')).map((sql, i) => (
-                            <div key={i} style={{ marginBottom: '0.75rem', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{sql}</div>
-                        ))}
+                    <div
+                        style={{
+                            padding: '0.5rem',
+                            color: 'var(--text-secondary)',
+                            fontSize: '0.85rem',
+                            fontFamily: 'monospace',
+                        }}
+                    >
+                        <div style={{ color: 'var(--accent-color)', marginBottom: '1rem', fontStyle: 'italic' }}>
+                            -- Generated SQL Preview
+                        </div>
+                        {Object.entries(changes)
+                            .flatMap(([_, list]) => list.map((c) => c.generatedSql || '-- No SQL generated'))
+                            .map((sql, i) => (
+                                <div
+                                    key={i}
+                                    style={{ marginBottom: '0.75rem', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}
+                                >
+                                    {sql}
+                                </div>
+                            ))}
                     </div>
                 )}
             </div>
 
-            <div style={{ padding: '0.75rem', borderTop: '1px solid var(--border-color)', backgroundColor: 'var(--bg-secondary)', display: 'flex', gap: '0.5rem' }}>
+            <div
+                style={{
+                    padding: '0.75rem',
+                    borderTop: '1px solid var(--border-color)',
+                    backgroundColor: 'var(--bg-secondary)',
+                    display: 'flex',
+                    gap: '0.5rem',
+                }}
+            >
+                {activeOperationId && (
+                    <button
+                        className={styles.secondaryBtn}
+                        style={{ flex: 1, justifyContent: 'center', color: '#f59e0b' }}
+                        onClick={() => void onCancelOperation()}
+                    >
+                        Cancel active operation
+                    </button>
+                )}
                 <button
                     className={styles.secondaryBtn}
                     style={{ flex: 1, justifyContent: 'center', color: '#ff4d4d', borderColor: 'var(--border-color)' }}
                     onClick={handleDiscard}
-                    disabled={totalChanges === 0}
+                    disabled={totalChanges === 0 || Boolean(activeOperationId)}
                 >
-                    <RiDeleteBinLine size={14} style={{ marginRight: 6 }} /> {hasSelection ? `Discard (${selectedChanges.size})` : 'Discard'}
+                    <RiDeleteBinLine size={14} style={{ marginRight: 6 }} />{' '}
+                    {hasSelection ? `Discard (${selectedChanges.size})` : 'Discard'}
                 </button>
                 <button
                     className={styles.primaryBtn}
                     style={{ flex: 1, justifyContent: 'center' }}
                     onClick={handleConfirm}
-                    disabled={totalChanges === 0}
+                    disabled={totalChanges === 0 || Boolean(activeOperationId)}
                 >
-                    <RiCheckLine size={14} style={{ marginRight: 6 }} /> {hasSelection ? `Confirm (${selectedChanges.size})` : 'Confirm'}
+                    <RiCheckLine size={14} style={{ marginRight: 6 }} />{' '}
+                    {hasSelection ? `Confirm (${selectedChanges.size})` : 'Confirm'}
                 </button>
             </div>
         </div>
     );
 };
-

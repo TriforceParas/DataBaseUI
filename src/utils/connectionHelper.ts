@@ -1,15 +1,12 @@
-import { invoke } from '@tauri-apps/api/core';
-import { Connection } from '../types';
+import { type Connection } from '../types';
+import * as api from '../api';
 
 /**
  * Get the connection string for a connection by ID.
  * Returns an opaque backend session ID. Credentials never enter JavaScript.
  */
 export async function getConnectionString(connectionId: number, databaseName?: string): Promise<string> {
-    return await invoke<string>('get_connection_string', {
-        connectionId,
-        databaseName
-    });
+    return await api.getConnectionString(connectionId, databaseName);
 }
 
 /**

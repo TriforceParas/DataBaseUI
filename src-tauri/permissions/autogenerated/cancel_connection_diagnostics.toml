@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-cancel-connection-diagnostics"
+description = "Enables the cancel_connection_diagnostics command without any pre-configured scope."
+commands.allow = ["cancel_connection_diagnostics"]
+
+[[permission]]
+identifier = "deny-cancel-connection-diagnostics"
+description = "Denies the cancel_connection_diagnostics command without any pre-configured scope."
+commands.deny = ["cancel_connection_diagnostics"]

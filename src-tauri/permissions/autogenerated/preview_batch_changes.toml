@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-batch-changes"
+description = "Enables the preview_batch_changes command without any pre-configured scope."
+commands.allow = ["preview_batch_changes"]
+
+[[permission]]
+identifier = "deny-preview-batch-changes"
+description = "Denies the preview_batch_changes command without any pre-configured scope."
+commands.deny = ["preview_batch_changes"]

@@ -1,13 +1,13 @@
 import React from 'react';
 import { Icons } from '../../assets/icons';
 import styles from '../../styles/MainLayout.module.css';
-import { PendingChange } from '../../types/index';
+import { type PendingChange } from '../../types/index';
 
 interface GridCellProps {
     rowIndex: number;
     colIndex: number;
     columnName: string;
-    value: any;
+    value: string;
 
     // State
     isSelected: boolean;
@@ -30,14 +30,26 @@ interface GridCellProps {
 
 export const GridCell: React.FC<GridCellProps> = ({
     value,
-    isSelected, isEditing, isActive, pendingUpdate,
-    onMouseDown, onMouseEnter, onDoubleClick, onContextMenu,
-    editValue, setEditValue, onSaveEdit, onCancelEdit
+    isSelected,
+    isEditing,
+    isActive,
+    pendingUpdate,
+    onMouseDown,
+    onMouseEnter,
+    onDoubleClick,
+    onContextMenu,
+    editValue,
+    setEditValue,
+    onSaveEdit,
+    onCancelEdit,
 }) => {
-
     const displayValue = pendingUpdate ? pendingUpdate.newValue : value;
-    const content = displayValue === null || displayValue === undefined ? 'NULL' :
-        typeof displayValue === 'object' ? JSON.stringify(displayValue) : String(displayValue);
+    const content =
+        displayValue === null || displayValue === undefined
+            ? 'NULL'
+            : typeof displayValue === 'object'
+              ? JSON.stringify(displayValue)
+              : String(displayValue);
 
     const handleInputKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === 'Enter') {
@@ -68,7 +80,7 @@ export const GridCell: React.FC<GridCellProps> = ({
                 fontStyle: displayValue === null ? 'italic' : 'normal',
                 backgroundColor: pendingUpdate ? 'rgba(255, 230, 0, 0.2)' : undefined,
                 position: 'relative',
-                cursor: 'cell'
+                cursor: 'cell',
             }}
             title={isEditing ? '' : content}
         >
@@ -76,11 +88,15 @@ export const GridCell: React.FC<GridCellProps> = ({
                 <>
                     <div className={styles.editGuide}>
                         <div>
-                            <span className={styles.keyBadge}><Icons.CornerDownLeft size={10} /></span>
+                            <span className={styles.keyBadge}>
+                                <Icons.CornerDownLeft size={10} />
+                            </span>
                             Confirm
                         </div>
                         <div>
-                            <span className={styles.keyBadge}><Icons.X size={10} /></span>
+                            <span className={styles.keyBadge}>
+                                <Icons.X size={10} />
+                            </span>
                             Cancel
                         </div>
                     </div>
@@ -99,7 +115,7 @@ export const GridCell: React.FC<GridCellProps> = ({
                             background: 'var(--bg-primary)',
                             color: 'var(--text-primary)',
                             fontFamily: 'inherit',
-                            fontSize: 'inherit'
+                            fontSize: 'inherit',
                         }}
                     />
                 </>

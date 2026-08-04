@@ -1,10 +1,12 @@
 /**
  * Database Model Types
- * 
+ *
  * Core domain models for connections, credentials, tags, and schema.
  */
 
 export type DbType = 'mysql' | 'postgres' | 'sqlite';
+export type ConnectionEnvironment = 'development' | 'test' | 'staging' | 'production';
+export type SshAuthMethod = 'key' | 'agent';
 
 export interface Connection {
     id: number;
@@ -15,12 +17,23 @@ export interface Connection {
     database_name?: string;
     credential_id?: string;
     ssl_mode?: string;
+    tls_certificate_id?: string;
     ssh_enabled?: boolean;
     ssh_host?: string;
     ssh_port?: number;
     ssh_username?: string;
     ssh_key_id?: string;
     ssh_host_key_policy?: 'strict' | 'accept-new';
+    ssh_auth_method: SshAuthMethod;
+    environment: ConnectionEnvironment;
+    read_only: boolean;
+    connect_timeout_seconds: number;
+    query_timeout_seconds: number;
+    query_row_limit: number;
+    query_result_limit_bytes: number;
+    idle_timeout_seconds: number;
+    ssh_timeout_seconds: number;
+    cloud_provider?: string;
 }
 
 export interface Credential {
@@ -33,7 +46,33 @@ export interface SshKey {
     id: string;
     name: string;
     public_key_fingerprint?: string;
+    is_encrypted: boolean;
     created_at: string;
+}
+
+export interface TlsCertificate {
+    id: string;
+    name: string;
+    has_ca_certificate: boolean;
+    has_client_certificate: boolean;
+    has_client_key: boolean;
+    created_at: string;
+}
+
+export interface DiagnosticStage {
+    stage: string;
+    status: 'passed' | 'failed' | 'warning' | 'pending' | 'cancelled';
+    message: string;
+    recovery: string;
+    duration_ms: number;
+}
+
+export interface SessionHealth {
+    healthy: boolean;
+    latency_ms?: number;
+    read_only: boolean;
+    environment: ConnectionEnvironment;
+    message: string;
 }
 
 export interface Tag {

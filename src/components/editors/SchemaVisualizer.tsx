@@ -9,19 +9,19 @@ import {
     MiniMap,
     useNodesState,
     useEdgesState,
-    Node,
-    Edge,
+    type Node,
+    type Edge,
     Handle,
     Position,
     MarkerType,
-    EdgeProps,
+    type EdgeProps,
     useInternalNode,
     useNodeId,
-    useUpdateNodeInternals
+    useUpdateNodeInternals,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
-import { ColumnSchema } from '../../types/index';
+import { type ColumnSchema } from '../../types/index';
 
 // ... (imports remain)
 import { RiKey2Line, RiLink, RiTableLine, RiArrowDownSLine, RiArrowUpSLine, RiDownloadLine } from 'react-icons/ri';
@@ -41,19 +41,15 @@ const getLayoutedElements = (nodes: Node[], edges: Edge[], direction = 'LR') => 
         ranksep: 145,
         edgesep: 24,
         marginx: 45,
-        marginy: 45
+        marginy: 45,
     });
 
     nodes.forEach((node) => {
         const columns = (node.data?.columns as ColumnSchema[] | undefined) ?? [];
-        const connectedColumns =
-            (node.data?.connectedColumns as string[] | undefined) ?? [];
-        const collapsedRows =
-            categorizeColumns(columns, false, connectedColumns).visibleColumns.length;
+        const connectedColumns = (node.data?.connectedColumns as string[] | undefined) ?? [];
+        const collapsedRows = categorizeColumns(columns, false, connectedColumns).visibleColumns.length;
         const nodeHeight =
-            TABLE_HEADER_HEIGHT +
-            (collapsedRows * TABLE_ROW_HEIGHT) +
-            (columns.length > collapsedRows ? 27 : 0);
+            TABLE_HEADER_HEIGHT + collapsedRows * TABLE_ROW_HEIGHT + (columns.length > collapsedRows ? 27 : 0);
         dagreGraph.setNode(node.id, {
             width: TABLE_NODE_WIDTH,
             height: Math.max(nodeHeight, 72),
@@ -89,20 +85,14 @@ interface SchemaVisualizerProps {
 }
 
 // Helper to categorize columns - collapsed by default (shows only PKs and FKs)
-const categorizeColumns = (
-    columns: ColumnSchema[],
-    expanded: boolean,
-    connectedColumns: string[] = [],
-) => {
+const categorizeColumns = (columns: ColumnSchema[], expanded: boolean, connectedColumns: string[] = []) => {
     const pks: ColumnSchema[] = [];
     const fks: ColumnSchema[] = [];
     const endpoints: ColumnSchema[] = [];
     const others: ColumnSchema[] = [];
-    const connectedColumnNames = new Set(
-        connectedColumns.map((column) => column.toLowerCase()),
-    );
+    const connectedColumnNames = new Set(connectedColumns.map((column) => column.toLowerCase()));
 
-    columns.forEach(col => {
+    columns.forEach((col) => {
         const isPK = col.is_primary_key;
         const isFK = !!col.foreign_key;
 
@@ -113,10 +103,8 @@ const categorizeColumns = (
     });
 
     return {
-        visibleColumns: expanded
-            ? [...pks, ...fks, ...endpoints, ...others]
-            : [...pks, ...fks, ...endpoints],
-        hiddenCount: expanded ? 0 : others.length
+        visibleColumns: expanded ? [...pks, ...fks, ...endpoints, ...others] : [...pks, ...fks, ...endpoints],
+        hiddenCount: expanded ? 0 : others.length,
     };
 };
 
@@ -137,10 +125,7 @@ const TableHandles = ({
             {columns.map((col, idx) => {
                 const isPK = col.is_primary_key;
                 const isFK = !!col.foreign_key;
-                const topOffset =
-                    TABLE_HEADER_HEIGHT +
-                    (idx * TABLE_ROW_HEIGHT) +
-                    (TABLE_ROW_HEIGHT / 2);
+                const topOffset = TABLE_HEADER_HEIGHT + idx * TABLE_ROW_HEIGHT + TABLE_ROW_HEIGHT / 2;
                 const sourceSides = sourceHandleSides[col.name] ?? (isFK ? ['right'] : []);
                 const targetSides = targetHandleSides[col.name] ?? ['left'];
 
@@ -159,7 +144,7 @@ const TableHandles = ({
                                     width: 8,
                                     height: 8,
                                     border: '1px solid var(--bg-secondary)',
-                                    opacity: isPK ? 1 : 0.3
+                                    opacity: isPK ? 1 : 0.3,
                                 }}
                             />
                         ))}
@@ -175,7 +160,7 @@ const TableHandles = ({
                                     background: '#3b82f6',
                                     width: 8,
                                     height: 8,
-                                    border: '1px solid var(--bg-secondary)'
+                                    border: '1px solid var(--bg-secondary)',
                                 }}
                             />
                         ))}
@@ -186,7 +171,7 @@ const TableHandles = ({
     );
 };
 
-const ColumnRow = ({ col, isLast }: { col: ColumnSchema, isLast: boolean }) => {
+const ColumnRow = ({ col, isLast }: { col: ColumnSchema; isLast: boolean }) => {
     const isPK = col.is_primary_key;
     const isFK = !!col.foreign_key;
 
@@ -202,15 +187,13 @@ const ColumnRow = ({ col, isLast }: { col: ColumnSchema, isLast: boolean }) => {
                 borderBottom: !isLast ? '1px solid var(--border-color)' : 'none',
                 background: isPK ? 'rgba(234, 179, 8, 0.15)' : isFK ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
                 height: '28px',
-                boxSizing: 'border-box'
+                boxSizing: 'border-box',
             }}
         >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                 {isPK && <RiKey2Line size={11} style={{ color: '#eab308' }} />}
                 {isFK && <RiLink size={11} style={{ color: '#3b82f6' }} />}
-                <span style={{ color: 'var(--text-primary)', fontWeight: isPK ? 600 : 400 }}>
-                    {col.name}
-                </span>
+                <span style={{ color: 'var(--text-primary)', fontWeight: isPK ? 600 : 400 }}>{col.name}</span>
             </div>
             <span style={{ color: 'var(--text-secondary)', fontSize: '0.65rem', fontFamily: 'monospace' }}>
                 {col.type_name}
@@ -234,7 +217,7 @@ const TableHeader = ({ label, onClick }: { label: string; onClick?: (name: strin
             borderRadius: '8px 8px 0 0',
             justifyContent: 'space-between',
             height: '44px',
-            boxSizing: 'border-box'
+            boxSizing: 'border-box',
         }}
         onClick={() => onClick?.(label)}
         title="Click to open table data"
@@ -246,9 +229,20 @@ const TableHeader = ({ label, onClick }: { label: string; onClick?: (name: strin
     </div>
 );
 
-const ToggleRow = ({ hasHiddenCount, expanded, onToggle }: { hasHiddenCount: number, expanded: boolean, onToggle: () => void }) => (
+const ToggleRow = ({
+    hasHiddenCount,
+    expanded,
+    onToggle,
+}: {
+    hasHiddenCount: number;
+    expanded: boolean;
+    onToggle: () => void;
+}) => (
     <div
-        onClick={(e) => { e.stopPropagation(); onToggle(); }}
+        onClick={(e) => {
+            e.stopPropagation();
+            onToggle();
+        }}
         style={{
             display: 'flex',
             alignItems: 'center',
@@ -258,7 +252,7 @@ const ToggleRow = ({ hasHiddenCount, expanded, onToggle }: { hasHiddenCount: num
             color: 'var(--text-secondary)',
             fontSize: '0.7rem',
             borderTop: '1px solid var(--border-color)',
-            background: 'var(--bg-tertiary)'
+            background: 'var(--bg-tertiary)',
         }}
     >
         {expanded ? (
@@ -274,27 +268,31 @@ const ToggleRow = ({ hasHiddenCount, expanded, onToggle }: { hasHiddenCount: num
 );
 
 // Main TableNode Component
-const TableNode = ({ data }: { data: { label: string; columns: ColumnSchema[]; connectedColumns: string[]; sourceHandleSides: ColumnHandleSides; targetHandleSides: ColumnHandleSides; onTableClick?: (name: string) => void } }) => {
-    const {
-        label,
-        columns,
-        connectedColumns,
-        sourceHandleSides,
-        targetHandleSides,
-        onTableClick,
-    } = data;
+const TableNode = ({
+    data,
+}: {
+    data: {
+        label: string;
+        columns: ColumnSchema[];
+        connectedColumns: string[];
+        sourceHandleSides: ColumnHandleSides;
+        targetHandleSides: ColumnHandleSides;
+        onTableClick?: (name: string) => void;
+    };
+}) => {
+    const { label, columns, connectedColumns, sourceHandleSides, targetHandleSides, onTableClick } = data;
     const [expanded, setExpanded] = useState(false);
     const nodeId = useNodeId();
     const updateNodeInternals = useUpdateNodeInternals();
     const cardRef = useRef<HTMLDivElement>(null);
     const handleConfigurationKey = useMemo(
         () => JSON.stringify([sourceHandleSides, targetHandleSides]),
-        [sourceHandleSides, targetHandleSides],
+        [sourceHandleSides, targetHandleSides]
     );
 
     const { visibleColumns, hiddenCount } = useMemo(
         () => categorizeColumns(columns, expanded, connectedColumns),
-        [columns, connectedColumns, expanded],
+        [columns, connectedColumns, expanded]
     );
 
     // React Flow caches handle coordinates. Refresh them after the number of
@@ -315,12 +313,7 @@ const TableNode = ({ data }: { data: { label: string; columns: ColumnSchema[]; c
             cancelAnimationFrame(secondFrame);
             observer.disconnect();
         };
-    }, [
-        handleConfigurationKey,
-        nodeId,
-        updateNodeInternals,
-        visibleColumns.length,
-    ]);
+    }, [handleConfigurationKey, nodeId, updateNodeInternals, visibleColumns.length]);
 
     return (
         <div
@@ -333,7 +326,7 @@ const TableNode = ({ data }: { data: { label: string; columns: ColumnSchema[]; c
                 boxSizing: 'border-box',
                 overflow: 'visible',
                 boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                position: 'relative'
+                position: 'relative',
             }}
         >
             <TableHandles
@@ -345,7 +338,11 @@ const TableNode = ({ data }: { data: { label: string; columns: ColumnSchema[]; c
 
             <div style={{ overflowY: 'visible', overflowX: 'hidden' }}>
                 {visibleColumns.map((col, idx) => (
-                    <ColumnRow key={col.name} col={col} isLast={idx === visibleColumns.length - 1 && hiddenCount === 0} />
+                    <ColumnRow
+                        key={col.name}
+                        col={col}
+                        isLast={idx === visibleColumns.length - 1 && hiddenCount === 0}
+                    />
                 ))}
 
                 {(hiddenCount > 0 || expanded) && (
@@ -403,7 +400,7 @@ const CircuitEdge = ({
         side: HandleSide | undefined,
         rowIndex: number | undefined,
         fallbackX: number,
-        fallbackY: number,
+        fallbackY: number
     ) => {
         if (!node || side === undefined || rowIndex === undefined || rowIndex < 0) {
             return { x: fallbackX, y: fallbackY };
@@ -415,11 +412,7 @@ const CircuitEdge = ({
             // node.measured.width here: that is the value WebKit occasionally
             // leaves stale and is the reason origin segments appeared detached.
             x: side === 'right' ? x + TABLE_NODE_WIDTH : x,
-            y:
-                y +
-                TABLE_HEADER_HEIGHT +
-                (rowIndex * TABLE_ROW_HEIGHT) +
-                (TABLE_ROW_HEIGHT / 2),
+            y: y + TABLE_HEADER_HEIGHT + rowIndex * TABLE_ROW_HEIGHT + TABLE_ROW_HEIGHT / 2,
         };
     };
 
@@ -428,14 +421,14 @@ const CircuitEdge = ({
         data?.sourceSide,
         data?.sourceRowIndex,
         measuredSourceX,
-        measuredSourceY,
+        measuredSourceY
     );
     const targetEndpoint = getColumnEndpoint(
         targetNode,
         data?.targetSide,
         data?.targetRowIndex,
         measuredTargetX,
-        measuredTargetY,
+        measuredTargetY
     );
     const sourceX = sourceEndpoint.x;
     const sourceY = sourceEndpoint.y;
@@ -444,38 +437,32 @@ const CircuitEdge = ({
     const direction = targetX >= sourceX ? 1 : -1;
     const horizontalDistance = Math.abs(targetX - sourceX);
     const corner = Math.min(18, Math.max(8, horizontalDistance / 8));
-    const maximumTrunkOffset = Math.max(corner + 4, horizontalDistance - (corner * 2));
+    const maximumTrunkOffset = Math.max(corner + 4, horizontalDistance - corner * 2);
     const minimumTrunkOffset = Math.min(28, maximumTrunkOffset);
     const laneRatio = Math.max(0, Math.min(1, ((data?.trunkOffset ?? 72) - 36) / 72.01));
-    const trunkOffset = minimumTrunkOffset +
-        ((maximumTrunkOffset - minimumTrunkOffset) * laneRatio);
-    const trunkX = targetX - (direction * trunkOffset);
+    const trunkOffset = minimumTrunkOffset + (maximumTrunkOffset - minimumTrunkOffset) * laneRatio;
+    const trunkX = targetX - direction * trunkOffset;
     const verticalDistance = Math.abs(targetY - sourceY);
     const verticalDirection = targetY >= sourceY ? 1 : -1;
     const sourceHorizontalLength = Math.abs(trunkX - sourceX);
     const targetHorizontalLength = Math.abs(targetX - trunkX);
     const portLead = Math.min(16, horizontalDistance / 5);
-    const sourceLeadX = sourceX + (direction * portLead);
-    const targetLeadX = targetX - (direction * portLead);
+    const sourceLeadX = sourceX + direction * portLead;
+    const targetLeadX = targetX - direction * portLead;
 
     // Clamp the chamfer to every adjacent segment. This is important for
     // nearly-horizontal relationships: corners shrink to zero instead of
     // reversing direction and producing a Z-shaped loop.
-    const chamfer = Math.min(
-        corner,
-        verticalDistance / 2,
-        sourceHorizontalLength / 2,
-        targetHorizontalLength / 2
-    );
-    const sourceCornerX = trunkX - (direction * chamfer);
-    const targetCornerX = trunkX + (direction * chamfer);
+    const chamfer = Math.min(corner, verticalDistance / 2, sourceHorizontalLength / 2, targetHorizontalLength / 2);
+    const sourceCornerX = trunkX - direction * chamfer;
+    const targetCornerX = trunkX + direction * chamfer;
 
     const forwardPath = [
         `M ${sourceX} ${sourceY}`,
         `L ${sourceLeadX} ${sourceY}`,
         `L ${sourceCornerX} ${sourceY}`,
-        `L ${trunkX} ${sourceY + (verticalDirection * chamfer)}`,
-        `L ${trunkX} ${targetY - (verticalDirection * chamfer)}`,
+        `L ${trunkX} ${sourceY + verticalDirection * chamfer}`,
+        `L ${trunkX} ${targetY - verticalDirection * chamfer}`,
         `L ${targetCornerX} ${targetY}`,
         `L ${targetLeadX} ${targetY}`,
         `L ${targetX} ${targetY}`,
@@ -487,7 +474,7 @@ const CircuitEdge = ({
     const path = forwardPath;
 
     const labelDistance = Math.min(92, Math.max(52, sourceHorizontalLength * 0.34));
-    const labelX = sourceX + (direction * labelDistance);
+    const labelX = sourceX + direction * labelDistance;
     const labelY = sourceY - 10;
     const label = data ? `→ ${data.targetTable}.${data.targetColumn}` : '';
     const emphasized = hovered || selected || data?.focused;
@@ -495,10 +482,7 @@ const CircuitEdge = ({
     const visibleStrokeWidth = Number(style?.strokeWidth ?? 1.35);
 
     return (
-        <g
-            onMouseEnter={() => setHovered(true)}
-            onMouseLeave={() => setHovered(false)}
-        >
+        <g onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
             <BaseEdge
                 path={path}
                 className="schema-edge-casing"
@@ -583,7 +567,7 @@ const chooseRelationshipColor = (
     relationshipKey: string,
     sourceTable: string,
     targetTable: string,
-    colorsByTable: Map<string, Set<number>>,
+    colorsByTable: Map<string, Set<number>>
 ) => {
     const sourceColors = colorsByTable.get(sourceTable) ?? new Set<number>();
     const targetColors = colorsByTable.get(targetTable) ?? new Set<number>();
@@ -592,7 +576,7 @@ const chooseRelationshipColor = (
 
     // Seven is coprime with the palette length, so every color is considered.
     for (let attempt = 0; attempt < RELATIONSHIP_PALETTE.length; attempt += 1) {
-        const candidate = (baseIndex + (attempt * 7)) % RELATIONSHIP_PALETTE.length;
+        const candidate = (baseIndex + attempt * 7) % RELATIONSHIP_PALETTE.length;
         if (!sourceColors.has(candidate) && !targetColors.has(candidate)) {
             chosenIndex = candidate;
             break;
@@ -610,19 +594,21 @@ const stableRelationshipLane = (relationshipKey: string) => {
     const hash = stableStringHash(relationshipKey);
     // Use a continuous range rather than a small set of lane numbers. This
     // prevents differently colored endpoints from landing on the same trunk.
-    return 36 + ((hash % 7201) / 100);
+    return 36 + (hash % 7201) / 100;
 };
 
 // Helper to generate graph elements
-const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, ColumnSchema[]>, onTableClick?: (name: string) => void) => {
+const calculateNodesAndEdges = (
+    tables: string[],
+    tableSchemas: Record<string, ColumnSchema[]>,
+    onTableClick?: (name: string) => void
+) => {
     const referencedColumnsByTable = new Map<string, Set<string>>();
     tables.forEach((tableName) => {
         (tableSchemas[tableName] || []).forEach((column) => {
             if (!column.foreign_key) return;
             const matchedTable = tables.find(
-                (candidate) =>
-                    candidate.toLowerCase() ===
-                    column.foreign_key!.referenced_table.toLowerCase(),
+                (candidate) => candidate.toLowerCase() === column.foreign_key!.referenced_table.toLowerCase()
             );
             if (!matchedTable) return;
             const columns = referencedColumnsByTable.get(matchedTable) ?? new Set<string>();
@@ -646,8 +632,8 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
             connectedColumns: Array.from(referencedColumnsByTable.get(tableName) ?? []),
             sourceHandleSides: {},
             targetHandleSides: {},
-            onTableClick
-        }
+            onTableClick,
+        },
     }));
 
     // Collect relationships first so deterministic sorting and color conflict
@@ -661,14 +647,14 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
         key: string;
     }> = [];
 
-    tables.forEach(tableName => {
+    tables.forEach((tableName) => {
         const schema = tableSchemas[tableName] || [];
-        schema.forEach(col => {
+        schema.forEach((col) => {
             if (col.foreign_key) {
                 const { referenced_table, referenced_column } = col.foreign_key;
 
                 // Find the actual table name (handling case sensitivity if needed)
-                const matchedTable = tables.find(t => t.toLowerCase() === referenced_table.toLowerCase());
+                const matchedTable = tables.find((t) => t.toLowerCase() === referenced_table.toLowerCase());
 
                 if (matchedTable) {
                     const relationshipKey =
@@ -694,7 +680,7 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
                 relationship.key,
                 relationship.sourceTable,
                 relationship.targetTable,
-                colorsByTable,
+                colorsByTable
             );
 
             rawEdges.push({
@@ -734,7 +720,7 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
         destination: Map<string, Map<string, Set<HandleSide>>>,
         table: string,
         column: string,
-        side: HandleSide,
+        side: HandleSide
     ) => {
         const columns = destination.get(table) ?? new Map<string, Set<HandleSide>>();
         const sides = columns.get(column) ?? new Set<HandleSide>();
@@ -747,42 +733,28 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
         const edgeData = edge.data as CircuitEdgeData;
         const sourceNode = nodesById.get(edge.source);
         const targetNode = nodesById.get(edge.target);
-        const backwards = Boolean(
-            sourceNode && targetNode && targetNode.position.x < sourceNode.position.x,
-        );
+        const backwards = Boolean(sourceNode && targetNode && targetNode.position.x < sourceNode.position.x);
         const sourceSide: HandleSide = backwards ? 'left' : 'right';
         const targetSide: HandleSide = backwards ? 'right' : 'left';
 
-        rememberSide(
-            sourceSidesByTable,
-            edge.source,
-            edgeData.sourceColumn,
-            sourceSide,
-        );
-        rememberSide(
-            targetSidesByTable,
-            edge.target,
-            edgeData.targetColumn,
-            targetSide,
-        );
+        rememberSide(sourceSidesByTable, edge.source, edgeData.sourceColumn, sourceSide);
+        rememberSide(targetSidesByTable, edge.target, edgeData.targetColumn, targetSide);
 
         const sourceColumns = categorizeColumns(
             (sourceNode?.data?.columns as ColumnSchema[] | undefined) ?? [],
             false,
-            (sourceNode?.data?.connectedColumns as string[] | undefined) ?? [],
+            (sourceNode?.data?.connectedColumns as string[] | undefined) ?? []
         ).visibleColumns;
         const targetColumns = categorizeColumns(
             (targetNode?.data?.columns as ColumnSchema[] | undefined) ?? [],
             false,
-            (targetNode?.data?.connectedColumns as string[] | undefined) ?? [],
+            (targetNode?.data?.connectedColumns as string[] | undefined) ?? []
         ).visibleColumns;
         const sourceRowIndex = sourceColumns.findIndex(
-            (column) =>
-                column.name.toLowerCase() === edgeData.sourceColumn.toLowerCase(),
+            (column) => column.name.toLowerCase() === edgeData.sourceColumn.toLowerCase()
         );
         const targetRowIndex = targetColumns.findIndex(
-            (column) =>
-                column.name.toLowerCase() === edgeData.targetColumn.toLowerCase(),
+            (column) => column.name.toLowerCase() === edgeData.targetColumn.toLowerCase()
         );
 
         return {
@@ -799,15 +771,10 @@ const calculateNodesAndEdges = (tables: string[], tableSchemas: Record<string, C
         };
     });
 
-    const serializeSides = (
-        source: Map<string, Set<HandleSide>> | undefined,
-    ): ColumnHandleSides => {
+    const serializeSides = (source: Map<string, Set<HandleSide>> | undefined): ColumnHandleSides => {
         if (!source) return {};
         return Object.fromEntries(
-            Array.from(source.entries()).map(([column, sides]) => [
-                column,
-                Array.from(sides).sort(),
-            ]),
+            Array.from(source.entries()).map(([column, sides]) => [column, Array.from(sides).sort()])
         );
     };
 
@@ -827,7 +794,7 @@ export const SchemaVisualizer: React.FC<SchemaVisualizerProps> = ({
     tables,
     tableSchemas,
     onTableClick,
-    onDownload
+    onDownload,
 }) => {
     const canvasRef = useRef<HTMLDivElement>(null);
 
@@ -868,33 +835,43 @@ export const SchemaVisualizer: React.FC<SchemaVisualizerProps> = ({
         };
     }, []);
 
-    const focusRelationships = useCallback((nodeId: string | null) => {
-        setFocusedNode(nodeId);
-        setEdges(currentEdges => currentEdges.map(edge => {
-            const connected = !nodeId || edge.source === nodeId || edge.target === nodeId;
-            return {
-                ...edge,
-                data: {
-                    ...edge.data,
-                    focused: Boolean(nodeId && connected),
-                },
-                style: {
-                    ...edge.style,
-                    opacity: nodeId ? (connected ? 1 : 0.045) : 0.62,
-                    strokeWidth: nodeId && connected ? 2.35 : 1.6,
-                },
-                zIndex: nodeId && connected ? 5 : 0,
-            };
-        }));
-        setNodes(currentNodes => currentNodes.map(node => {
-            if (!nodeId) return { ...node, style: { ...node.style, opacity: 1 } };
-            const related = node.id === nodeId || layoutedEdges.some(
-                edge => (edge.source === nodeId && edge.target === node.id) ||
-                    (edge.target === nodeId && edge.source === node.id)
+    const focusRelationships = useCallback(
+        (nodeId: string | null) => {
+            setFocusedNode(nodeId);
+            setEdges((currentEdges) =>
+                currentEdges.map((edge) => {
+                    const connected = !nodeId || edge.source === nodeId || edge.target === nodeId;
+                    return {
+                        ...edge,
+                        data: {
+                            ...edge.data,
+                            focused: Boolean(nodeId && connected),
+                        },
+                        style: {
+                            ...edge.style,
+                            opacity: nodeId ? (connected ? 1 : 0.045) : 0.62,
+                            strokeWidth: nodeId && connected ? 2.35 : 1.6,
+                        },
+                        zIndex: nodeId && connected ? 5 : 0,
+                    };
+                })
             );
-            return { ...node, style: { ...node.style, opacity: related ? 1 : 0.28 } };
-        }));
-    }, [layoutedEdges, setEdges, setNodes]);
+            setNodes((currentNodes) =>
+                currentNodes.map((node) => {
+                    if (!nodeId) return { ...node, style: { ...node.style, opacity: 1 } };
+                    const related =
+                        node.id === nodeId ||
+                        layoutedEdges.some(
+                            (edge) =>
+                                (edge.source === nodeId && edge.target === node.id) ||
+                                (edge.target === nodeId && edge.source === node.id)
+                        );
+                    return { ...node, style: { ...node.style, opacity: related ? 1 : 0.28 } };
+                })
+            );
+        },
+        [layoutedEdges, setEdges, setNodes]
+    );
 
     // Dynamic styles
     const controlsStyle = {
@@ -904,11 +881,14 @@ export const SchemaVisualizer: React.FC<SchemaVisualizerProps> = ({
         boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
         padding: '2px', // Slight padding for the inner buttons
         display: 'flex',
-        flexDirection: 'column' as const
+        flexDirection: 'column' as const,
     };
 
     return (
-        <div ref={canvasRef} style={{ width: '100%', height: '100%', background: 'var(--bg-primary)', position: 'relative' }}>
+        <div
+            ref={canvasRef}
+            style={{ width: '100%', height: '100%', background: 'var(--bg-primary)', position: 'relative' }}
+        >
             <style>{`
                 .react-flow__controls button {
                     background: transparent !important;
@@ -1004,7 +984,6 @@ export const SchemaVisualizer: React.FC<SchemaVisualizerProps> = ({
                     )}
                 </Controls>
             </ReactFlow>
-
         </div>
     );
 };

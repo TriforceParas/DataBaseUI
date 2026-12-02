@@ -45,6 +45,9 @@ jobs:
               uses: Swatinem/rust-cache@v2
               with:
                   workspaces: src-tauri
+            - name: Create placeholder frontend dist
+              # tauri::generate_context!() requires frontendDist (../dist) to exist at compile time.
+              run: mkdir -p dist
             - name: Check formatting
               working-directory: src-tauri
               run: cargo fmt --check

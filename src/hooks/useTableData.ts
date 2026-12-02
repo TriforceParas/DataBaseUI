@@ -6,6 +6,7 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { typedConfirmDialog } from '../components/common/dialogService';
 import { type Connection, type SortState, type TabResult, type ColumnSchema, type QueryResult } from '../types/index';
 import { emptyFilterGroup } from '../features/filters/filterModel';
 import { type FilterGroup } from '../types';
@@ -84,7 +85,11 @@ export const useTableData = ({ connection, sessionId, addLog, tableSchemas, setT
 
             initTabResult(tabId);
 
-            const currentPag = paginationMapRef.current[tabId] || { page: 1, pageSize: 20, total: 0 };
+            const currentPag = paginationMapRef.current[tabId] || {
+                page: 1,
+                pageSize: Math.min(200, connection.query_row_limit),
+                total: 0,
+            };
             const page = pageOverride !== undefined ? pageOverride : currentPag.page;
             const pageSize = pageSizeOverride !== undefined ? pageSizeOverride : currentPag.pageSize;
 
@@ -146,13 +151,14 @@ export const useTableData = ({ connection, sessionId, addLog, tableSchemas, setT
                 addLog(`SELECT * FROM ${tableName}`, 'Error', tableName, String(e), 0, 'System');
             }
         },
-        [addLog, setTableSchemas, getConnectionString]
+        [addLog, connection.query_row_limit, setTableSchemas, getConnectionString]
     );
 
     const handleRunQuery = useCallback(
         async (tabId: string, query: string, budgetOverrideConfirmation?: string) => {
             if (!query.trim()) return;
             initTabResult(tabId);
+            const startedAt = performance.now();
 
             try {
                 const connectionString = await getConnectionString();
@@ -164,8 +170,14 @@ export const useTableData = ({ connection, sessionId, addLog, tableSchemas, setT
                     const prefix = 'QUERY_SAFETY_CONFIRMATION_REQUIRED|';
                     if (!message.startsWith(prefix)) throw cause;
                     const [, phrase, reason] = message.split('|', 3);
-                    const entered = window.prompt(`${reason}\n\nTo run this query, type exactly:\n${phrase}`, '');
-                    if (entered !== phrase) {
+                    const confirmed = await typedConfirmDialog({
+                        title: 'Confirm risky query',
+                        message: reason,
+                        expected: phrase,
+                        confirmLabel: 'Run query',
+                        danger: true,
+                    });
+                    if (!confirmed) {
                         const cancelled = 'Risky query cancelled because the confirmation phrase did not match.';
                         updateTabResult(tabId, { loading: false, error: cancelled });
                         addLog(query, 'Error', undefined, cancelled, 0, 'User');
@@ -175,10 +187,20 @@ export const useTableData = ({ connection, sessionId, addLog, tableSchemas, setT
                 }
                 const lastRes = res.length > 0 ? res[res.length - 1] : null;
 
-                updateTabResult(tabId, { data: lastRes, allData: res, loading: false, error: null });
+                updateTabResult(tabId, {
+                    data: lastRes,
+                    allData: res,
+                    loading: false,
+                    error: null,
+                    durationMs: Math.round(performance.now() - startedAt),
+                });
                 addLog(query, 'Success', undefined, undefined, lastRes ? lastRes.rows.length : 0, 'User');
             } catch (e) {
-                updateTabResult(tabId, { loading: false, error: String(e) });
+                updateTabResult(tabId, {
+                    loading: false,
+                    error: String(e),
+                    durationMs: Math.round(performance.now() - startedAt),
+                });
                 addLog(query, 'Error', undefined, String(e), 0, 'User');
             }
         },

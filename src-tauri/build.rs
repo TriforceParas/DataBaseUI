@@ -5,7 +5,6 @@ const COMMANDS: &[&str] = &[
     "list_connections",
     "export_connection_profiles",
     "import_connection_profiles",
-    "verify_connection_config",
     "diagnose_connection_config",
     "cancel_connection_diagnostics",
     "verify_connection_by_id",
@@ -16,7 +15,6 @@ const COMMANDS: &[&str] = &[
     "save_credential",
     "list_credentials",
     "delete_credential",
-    "update_credential",
     "save_ssh_key",
     "list_ssh_keys",
     "delete_ssh_key",
@@ -40,7 +38,6 @@ const COMMANDS: &[&str] = &[
     "create_table",
     "update_record",
     "delete_record",
-    "insert_record",
     "preview_batch_changes",
     "cancel_change_operation",
     "apply_batch_changes",
@@ -56,10 +53,6 @@ const COMMANDS: &[&str] = &[
     "list_queries",
     "delete_query",
     "update_query",
-    "save_function",
-    "list_functions",
-    "delete_function",
-    "update_function",
     "open_connection_window",
     "open_error_window",
     "take_window_error",
@@ -78,6 +71,13 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // Without a devUrl, `tauri dev` embeds the built frontend at compile time. Rebuild whenever
+    // it changes so a fresh `vite build` is never shipped with stale assets. Skipped when the
+    // folder is absent (the Linux dev flow builds to /tmp), since Cargo treats a missing path
+    // as always changed.
+    if std::path::Path::new("../dist").exists() {
+        println!("cargo:rerun-if-changed=../dist");
+    }
     tauri_build::try_build(Attributes::new().app_manifest(AppManifest::new().commands(COMMANDS)))
         .expect("failed to build Tauri application");
 }

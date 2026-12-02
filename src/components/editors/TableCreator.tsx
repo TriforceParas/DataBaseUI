@@ -11,6 +11,13 @@ import {
 } from 'react-icons/ri';
 import { type PendingChange, type Connection } from '../../types/index';
 import * as api from '../../api';
+import { ThemedSelect } from '../common';
+import {
+    CUSTOM_DEFAULT_VALUE,
+    getDefaultValueOptions,
+    isGeneratedColumnType,
+    supportsAutoIncrementDefault,
+} from '../../features/schema/defaultValueOptions';
 
 export interface ColumnDef {
     name: string;
@@ -48,21 +55,40 @@ interface TableCreatorProps {
     tabId?: string; // Tab ID for changelog tracking
 }
 
-const DEFAULT_STATE: TableCreatorState = {
-    tableName: '',
-    columns: [
-        {
-            name: 'id',
-            type: 'INTEGER',
-            length: '',
-            defaultValue: 'AUTO_INCREMENT',
-            isNullable: false,
-            isPrimaryKey: true,
-            isAutoIncrement: true,
-            isUnique: true,
-        },
-    ],
-    foreignKeys: [],
+const INITIAL_ID_TYPES: Record<Connection['db_type'], string> = {
+    mysql: 'INT',
+    postgres: 'SERIAL',
+    sqlite: 'INTEGER',
+    mssql: 'INT',
+    oracle: 'NUMBER',
+};
+
+const NEW_COLUMN_TYPES: Record<Connection['db_type'], string> = {
+    mysql: 'TEXT',
+    postgres: 'TEXT',
+    sqlite: 'TEXT',
+    mssql: 'TEXT',
+    oracle: 'VARCHAR2',
+};
+
+const createDefaultState = (dbType: Connection['db_type']): TableCreatorState => {
+    const supportsGeneratedId = dbType === 'mysql' || dbType === 'postgres' || dbType === 'sqlite';
+    return {
+        tableName: '',
+        columns: [
+            {
+                name: 'id',
+                type: INITIAL_ID_TYPES[dbType],
+                length: '',
+                defaultValue: supportsGeneratedId ? 'AUTO_INCREMENT' : '',
+                isNullable: false,
+                isPrimaryKey: true,
+                isAutoIncrement: supportsGeneratedId,
+                isUnique: true,
+            },
+        ],
+        foreignKeys: [],
+    };
 };
 
 // Database-specific column types
@@ -159,11 +185,11 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
     originalColumns,
     onSchemaChange,
 }) => {
-    const [tableName, setTableName] = useState(initialState?.tableName ?? DEFAULT_STATE.tableName);
-    const [columns, setColumns] = useState<ColumnDef[]>(initialState?.columns ?? DEFAULT_STATE.columns);
-    const [foreignKeys, setForeignKeys] = useState<ForeignKeyDef[]>(
-        initialState?.foreignKeys ?? DEFAULT_STATE.foreignKeys
+    const [tableName, setTableName] = useState(initialState?.tableName ?? '');
+    const [columns, setColumns] = useState<ColumnDef[]>(
+        () => initialState?.columns ?? createDefaultState(connection.db_type).columns
     );
+    const [foreignKeys, setForeignKeys] = useState<ForeignKeyDef[]>(initialState?.foreignKeys ?? []);
     const [availableTables, setAvailableTables] = useState<string[]>([]);
     const [refTableColumns, setRefTableColumns] = useState<Record<string, string[]>>({});
 
@@ -209,7 +235,7 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
             ...columns,
             {
                 name: '',
-                type: 'TEXT',
+                type: NEW_COLUMN_TYPES[connection.db_type],
                 length: '',
                 defaultValue: '',
                 isNullable: true,
@@ -240,19 +266,62 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
     };
 
     const updateColumn = <K extends keyof ColumnDef>(idx: number, field: K, value: ColumnDef[K]) => {
-        const newCols = [...columns];
-        const col = newCols[idx];
+        setColumns((currentColumns) => {
+            const currentColumn = currentColumns[idx];
+            if (!currentColumn) return currentColumns;
 
-        // Validation logic
-        if (field === 'isNullable' && value === false) {
-            // If unchecking Nullable, and default is NULL, clear it
-            if (col.defaultValue === 'NULL') {
-                col.defaultValue = '';
+            const nextColumn: ColumnDef = { ...currentColumn, [field]: value };
+            const generatedType = isGeneratedColumnType(connection.db_type, nextColumn.type);
+
+            if (field === 'type') {
+                const compatibleDefaults = getDefaultValueOptions({
+                    dbType: connection.db_type,
+                    columnType: nextColumn.type,
+                    isNullable: nextColumn.isNullable,
+                    isPrimaryKey: nextColumn.isPrimaryKey,
+                });
+                if (generatedType) {
+                    nextColumn.defaultValue = 'AUTO_INCREMENT';
+                    nextColumn.isAutoIncrement = true;
+                } else {
+                    const defaultStillApplies = compatibleDefaults.some(
+                        (option) => option.value === nextColumn.defaultValue
+                    );
+                    if (currentColumn.type !== nextColumn.type && !defaultStillApplies) {
+                        nextColumn.defaultValue = '';
+                    }
+                    nextColumn.isAutoIncrement =
+                        nextColumn.defaultValue === 'AUTO_INCREMENT' &&
+                        nextColumn.isPrimaryKey &&
+                        supportsAutoIncrementDefault(connection.db_type, nextColumn.type);
+                }
             }
-        }
 
-        newCols[idx] = { ...col, [field]: value };
-        setColumns(newCols);
+            if (field === 'isNullable' && value === false && nextColumn.defaultValue === 'NULL') {
+                nextColumn.defaultValue = '';
+            }
+
+            if (
+                field === 'isPrimaryKey' &&
+                value === false &&
+                nextColumn.defaultValue === 'AUTO_INCREMENT' &&
+                !generatedType
+            ) {
+                nextColumn.defaultValue = '';
+                nextColumn.isAutoIncrement = false;
+            }
+
+            if (field === 'defaultValue') {
+                nextColumn.isAutoIncrement =
+                    value === 'AUTO_INCREMENT' &&
+                    (generatedType ||
+                        (nextColumn.isPrimaryKey && supportsAutoIncrementDefault(connection.db_type, nextColumn.type)));
+            }
+
+            const nextColumns = [...currentColumns];
+            nextColumns[idx] = nextColumn;
+            return nextColumns;
+        });
     };
 
     const getDialect = () => {
@@ -354,9 +423,15 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
 
             if (col.defaultValue && col.defaultValue !== '' && col.defaultValue !== 'AUTO_INCREMENT') {
                 const isNum = !isNaN(Number(col.defaultValue));
-                const isSqlFunc = ['CURRENT_TIMESTAMP', 'NULL', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(
-                    col.defaultValue
-                );
+                const isSqlFunc = [
+                    'CURRENT_DATE',
+                    'CURRENT_TIME',
+                    'CURRENT_TIMESTAMP',
+                    'NULL',
+                    'TRUE',
+                    'FALSE',
+                    'gen_random_uuid()',
+                ].includes(col.defaultValue);
                 def += ` DEFAULT ${isNum || isSqlFunc ? col.defaultValue : `'${col.defaultValue}'`}`;
             }
 
@@ -484,10 +559,6 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
         }
     };
 
-    // Helper to check if value is a preset
-    const isPreset = (val: string) =>
-        ['', 'NULL', 'CURRENT_TIMESTAMP', 'AUTO_INCREMENT', 'TRUE', 'FALSE', 'gen_random_uuid()'].includes(val);
-
     return (
         <div className={styles.container}>
             {/* Content */}
@@ -558,6 +629,15 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
                                         }
                                       : {}),
                             };
+                            const defaultValueOptions = getDefaultValueOptions({
+                                dbType: connection.db_type,
+                                columnType: col.type,
+                                isNullable: col.isNullable,
+                                isPrimaryKey: col.isPrimaryKey,
+                            });
+                            const usesPresetDefault = defaultValueOptions.some(
+                                (option) => option.value === col.defaultValue
+                            );
 
                             return (
                                 <div key={idx} className={styles.columnRow} style={rowStyle}>
@@ -572,17 +652,13 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
                                     />
 
                                     {/* Type */}
-                                    <select
-                                        className={styles.rowSelect}
+                                    <ThemedSelect
                                         value={col.type}
-                                        onChange={(e) => updateColumn(idx, 'type', e.target.value)}
-                                    >
-                                        {COLUMN_TYPES[connection.db_type].map((typeOpt) => (
-                                            <option key={typeOpt.value} value={typeOpt.value}>
-                                                {typeOpt.label}
-                                            </option>
-                                        ))}
-                                    </select>
+                                        options={COLUMN_TYPES[connection.db_type]}
+                                        ariaLabel={`Data type for ${col.name || `column ${idx + 1}`}`}
+                                        compact
+                                        onChange={(value) => updateColumn(idx, 'type', value)}
+                                    />
 
                                     {/* Parameters (Length/Size) */}
                                     <input
@@ -599,35 +675,20 @@ export const TableCreator: React.FC<TableCreatorProps> = ({
 
                                     {/* Default Value */}
                                     <div>
-                                        {isPreset(col.defaultValue) ? (
-                                            <select
-                                                className={styles.rowSelect}
+                                        {usesPresetDefault ? (
+                                            <ThemedSelect
                                                 value={col.defaultValue}
-                                                onChange={(e) => {
-                                                    const val = e.target.value;
-                                                    if (val === '_CUSTOM_') {
+                                                options={defaultValueOptions}
+                                                ariaLabel={`Default value for ${col.name || `column ${idx + 1}`}`}
+                                                compact
+                                                onChange={(value) => {
+                                                    if (value === CUSTOM_DEFAULT_VALUE) {
                                                         updateColumn(idx, 'defaultValue', ' ');
                                                     } else {
-                                                        updateColumn(idx, 'defaultValue', val);
+                                                        updateColumn(idx, 'defaultValue', value);
                                                     }
                                                 }}
-                                            >
-                                                <option value="">None</option>
-                                                {col.isNullable && <option value="NULL">NULL</option>}
-                                                {/* AUTO_INCREMENT for MySQL/SQLite only - PostgreSQL uses SERIAL types */}
-                                                {col.isPrimaryKey && connection.db_type !== 'postgres' && (
-                                                    <option value="AUTO_INCREMENT">AUTO_INCREMENT</option>
-                                                )}
-                                                {['timestamp', 'date', 'datetime', 'timestamptz'].includes(
-                                                    col.type.toLowerCase()
-                                                ) && <option value="CURRENT_TIMESTAMP">CURRENT_TIMESTAMP</option>}
-                                                {/* PostgreSQL-specific: gen_random_uuid() for UUID columns */}
-                                                {connection.db_type === 'postgres' &&
-                                                    col.type.toUpperCase() === 'UUID' && (
-                                                        <option value="gen_random_uuid()">gen_random_uuid()</option>
-                                                    )}
-                                                <option value="_CUSTOM_">Value...</option>
-                                            </select>
+                                            />
                                         ) : (
                                             <div style={{ position: 'relative', width: '100%' }}>
                                                 <input

@@ -34,6 +34,8 @@ export interface Connection {
     idle_timeout_seconds: number;
     ssh_timeout_seconds: number;
     cloud_provider?: string;
+    /** UTC `YYYY-MM-DD HH:MM:SS` of the last opened session; null until first opened. */
+    last_opened_at?: string | null;
 }
 
 export interface Credential {
@@ -93,13 +95,6 @@ export interface SavedQuery {
     id: number;
     name: string;
     query: string;
-    connection_id: number;
-}
-
-export interface SavedFunction {
-    id: number;
-    name: string;
-    function_body: string;
     connection_id: number;
 }
 

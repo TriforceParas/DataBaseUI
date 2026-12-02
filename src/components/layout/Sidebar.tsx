@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import styles from '../../styles/MainLayout.module.css';
-import { type Connection, type Tag, type SavedQuery, type SavedFunction, type SidebarView } from '../../types/index';
+import { type Connection, type Tag, type SavedQuery, type SidebarView } from '../../types/index';
 import { Icons } from '../../assets/icons';
 import * as api from '../../api';
 import { TagManager } from './TagManager';
@@ -20,7 +20,10 @@ import {
 } from '@dnd-kit/core';
 import { Portal } from '../common/Portal';
 import { ContextMenu } from '../common/ContextMenu';
-import { CollapsibleSection, DraggableTableItem, SavedItemWithContextMenu, TagGroup } from './SidebarItems';
+import { MenuItem, MenuSeparator } from '../common/Menu';
+import { handleMenuKeyNavigation } from '../common/menuKeyboard';
+import menuStyles from '../../styles/Menu.module.css';
+import { CollapsibleSection, DraggableTableItem, SavedQueryItem, TagGroup } from './SidebarItems';
 
 interface SidebarProps {
     sidebarOpen: boolean;
@@ -30,6 +33,7 @@ interface SidebarProps {
     onSwitchConnection: (conn: Connection) => void;
     onSwitchDatabase: (dbName: string) => void;
     onTableClick: (tableName: string) => void;
+    onTableDoubleClick: (tableName: string) => void;
     onAddConnection: () => void;
     refreshTrigger?: number;
     // Table context menu actions
@@ -41,12 +45,10 @@ interface SidebarProps {
     style?: React.CSSProperties;
     // Saved queries and functions
     savedQueries?: SavedQuery[];
-    savedFunctions?: SavedFunction[];
     onQueryClick?: (query: SavedQuery) => void;
-    onFunctionClick?: (func: SavedFunction) => void;
+    /** Opens the saved query and runs it immediately. */
+    onRunSavedQuery?: (query: SavedQuery) => void;
     onDeleteQuery?: (id: number) => void;
-    onDeleteFunction?: (id: number) => void;
-    onEditFunction?: (func: SavedFunction) => void;
     // Search
     searchQuery?: string;
 }
@@ -54,18 +56,12 @@ interface SidebarProps {
 type SidebarContextMenu = {
     x: number;
     y: number;
-} & (
-    | { type: 'table'; data: string }
-    | { type: 'tag'; data: Tag }
-    | { type: 'query'; data: SavedQuery }
-    | { type: 'function'; data: SavedFunction }
-);
+} & ({ type: 'table'; data: string } | { type: 'tag'; data: Tag } | { type: 'query'; data: SavedQuery });
 
 type SidebarContextData = {
     table: string;
     tag: Tag;
     query: SavedQuery;
-    function: SavedFunction;
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -74,6 +70,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     sessionId /* savedConnections, */,
     /* onSwitchConnection, */ onSwitchDatabase,
     onTableClick,
+    onTableDoubleClick,
     /* onAddConnection, */ refreshTrigger,
     onGetTableSchema,
     onEditTableSchema,
@@ -81,12 +78,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onTruncateTable,
     onDropTable,
     savedQueries = [],
-    savedFunctions = [],
     onQueryClick,
-    onFunctionClick,
+    onRunSavedQuery,
     onDeleteQuery,
-    onDeleteFunction,
-    onEditFunction,
     searchQuery = '',
 }) => {
     const [viewMode, setViewMode] = useState<'az' | 'tags'>('az');
@@ -370,14 +364,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
         [searchQuery, savedQueries]
     );
 
-    const filteredFunctions = useMemo(
-        () =>
-            searchQuery
-                ? savedFunctions.filter((f) => f.name.toLowerCase().includes(searchQuery.toLowerCase()))
-                : savedFunctions,
-        [searchQuery, savedFunctions]
-    );
-
     const isSearching = searchQuery.length > 0;
 
     return (
@@ -388,11 +374,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 data-conn-trigger="true" // Ensure trigger is marked
                 style={{ position: 'relative' }}
             >
+                <Icons.Database size={15} className={styles.sidebarConnectionIcon} />
                 <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                     <span
                         style={{
                             fontWeight: 600,
-                            fontSize: '0.9rem',
+                            fontSize: '0.86rem',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
                             whiteSpace: 'nowrap',
@@ -406,105 +393,48 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 <Icons.ChevronDown size={14} style={{ opacity: 0.5, marginLeft: 'auto' }} />
 
-                {/* Connection Dropdown */}
+                {/* Database switcher */}
                 {showConnDropdown && (
                     <div
-                        style={{
-                            position: 'absolute',
-                            top: '100%',
-                            left: 0,
-                            width: '240px',
-                            backgroundColor: 'var(--bg-secondary)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: '4px',
-                            boxShadow: 'var(--shadow-lg)',
-                            zIndex: 100,
-                            marginTop: '4px',
-                            maxHeight: '400px',
-                            overflowY: 'auto',
-                            userSelect: 'none',
-                        }}
+                        role="menu"
+                        aria-label="Databases"
+                        className={`${menuStyles.panel} ${styles.dbMenu}`}
                         data-conn-dropdown="true"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => {
+                            if (e.key === 'Escape') setShowConnDropdown(false);
+                            else handleMenuKeyNavigation(e);
+                        }}
                     >
-                        {/* Database Selection Section */}
-                        <div
-                            style={{
-                                padding: '0.5rem',
-                                fontSize: '0.75rem',
-                                fontWeight: 600,
-                                textTransform: 'uppercase',
-                                color: 'var(--text-muted)',
-                                backgroundColor: 'var(--bg-tertiary)',
-                                letterSpacing: '0.05em',
-                            }}
-                        >
-                            Databases
-                        </div>
-                        <div style={{ maxHeight: '150px', overflowY: 'auto' }}>
+                        <div className={styles.menuSectionLabel}>Databases</div>
+                        <div className={styles.dbMenuList}>
                             {availableDatabases.map((db) => (
-                                <div
+                                <MenuItem
                                     key={db}
-                                    style={{
-                                        padding: '0.5rem 1rem',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: '0.5rem',
-                                        fontSize: '0.9rem',
-                                        color:
-                                            connection.database_name === db
-                                                ? 'var(--accent-primary)'
-                                                : 'var(--text-primary)',
-                                    }}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
+                                    icon={<Icons.Database size={14} />}
+                                    selected={connection.database_name === db}
+                                    onSelect={() => {
                                         onSwitchDatabase(db);
                                         setShowConnDropdown(false);
                                     }}
                                 >
-                                    <Icons.Database size={14} />
                                     {db}
-                                </div>
+                                </MenuItem>
                             ))}
                             {availableDatabases.length === 0 && (
-                                <div
-                                    style={{
-                                        padding: '0.8rem 1rem',
-                                        fontSize: '0.85rem',
-                                        color: 'var(--text-muted)',
-                                        fontStyle: 'italic',
-                                    }}
-                                >
-                                    No databases found
-                                </div>
+                                <div className={styles.menuEmpty}>No databases found</div>
                             )}
                         </div>
-                        <div
-                            style={{ height: '1px', backgroundColor: 'var(--border-color)', margin: '0.25rem 0' }}
-                        ></div>
-
-                        {/* Database Manager */}
-                        <div
-                            style={{
-                                padding: '0.5rem 0.75rem',
-                                cursor: 'pointer',
-                                color: 'var(--text-primary)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '0.5rem',
-                                fontSize: '0.9rem',
-                                borderRadius: '4px',
-                            }}
-                            onClick={(e) => {
-                                e.stopPropagation();
+                        <MenuSeparator />
+                        <MenuItem
+                            icon={<Icons.Settings size={14} />}
+                            onSelect={() => {
                                 setShowDatabaseManager(true);
                                 setShowConnDropdown(false);
                             }}
-                            onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                            onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
                         >
-                            <Icons.Settings size={14} /> Database Manager
-                        </div>
+                            Manage databases…
+                        </MenuItem>
                     </div>
                 )}
             </div>
@@ -561,6 +491,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                             key={table}
                                             table={table}
                                             onClick={() => onTableClick(table)}
+                                            onDoubleClick={() => onTableDoubleClick(table)}
                                             fromTagId={tag ? tag.id : null}
                                             onContextMenu={(e) => handleContextMenu(e, 'table', table)}
                                             style={{ color: 'var(--text-primary)' }}
@@ -584,56 +515,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     Queries
                                 </div>
                                 {filteredQueries.map((query) => (
-                                    <SavedItemWithContextMenu
+                                    <SavedQueryItem
                                         key={query.id}
                                         name={query.name}
-                                        icon={<Icons.Code2 size={14} color="#8b5cf6" />}
-                                        onClick={() => onQueryClick?.(query)}
+                                        onOpen={() => onQueryClick?.(query)}
+                                        onRun={() => onRunSavedQuery?.(query)}
                                         onContextMenu={(e) => handleContextMenu(e, 'query', query)}
                                     />
                                 ))}
                             </div>
                         )}
-                        {/* Functions */}
-                        {filteredFunctions.length > 0 && (
-                            <div style={{ marginBottom: '0.5rem' }}>
-                                <div
-                                    style={{
-                                        padding: '0.25rem 0.5rem',
-                                        fontSize: '0.7rem',
-                                        textTransform: 'uppercase',
-                                        color: 'var(--text-muted)',
-                                        fontWeight: 600,
-                                    }}
-                                >
-                                    Functions
-                                </div>
-                                {filteredFunctions.map((func) => (
-                                    <SavedItemWithContextMenu
-                                        key={func.id}
-                                        name={func.name}
-                                        icon={<Icons.MathFunction size={14} color="#f59e0b" />}
-                                        onClick={() => onFunctionClick?.(func)}
-                                        onContextMenu={(e) => handleContextMenu(e, 'function', func)}
-                                    />
-                                ))}
+                        {/* No results */}
+                        {filteredTables.length === 0 && filteredQueries.length === 0 && (
+                            <div
+                                style={{
+                                    padding: '1rem',
+                                    textAlign: 'center',
+                                    color: 'var(--text-muted)',
+                                    fontSize: '0.85rem',
+                                }}
+                            >
+                                No results found for "{searchQuery}"
                             </div>
                         )}
-                        {/* No results */}
-                        {filteredTables.length === 0 &&
-                            filteredQueries.length === 0 &&
-                            filteredFunctions.length === 0 && (
-                                <div
-                                    style={{
-                                        padding: '1rem',
-                                        textAlign: 'center',
-                                        color: 'var(--text-muted)',
-                                        fontSize: '0.85rem',
-                                    }}
-                                >
-                                    No results found for "{searchQuery}"
-                                </div>
-                            )}
                     </div>
                 ) : viewMode === 'az' ? (
                     <>
@@ -652,6 +556,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                         key={table}
                                         table={table}
                                         onClick={() => onTableClick(table)}
+                                        onDoubleClick={() => onTableDoubleClick(table)}
                                         fromTagId={tag ? tag.id : null}
                                         tagColor={tag?.color}
                                         tagName={tag?.name}
@@ -671,11 +576,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         >
                             {savedQueries.length > 0 ? (
                                 savedQueries.map((query) => (
-                                    <SavedItemWithContextMenu
+                                    <SavedQueryItem
                                         key={query.id}
                                         name={query.name}
-                                        icon={<Icons.Code2 size={14} color="#8b5cf6" />}
-                                        onClick={() => onQueryClick?.(query)}
+                                        onOpen={() => onQueryClick?.(query)}
+                                        onRun={() => onRunSavedQuery?.(query)}
                                         onContextMenu={(e) => handleContextMenu(e, 'query', query)}
                                     />
                                 ))
@@ -689,37 +594,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     }}
                                 >
                                     No saved queries
-                                </div>
-                            )}
-                        </CollapsibleSection>
-
-                        <CollapsibleSection
-                            title="Functions"
-                            count={savedFunctions.length}
-                            icon={<Icons.MathFunction size={16} color="#f59e0b" />}
-                            isOpen={expandedSections.has('az-functions')}
-                            onToggle={() => toggleSection('az-functions')}
-                        >
-                            {savedFunctions.length > 0 ? (
-                                savedFunctions.map((func) => (
-                                    <SavedItemWithContextMenu
-                                        key={func.id}
-                                        name={func.name}
-                                        icon={<Icons.MathFunction size={14} color="#f59e0b" />}
-                                        onClick={() => onFunctionClick?.(func)}
-                                        onContextMenu={(e) => handleContextMenu(e, 'function', func)}
-                                    />
-                                ))
-                            ) : (
-                                <div
-                                    style={{
-                                        padding: '0.5rem',
-                                        color: 'var(--text-muted)',
-                                        fontSize: '0.8rem',
-                                        fontStyle: 'italic',
-                                    }}
-                                >
-                                    No functions
                                 </div>
                             )}
                         </CollapsibleSection>
@@ -739,6 +613,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 tag={g.tag}
                                 tables={g.tables}
                                 onTableClick={onTableClick}
+                                onTableDoubleClick={onTableDoubleClick}
                                 color={g.tag.color}
                                 isOpen={expandedSections.has(`tag-${g.tag.id}`)}
                                 onToggle={() => toggleSection(`tag-${g.tag.id}`)}
@@ -751,6 +626,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             tag={null}
                             tables={untagged}
                             onTableClick={onTableClick}
+                            onTableDoubleClick={onTableDoubleClick}
                             isOpen={expandedSections.has('tag-untagged')}
                             onToggle={() => toggleSection('tag-untagged')}
                             onTableContextMenu={(e, table) => handleContextMenu(e, 'table', table)}
@@ -847,166 +723,99 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             {/* Global Context Menu */}
             {contextMenu && (
-                <ContextMenu
-                    x={contextMenu.x}
-                    y={contextMenu.y}
-                    onClose={() => setContextMenu(null)}
-                    style={{
-                        backgroundColor: 'var(--bg-secondary)',
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '6px',
-                        boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                        minWidth: '160px',
-                        overflow: 'hidden',
-                    }}
-                >
-                    {contextMenu.type === 'table' && (
-                        <>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onGetTableSchema?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.FileText size={14} /> Get Schema
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onEditTableSchema?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Pencil size={14} /> Edit Schema
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onDuplicateTable?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Copy size={14} /> Duplicate Table
-                                </div>
-                            </div>
-                            <div style={{ borderTop: '1px solid var(--border-color)', margin: '4px 0' }}></div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onTruncateTable?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                                style={{ color: '#ef4444' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.AlertCircle size={14} /> Truncate Table
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onDropTable?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                                style={{ color: '#ef4444' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Trash2 size={14} /> Drop Table
-                                </div>
-                            </div>
-                        </>
-                    )}
-
-                    {contextMenu.type === 'tag' && (
-                        <>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    handleEditTag(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Pencil size={14} /> Edit Tag
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    handleDeleteTag(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                                style={{ color: '#ef4444' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Trash2 size={14} /> Delete Tag
-                                </div>
-                            </div>
-                        </>
-                    )}
-
-                    {contextMenu.type === 'query' && (
-                        <>
-                            {/* Assuming onQueryClick works as load. Edit logic needed? Typically 'Load' is click. */}
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onQueryClick?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Code2 size={14} /> Load Query
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onDeleteQuery?.(contextMenu.data.id);
-                                    setContextMenu(null);
-                                }}
-                                style={{ color: '#ef4444' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Trash2 size={14} /> Delete Query
-                                </div>
-                            </div>
-                        </>
-                    )}
-
-                    {contextMenu.type === 'function' && (
-                        <>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onEditFunction?.(contextMenu.data);
-                                    setContextMenu(null);
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Pencil size={14} /> Edit Function
-                                </div>
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onDeleteFunction?.(contextMenu.data.id);
-                                    setContextMenu(null);
-                                }}
-                                style={{ color: '#ef4444' }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <Icons.Trash2 size={14} /> Delete Function
-                                </div>
-                            </div>
-                        </>
-                    )}
+                <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)}>
+                    {(() => {
+                        // Every item closes the menu after running its action.
+                        const run = (action: () => void) => () => {
+                            action();
+                            setContextMenu(null);
+                        };
+                        switch (contextMenu.type) {
+                            case 'table':
+                                return (
+                                    <>
+                                        <MenuItem
+                                            icon={<Icons.FileText size={14} />}
+                                            onSelect={run(() => onGetTableSchema?.(contextMenu.data))}
+                                        >
+                                            Get schema
+                                        </MenuItem>
+                                        <MenuItem
+                                            icon={<Icons.Pencil size={14} />}
+                                            onSelect={run(() => onEditTableSchema?.(contextMenu.data))}
+                                        >
+                                            Edit schema
+                                        </MenuItem>
+                                        <MenuItem
+                                            icon={<Icons.Copy size={14} />}
+                                            onSelect={run(() => onDuplicateTable?.(contextMenu.data))}
+                                        >
+                                            Duplicate table
+                                        </MenuItem>
+                                        <MenuSeparator />
+                                        <MenuItem
+                                            danger
+                                            icon={<Icons.AlertCircle size={14} />}
+                                            onSelect={run(() => onTruncateTable?.(contextMenu.data))}
+                                        >
+                                            Truncate table
+                                        </MenuItem>
+                                        <MenuItem
+                                            danger
+                                            icon={<Icons.Trash2 size={14} />}
+                                            onSelect={run(() => onDropTable?.(contextMenu.data))}
+                                        >
+                                            Drop table
+                                        </MenuItem>
+                                    </>
+                                );
+                            case 'tag':
+                                return (
+                                    <>
+                                        <MenuItem
+                                            icon={<Icons.Pencil size={14} />}
+                                            onSelect={run(() => handleEditTag(contextMenu.data))}
+                                        >
+                                            Edit tag
+                                        </MenuItem>
+                                        <MenuItem
+                                            danger
+                                            icon={<Icons.Trash2 size={14} />}
+                                            onSelect={run(() => handleDeleteTag(contextMenu.data))}
+                                        >
+                                            Delete tag
+                                        </MenuItem>
+                                    </>
+                                );
+                            case 'query':
+                                return (
+                                    <>
+                                        <MenuItem
+                                            icon={<Icons.Play size={14} />}
+                                            onSelect={run(() => onRunSavedQuery?.(contextMenu.data))}
+                                        >
+                                            Run query
+                                        </MenuItem>
+                                        <MenuItem
+                                            icon={<Icons.Code2 size={14} />}
+                                            onSelect={run(() => onQueryClick?.(contextMenu.data))}
+                                        >
+                                            Open in editor
+                                        </MenuItem>
+                                        <MenuSeparator />
+                                        <MenuItem
+                                            danger
+                                            icon={<Icons.Trash2 size={14} />}
+                                            onSelect={run(() => onDeleteQuery?.(contextMenu.data.id))}
+                                        >
+                                            Delete query
+                                        </MenuItem>
+                                    </>
+                                );
+                            default:
+                                return null;
+                        }
+                    })()}
                 </ContextMenu>
             )}
         </div>

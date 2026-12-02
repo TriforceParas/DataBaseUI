@@ -6,6 +6,7 @@
  */
 
 import { useCallback } from 'react';
+import { alertDialog } from '../components/common/dialogService';
 import * as api from '../api';
 import {
     type Connection,
@@ -120,7 +121,7 @@ export const useSchemaOperations = ({
                 setActiveTabId(tabId);
             } catch (e) {
                 console.error('Failed to fetch table schema:', e);
-                alert(`Failed to fetch table schema: ${e}`);
+                void alertDialog({ title: 'Could not load table schema', message: String(e), danger: true });
             }
         },
         [tabs, setTabs, setActiveTabId, setTableCreatorStates, setOriginalSchemas, getConnectionString]

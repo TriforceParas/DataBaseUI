@@ -1,0 +1,159 @@
+//! Opaque backend sessions: the renderer only ever holds a `session:<uuid>` handle.
+
+use super::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::RwLock;
+use tokio::process::Child;
+use tokio::sync::Mutex;
+
+#[derive(Clone)]
+pub struct Session {
+    pub connection_id: i64,
+    pub database_name: Option<String>,
+    pub pool: PoolWrapper,
+    /// Keeps an SSH forwarding process alive for the lifetime of this session.
+    pub tunnel: Option<Arc<Mutex<Child>>>,
+    pub read_only: bool,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+    pub environment: String,
+}
+
+pub struct SessionManager {
+    sessions: RwLock<HashMap<String, Session>>,
+}
+
+pub struct NewSession {
+    pub connection_id: i64,
+    pub database_name: Option<String>,
+    pub pool: PoolWrapper,
+    pub tunnel: Option<Arc<Mutex<Child>>>,
+    pub read_only: bool,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+    pub environment: String,
+}
+
+impl SessionManager {
+    pub fn new() -> Self {
+        Self {
+            sessions: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn create_session(&self, config: NewSession) -> String {
+        let NewSession {
+            connection_id,
+            database_name,
+            pool,
+            tunnel,
+            read_only,
+            query_timeout_seconds,
+            query_row_limit,
+            query_result_limit_bytes,
+            environment,
+        } = config;
+        let id = format!("session:{}", uuid::Uuid::new_v4());
+        let session = Session {
+            connection_id,
+            database_name,
+            pool,
+            tunnel,
+            read_only,
+            query_timeout_seconds,
+            query_row_limit,
+            query_result_limit_bytes,
+            environment,
+        };
+        self.sessions
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(id.clone(), session);
+        id
+    }
+
+    pub fn get_session(&self, id: &str) -> Option<Session> {
+        self.sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .cloned()
+    }
+
+    pub fn find_session(&self, connection_id: i64, database_name: Option<&str>) -> Option<String> {
+        self.sessions
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|(_, session)| {
+                session.connection_id == connection_id
+                    && session.database_name.as_deref() == database_name
+            })
+            .map(|(id, _)| id.clone())
+    }
+
+    pub fn remove_session(&self, id: &str) {
+        self.sessions
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
+    }
+}
+
+pub async fn get_connection(
+    state: &AppState,
+    connection_string: &str,
+) -> Result<PoolWrapper, String> {
+    if connection_string.starts_with("session:") {
+        if let Some(session) = state.sessions.get_session(connection_string) {
+            return Ok(session.pool);
+        }
+        return Err("Session expired or invalid".to_string());
+    }
+    Err(
+        "Raw database connection strings are not accepted; an active session is required"
+            .to_string(),
+    )
+}
+
+pub async fn get_write_connection(
+    state: &AppState,
+    session_id: &str,
+) -> Result<PoolWrapper, String> {
+    let session = state
+        .sessions
+        .get_session(session_id)
+        .ok_or_else(|| "Session expired or invalid".to_string())?;
+    if session.read_only {
+        return Err(
+            "This connection is read-only; write operations are blocked by DB+".to_string(),
+        );
+    }
+    Ok(session.pool)
+}
+
+#[derive(Clone, Debug)]
+pub struct SessionPolicy {
+    pub read_only: bool,
+    pub environment: String,
+    pub query_timeout_seconds: u64,
+    pub query_row_limit: usize,
+    pub query_result_limit_bytes: usize,
+}
+
+pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionPolicy, String> {
+    let session = state
+        .sessions
+        .get_session(session_id)
+        .ok_or_else(|| "Session expired or invalid".to_string())?;
+    Ok(SessionPolicy {
+        read_only: session.read_only,
+        environment: session.environment,
+        query_timeout_seconds: session.query_timeout_seconds,
+        query_row_limit: session.query_row_limit,
+        query_result_limit_bytes: session.query_result_limit_bytes,
+    })
+}

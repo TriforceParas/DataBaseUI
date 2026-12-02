@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useRef } from 'react';
+import { alertDialog } from '../components/common/dialogService';
 import * as api from '../api';
 import {
     type BatchChange,
@@ -145,7 +146,7 @@ export const useDataMutation = ({
                 await fetchTableData(activeTab.id, activeTab.title);
                 addLog('Parameterized batch insert', 'Success', activeTab.title, undefined, Number(affected));
             } catch (e) {
-                alert(`Insert failed: ${e}`);
+                void alertDialog({ title: 'Insert failed', message: String(e), danger: true });
                 addLog('Parameterized batch insert', 'Error', activeTab.title, String(e));
             }
         },

@@ -43,10 +43,9 @@ interface ModalManagerProps {
         onDiscard: () => void;
     };
     saveItem: {
-        modal: { type: 'query' | 'function' } | null;
-        setModal: (val: { type: 'query' | 'function' } | null) => void;
+        modal: { type: 'query' } | null;
+        setModal: (val: { type: 'query' } | null) => void;
         onSaveQuery: (name: string) => void;
-        onSaveFunction: (name: string) => void;
     };
 }
 
@@ -117,14 +116,7 @@ export const ModalManager: React.FC<ModalManagerProps> = ({
             <SaveQueryModal
                 isOpen={saveItem.modal !== null}
                 onClose={() => saveItem.setModal(null)}
-                onSave={(name) => {
-                    if (saveItem.modal?.type === 'query') {
-                        saveItem.onSaveQuery(name);
-                    } else if (saveItem.modal?.type === 'function') {
-                        saveItem.onSaveFunction(name);
-                    }
-                }}
-                type={saveItem.modal?.type || 'query'}
+                onSave={(name) => saveItem.onSaveQuery(name)}
             />
         </>
     );

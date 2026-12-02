@@ -5,11 +5,10 @@ interface SaveQueryModalProps {
     isOpen: boolean;
     onClose: () => void;
     onSave: (name: string) => void;
-    type: 'query' | 'function';
     initialName?: string;
 }
 
-export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({ isOpen, onClose, onSave, type, initialName = '' }) => {
+export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({ isOpen, onClose, onSave, initialName = '' }) => {
     const [name, setName] = useState(initialName);
     const [error, setError] = useState<string | null>(null);
 
@@ -75,7 +74,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({ isOpen, onClose,
                     }}
                 >
                     <h3 style={{ margin: 0, color: 'var(--text-primary)', fontSize: '1.1rem', fontWeight: 600 }}>
-                        Save {type === 'query' ? 'Query' : 'Function'}
+                        Save query
                     </h3>
                     <div
                         onClick={onClose}
@@ -115,7 +114,7 @@ export const SaveQueryModal: React.FC<SaveQueryModalProps> = ({ isOpen, onClose,
                             setError(null);
                         }}
                         onKeyDown={handleKeyDown}
-                        placeholder={type === 'query' ? 'My Query' : 'My Function'}
+                        placeholder="My query"
                         autoFocus
                         style={{
                             width: '100%',

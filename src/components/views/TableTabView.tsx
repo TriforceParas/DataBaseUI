@@ -1,4 +1,6 @@
 import React, { useState, useRef } from 'react';
+import { RefreshIcon } from '../common/RefreshIcon';
+import { useBusyAction } from '../../hooks/useBusyAction';
 import { Icons } from '../../assets/icons';
 import styles from '../../styles/MainLayout.module.css';
 import { DataGrid } from '../datagrid/DataGrid';
@@ -11,6 +13,7 @@ import {
     type DbType,
 } from '../../types/index';
 import { FilterModal } from '../modals/FilterModal';
+import { MenuButton } from '../common/MenuButton';
 import { countEnabledConditions } from '../../features/filters/filterModel';
 import { type FilterGroup } from '../../types';
 
@@ -23,17 +26,16 @@ interface TableTabViewProps {
     pendingChanges: Record<string, PendingChange[]>;
     highlightRowIndex: number | null;
     tableSchemas: Record<string, ColumnSchema[]>;
-    activeDropdown: 'copy' | 'export' | 'pageSize' | null;
-    setActiveDropdown: (val: 'copy' | 'export' | 'pageSize' | null) => void;
 
     // Filter State
     filters: FilterGroup;
     onFiltersChange: (filters: FilterGroup) => void;
     dbType: DbType;
+    rowLimit: number;
 
     // Actions
     onInsertRow: () => void;
-    onRefresh: () => void;
+    onRefresh: () => void | Promise<void>;
     onDeleteRows: () => void;
     onCopy: (format: 'CSV' | 'JSON') => void;
     onExport: (format: 'CSV' | 'JSON') => void;
@@ -54,11 +56,10 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
     pendingChanges,
     highlightRowIndex,
     tableSchemas,
-    activeDropdown,
-    setActiveDropdown,
     filters,
     onFiltersChange,
     dbType,
+    rowLimit,
     onInsertRow,
     onRefresh,
     onDeleteRows,
@@ -71,8 +72,13 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
     onRowDelete,
     onRecoverRow,
 }) => {
-    const pag = paginationMap[activeTab.id] || { page: 1, pageSize: 20, total: 0 };
+    const refresh = useBusyAction(onRefresh);
+    const defaultPageSize = Math.min(200, rowLimit);
+    const pag = paginationMap[activeTab.id] || { page: 1, pageSize: defaultPageSize, total: 0 };
     const totalPages = Math.ceil(pag.total / pag.pageSize) || 1;
+    const allRowsPageSize = Math.max(1, rowLimit);
+    const rowCountOptions: Array<number | 'All'> = [200, 500, 1000, 5000, 'All'];
+    const allRowsSelected = pag.pageSize === allRowsPageSize && allRowsPageSize > 5000;
     const [showFilterModal, setShowFilterModal] = useState(false);
     const filterButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -84,160 +90,58 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
     return (
         <>
             <div className={styles.tableToolbar}>
-                <button className={styles.primaryBtn} onClick={onInsertRow}>
-                    <Icons.Plus size={14} /> Insert
+                <button
+                    className={styles.secondaryBtn}
+                    onClick={() => void refresh.run()}
+                    title="Reload rows"
+                    aria-busy={refresh.busy}
+                >
+                    <RefreshIcon spinning={refresh.busy} /> Refresh
                 </button>
-
-                <button className={styles.toolbarBtn} onClick={onRefresh} title="Refresh">
-                    <Icons.RefreshCw size={14} />
-                </button>
-                <div className={styles.verticalDivider} style={{ height: 16 }}></div>
                 <button
                     ref={filterButtonRef}
-                    className={styles.toolbarBtn}
-                    title="Filter"
+                    className={`${styles.secondaryBtn} ${activeFilterCount > 0 || showFilterModal ? styles.btnActive : ''}`}
+                    title="Filter rows"
                     onClick={() => setShowFilterModal(!showFilterModal)}
-                    style={{
-                        position: 'relative',
-                        backgroundColor:
-                            activeFilterCount > 0 || showFilterModal ? 'var(--bg-tertiary)' : 'transparent',
-                    }}
                 >
-                    <Icons.Filter size={14} />
-                    {activeFilterCount > 0 && (
-                        <span
-                            style={{
-                                position: 'absolute',
-                                top: '-4px',
-                                right: '-4px',
-                                backgroundColor: 'var(--accent-primary)',
-                                color: '#fff',
-                                fontSize: '0.65rem',
-                                fontWeight: 600,
-                                minWidth: '14px',
-                                height: '14px',
-                                borderRadius: '50%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                            }}
-                        >
-                            {activeFilterCount}
-                        </span>
-                    )}
+                    <Icons.Filter size={14} /> Filter
+                    {activeFilterCount > 0 && <span className={styles.btnBadge}>{activeFilterCount}</span>}
+                </button>
+                <button className={styles.primaryBtn} onClick={onInsertRow} title="Add a new row">
+                    <Icons.Plus size={14} /> Add row
                 </button>
 
                 {selectedIndices.size > 0 && (
                     <>
-                        <button
-                            className={styles.outlineBtn}
-                            onClick={onDeleteRows}
-                            style={{
-                                border: '1px solid #ef4444',
-                                color: '#ef4444',
-                                backgroundColor: 'transparent',
-                                marginRight: '0.5rem',
-                            }}
-                        >
-                            <Icons.Trash2 size={14} style={{ marginRight: 4 }} /> Delete ({selectedIndices.size})
+                        <span className={styles.verticalDivider} />
+                        <button className={`${styles.secondaryBtn} ${styles.dangerBtn}`} onClick={onDeleteRows}>
+                            <Icons.Trash2 size={14} /> Delete ({selectedIndices.size})
                         </button>
 
-                        {/* Copy Dropdown */}
-                        <div style={{ position: 'relative', display: 'inline-block', marginRight: '0.5rem' }}>
-                            <button
-                                className={styles.secondaryBtn}
-                                onClick={() => setActiveDropdown(activeDropdown === 'copy' ? null : 'copy')}
-                            >
-                                <Icons.Copy size={14} style={{ marginRight: 4 }} /> Copy{' '}
-                                <Icons.ChevronDown size={12} style={{ marginLeft: 2 }} />
-                            </button>
-                            {activeDropdown === 'copy' && (
-                                <div
-                                    className={styles.dropdownMenu}
-                                    style={{
-                                        position: 'absolute',
-                                        top: '100%',
-                                        left: 0,
-                                        zIndex: 100,
-                                        backgroundColor: 'var(--bg-primary)',
-                                        border: '1px solid var(--border-color)',
-                                        borderRadius: '4px',
-                                        marginTop: '4px',
-                                        boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                        minWidth: '100px',
-                                    }}
-                                >
-                                    <div
-                                        className={styles.dropdownItem}
-                                        onClick={() => {
-                                            onCopy('CSV');
-                                            setActiveDropdown(null);
-                                        }}
-                                        style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                                    >
-                                        As CSV
-                                    </div>
-                                    <div
-                                        className={styles.dropdownItem}
-                                        onClick={() => {
-                                            onCopy('JSON');
-                                            setActiveDropdown(null);
-                                        }}
-                                        style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                                    >
-                                        As JSON
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-                        {/* Export Dropdown */}
-                        <div style={{ position: 'relative', display: 'inline-block' }}>
-                            <button
-                                className={styles.secondaryBtn}
-                                onClick={() => setActiveDropdown(activeDropdown === 'export' ? null : 'export')}
-                            >
-                                <Icons.Download size={14} style={{ marginRight: 4 }} /> Export{' '}
-                                <Icons.ChevronDown size={12} style={{ marginLeft: 2 }} />
-                            </button>
-                            {activeDropdown === 'export' && (
-                                <div
-                                    className={styles.dropdownMenu}
-                                    style={{
-                                        position: 'absolute',
-                                        top: '100%',
-                                        left: 0,
-                                        zIndex: 100,
-                                        backgroundColor: 'var(--bg-primary)',
-                                        border: '1px solid var(--border-color)',
-                                        borderRadius: '4px',
-                                        marginTop: '4px',
-                                        boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                        minWidth: '100px',
-                                    }}
-                                >
-                                    <div
-                                        className={styles.dropdownItem}
-                                        onClick={() => {
-                                            onExport('CSV');
-                                            setActiveDropdown(null);
-                                        }}
-                                        style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                                    >
-                                        As CSV
-                                    </div>
-                                    <div
-                                        className={styles.dropdownItem}
-                                        onClick={() => {
-                                            onExport('JSON');
-                                            setActiveDropdown(null);
-                                        }}
-                                        style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                                    >
-                                        As JSON
-                                    </div>
-                                </div>
-                            )}
-                        </div>
+                        <MenuButton
+                            label={
+                                <>
+                                    <Icons.Copy size={14} /> Copy
+                                </>
+                            }
+                            buttonClassName={styles.secondaryBtn}
+                            items={[
+                                { label: 'As CSV', onSelect: () => onCopy('CSV') },
+                                { label: 'As JSON', onSelect: () => onCopy('JSON') },
+                            ]}
+                        />
+                        <MenuButton
+                            label={
+                                <>
+                                    <Icons.Download size={14} /> Export
+                                </>
+                            }
+                            buttonClassName={styles.secondaryBtn}
+                            items={[
+                                { label: 'As CSV', onSelect: () => onExport('CSV') },
+                                { label: 'As JSON', onSelect: () => onExport('JSON') },
+                            ]}
+                        />
                     </>
                 )}
 
@@ -246,12 +150,13 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
                         marginLeft: 'auto',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '1rem',
-                        fontSize: '0.85rem',
+                        gap: '0.75rem',
+                        fontSize: '0.8rem',
                         color: 'var(--text-secondary)',
+                        fontVariantNumeric: 'tabular-nums',
                     }}
                 >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                         <button
                             className={styles.iconBtn}
                             disabled={pag.page <= 1}
@@ -260,8 +165,8 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
                         >
                             <Icons.ChevronLeft size={16} />
                         </button>
-                        <span style={{ minWidth: '60px', textAlign: 'center' }}>
-                            {pag.page} of {totalPages}
+                        <span style={{ minWidth: '64px', textAlign: 'center' }}>
+                            Page {pag.page} of {totalPages}
                         </span>
                         <button
                             className={styles.iconBtn}
@@ -273,71 +178,35 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
                         </button>
                     </div>
 
-                    <div style={{ position: 'relative' }}>
-                        <button
-                            className={styles.secondaryBtn}
-                            onClick={() => setActiveDropdown(activeDropdown === 'pageSize' ? null : 'pageSize')}
-                        >
-                            {pag.pageSize >= 5000 ? 'All Rows' : `${pag.pageSize} rows`}{' '}
-                            <Icons.ChevronDown size={12} style={{ marginLeft: 4 }} />
-                        </button>
-                        {activeDropdown === 'pageSize' && (
-                            <div
-                                className={styles.dropdownMenu}
-                                style={{
-                                    position: 'absolute',
-                                    top: '100%',
-                                    right: 0,
-                                    zIndex: 100,
-                                    backgroundColor: 'var(--bg-primary)',
-                                    border: '1px solid var(--border-color)',
-                                    borderRadius: '4px',
-                                    marginTop: '4px',
-                                    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                    minWidth: '80px',
-                                }}
-                            >
-                                {[20, 50, 100, 200, 'All'].map((size) => {
-                                    const isAll = size === 'All';
-                                    const value = isAll ? pag.total || 10000 : (size as number);
-                                    return (
-                                        <div
-                                            key={size}
-                                            className={styles.dropdownItem}
-                                            onClick={() => {
-                                                setActiveDropdown(null);
-                                                onPageSizeChange(value);
-                                            }}
-                                            style={{
-                                                padding: '8px 12px',
-                                                cursor: 'pointer',
-                                                fontSize: '0.9rem',
-                                                backgroundColor:
-                                                    pag.pageSize === value ? 'var(--bg-tertiary)' : 'transparent',
-                                            }}
-                                        >
-                                            {size === 'All' ? 'All Rows' : size}
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
+                    <MenuButton
+                        label={
+                            allRowsSelected
+                                ? `All rows (max ${allRowsPageSize.toLocaleString()})`
+                                : `${pag.pageSize.toLocaleString()} rows`
+                        }
+                        buttonClassName={styles.secondaryBtn}
+                        align="right"
+                        items={rowCountOptions.map((size) => {
+                            const value = size === 'All' ? allRowsPageSize : size;
+                            const unavailable = size !== 'All' && value > rowLimit;
+                            return {
+                                label:
+                                    size === 'All'
+                                        ? `All (max ${allRowsPageSize.toLocaleString()})`
+                                        : size.toLocaleString(),
+                                selected: pag.pageSize === value,
+                                disabled: unavailable,
+                                title: unavailable ? 'Exceeds this connection’s row budget' : undefined,
+                                onSelect: () => onPageSizeChange(value),
+                            };
+                        })}
+                    />
 
-                    <div style={{ minWidth: '80px', textAlign: 'right' }}>{pag.total} rows</div>
+                    <div style={{ minWidth: '80px', textAlign: 'right' }}>{pag.total.toLocaleString()} rows</div>
                 </div>
             </div>
-            <div style={{ flex: 1, padding: '1rem', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                <div
-                    style={{
-                        flex: 1,
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '6px',
-                        background: 'var(--bg-secondary)',
-                        overflow: 'hidden',
-                        marginBottom: '0.5rem',
-                    }}
-                >
+            <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                     <DataGrid
                         key={activeTab.id}
                         data={
@@ -362,9 +231,7 @@ export const TableTabView: React.FC<TableTabViewProps> = ({
                         }
                         foreignKeys={
                             new Set(
-                                tableSchemas[activeTab.title]
-                                    ?.filter((c) => c.name.endsWith('_id') && c.name !== 'id')
-                                    .map((c) => c.name) || []
+                                tableSchemas[activeTab.title]?.filter((c) => c.foreign_key).map((c) => c.name) || []
                             )
                         }
                         onDeleteRow={onRowDelete}

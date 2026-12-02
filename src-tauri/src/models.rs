@@ -29,6 +29,8 @@ pub struct Connection {
     pub idle_timeout_seconds: i32,
     pub ssh_timeout_seconds: i32,
     pub cloud_provider: Option<String>,
+    /// When a session was last opened for this connection (UTC, `YYYY-MM-DD HH:MM:SS`).
+    pub last_opened_at: Option<String>,
     pub created_at: String,
 }
 
@@ -108,16 +110,6 @@ pub struct SavedQuery {
     pub id: i64,
     pub name: String,
     pub query: String,
-    pub connection_id: i64,
-    pub database_name: Option<String>,
-    pub created_at: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
-pub struct SavedFunction {
-    pub id: i64,
-    pub name: String,
-    pub function_body: String,
     pub connection_id: i64,
     pub database_name: Option<String>,
     pub created_at: String,

@@ -1,5 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { typedConfirmDialog } from '../common/dialogService';
+import {
+    isTransactionPooler,
+    parseConnectionUrl,
+    supabaseEndpoint,
+    supabaseProjectRef,
+} from '../../features/connections/connectionUrl';
+import helperStyles from '../../styles/ConnectionHelpers.module.css';
+import styles from '../../styles/ConnectionWindow.module.css';
+import { SupabaseGuide } from './SupabaseGuide';
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -16,10 +25,9 @@ import {
     type TlsCertificate,
 } from '../../types';
 import { openErrorWindow, openVaultWindow } from '../../utils/windowManager';
-import { DatabaseIcon } from '../common';
+import { DatabaseIcon, ThemedSelect } from '../common';
 import { getEngineDefinition, supportsEngineCapability } from '../../features/connections/engineCapabilities';
 import * as api from '../../api';
-import styles from '../../styles/ConnectionWindow.module.css';
 
 type CloudPreset = {
     id: string;
@@ -102,7 +110,7 @@ const CLOUD_PRESETS: CloudPreset[] = [
         dbType: 'postgres',
         port: 5432,
         sslMode: 'verify-full',
-        hint: 'Use the direct or pooler hostname from Supabase connection settings.',
+        hint: 'Paste the connection string from Supabase → Connect, or enter the direct or pooler host. Full TLS verification needs Supabase’s CA certificate in the vault.',
     },
     {
         id: 'planetscale:mysql',
@@ -151,205 +159,19 @@ const CLOUD_PRESETS: CloudPreset[] = [
     },
 ];
 
-const inputStyle: React.CSSProperties = {
-    width: '100%',
-    padding: '0.68rem 0.75rem',
-    border: '1px solid var(--border-color)',
-    borderRadius: 6,
-    background: 'var(--bg-tertiary)',
-    color: 'var(--text-primary)',
-    boxSizing: 'border-box',
-};
-
-const labelStyle: React.CSSProperties = {
-    display: 'block',
-    marginBottom: 5,
-    color: 'var(--text-secondary)',
-    fontSize: '0.8rem',
-    fontWeight: 600,
-};
-
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
-    <section
-        style={{
-            border: '1px solid var(--border-color)',
-            borderRadius: 9,
-            background: 'var(--bg-secondary)',
-            padding: '1rem',
-            marginBottom: '1rem',
-        }}
-    >
-        <div style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.85rem' }}>{title}</div>
+    <section className={styles.section}>
+        <div className={styles.sectionTitle}>{title}</div>
         {children}
     </section>
 );
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
-    <label style={{ display: 'block', flex: 1 }}>
-        <span style={labelStyle}>{label}</span>
+    <label className={styles.field}>
+        <span className={styles.label}>{label}</span>
         {children}
     </label>
 );
-
-interface SelectOption {
-    value: string;
-    label: string;
-    disabled?: boolean;
-}
-
-interface ThemedSelectProps {
-    value: string;
-    options: SelectOption[];
-    onChange: (value: string) => void;
-    ariaLabel: string;
-    disabled?: boolean;
-}
-
-const ThemedSelect = ({ value, options, onChange, ariaLabel, disabled = false }: ThemedSelectProps) => {
-    const triggerRef = useRef<HTMLButtonElement>(null);
-    const menuRef = useRef<HTMLDivElement>(null);
-    const [open, setOpen] = useState(false);
-    const [activeIndex, setActiveIndex] = useState(0);
-    const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
-    const selectedIndex = options.findIndex((option) => option.value === value);
-    const selectedOption = options[selectedIndex] ?? options[0];
-
-    const updateMenuPosition = useCallback(() => {
-        const trigger = triggerRef.current;
-        if (!trigger) return;
-        const rect = trigger.getBoundingClientRect();
-        const viewportPadding = 8;
-        const estimatedHeight = Math.min(260, options.length * 42 + 10);
-        const spaceBelow = window.innerHeight - rect.bottom - viewportPadding;
-        const openAbove = spaceBelow < estimatedHeight && rect.top > spaceBelow;
-        const top = openAbove
-            ? Math.max(viewportPadding, rect.top - estimatedHeight - 4)
-            : Math.min(rect.bottom + 4, window.innerHeight - viewportPadding);
-        const width = Math.min(rect.width, window.innerWidth - viewportPadding * 2);
-        const left = Math.min(
-            Math.max(viewportPadding, rect.left),
-            Math.max(viewportPadding, window.innerWidth - width - viewportPadding)
-        );
-        setMenuStyle({ top, left, width, maxHeight: estimatedHeight });
-    }, [options.length]);
-
-    useEffect(() => {
-        if (!open) return;
-        updateMenuPosition();
-        const handleOutsidePointer = (event: PointerEvent) => {
-            const target = event.target as Node;
-            if (!triggerRef.current?.contains(target) && !menuRef.current?.contains(target)) {
-                setOpen(false);
-            }
-        };
-        const handleLayoutChange = () => updateMenuPosition();
-        document.addEventListener('pointerdown', handleOutsidePointer);
-        window.addEventListener('resize', handleLayoutChange);
-        window.addEventListener('scroll', handleLayoutChange, true);
-        return () => {
-            document.removeEventListener('pointerdown', handleOutsidePointer);
-            window.removeEventListener('resize', handleLayoutChange);
-            window.removeEventListener('scroll', handleLayoutChange, true);
-        };
-    }, [open, updateMenuPosition]);
-
-    useEffect(() => {
-        if (open) setActiveIndex(Math.max(0, selectedIndex));
-    }, [open, selectedIndex]);
-
-    const moveActive = (direction: 1 | -1) => {
-        if (options.length === 0) return;
-        let next = activeIndex;
-        for (let attempts = 0; attempts < options.length; attempts += 1) {
-            next = (next + direction + options.length) % options.length;
-            if (!options[next]?.disabled) {
-                setActiveIndex(next);
-                return;
-            }
-        }
-    };
-
-    const selectOption = (option: SelectOption) => {
-        if (option.disabled) return;
-        onChange(option.value);
-        setOpen(false);
-        triggerRef.current?.focus();
-    };
-
-    const menu = open
-        ? createPortal(
-              <div
-                  ref={menuRef}
-                  id={`${ariaLabel.replace(/\s+/g, '-').toLowerCase()}-options`}
-                  className={styles.selectMenu}
-                  style={menuStyle}
-                  role="listbox"
-                  aria-label={`${ariaLabel} options`}
-              >
-                  {options.map((option, index) => {
-                      const selected = option.value === value;
-                      return (
-                          <button
-                              key={option.value}
-                              type="button"
-                              role="option"
-                              aria-selected={selected}
-                              disabled={option.disabled}
-                              className={`${styles.selectOption} ${index === activeIndex ? styles.selectOptionActive : ''} ${selected ? styles.selectOptionSelected : ''}`}
-                              onMouseEnter={() => setActiveIndex(index)}
-                              onClick={() => selectOption(option)}
-                          >
-                              <span className={styles.selectOptionLabel}>{option.label}</span>
-                              {selected && <span className={styles.selectOptionCheck}>✓</span>}
-                          </button>
-                      );
-                  })}
-              </div>,
-              document.body
-          )
-        : null;
-
-    return (
-        <div className={styles.selectRoot}>
-            <button
-                ref={triggerRef}
-                type="button"
-                role="combobox"
-                aria-label={ariaLabel}
-                aria-expanded={open}
-                aria-haspopup="listbox"
-                aria-controls={`${ariaLabel.replace(/\s+/g, '-').toLowerCase()}-options`}
-                disabled={disabled}
-                className={`${styles.selectTrigger} ${disabled ? styles.selectTriggerDisabled : ''}`}
-                onClick={() => {
-                    if (!disabled) setOpen((current) => !current);
-                }}
-                onKeyDown={(event) => {
-                    if (disabled) return;
-                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-                        event.preventDefault();
-                        if (!open) setOpen(true);
-                        else moveActive(event.key === 'ArrowDown' ? 1 : -1);
-                    } else if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        if (open && options[activeIndex]) selectOption(options[activeIndex]);
-                        else setOpen(true);
-                    } else if (event.key === 'Escape') {
-                        setOpen(false);
-                    } else if (event.key === 'Tab') {
-                        setOpen(false);
-                    }
-                }}
-            >
-                <span className={styles.selectValue}>{selectedOption?.label ?? 'Select an option'}</span>
-                <span className={`${styles.selectChevron} ${open ? styles.selectChevronOpen : ''}`} aria-hidden="true">
-                    ▾
-                </span>
-            </button>
-            {menu}
-        </div>
-    );
-};
 
 const boundedNumber = (raw: string, min: number, max: number, setter: (value: number) => void) => {
     if (!/^\d*$/.test(raw)) return;
@@ -369,6 +191,9 @@ export const ConnectionWindow: React.FC = () => {
     const [tlsCertificateId, setTlsCertificateId] = useState('');
     const [cloudPresetId, setCloudPresetId] = useState('');
     const [cloudProvider, setCloudProvider] = useState<string | undefined>();
+    // Transient: cleared as soon as it is applied so a pasted password never lingers in state.
+    const [connectionUrl, setConnectionUrl] = useState('');
+    const [urlNotice, setUrlNotice] = useState<{ error: boolean; text: string } | null>(null);
     const [environment, setEnvironment] = useState<ConnectionEnvironment>('development');
     const [readOnly, setReadOnly] = useState(false);
 
@@ -498,6 +323,29 @@ export const ConnectionWindow: React.FC = () => {
         resetStatus();
     };
 
+    const applyConnectionUrl = () => {
+        const parsed = parseConnectionUrl(connectionUrl);
+        if ('error' in parsed) {
+            setUrlNotice({ error: true, text: parsed.error });
+            return;
+        }
+        if (parsed.dbType !== dbType) changeDatabaseType(parsed.dbType);
+        setHost(parsed.host);
+        setPort(parsed.port);
+        if (parsed.database) setDatabaseName(parsed.database);
+        if (parsed.dbType === 'postgres' && supabaseEndpoint(parsed.host, parsed.port)) {
+            setCloudPresetId('supabase:postgres');
+            setCloudProvider('supabase');
+            setSslMode('verify-full');
+        }
+        setConnectionUrl('');
+        const notes = ['Host, port, and database filled in.'];
+        if (parsed.username) notes.push(`Use username “${parsed.username}” in the vault credential you select below.`);
+        if (parsed.hadPassword) notes.push('The password in the string was not saved; keep it in a vault credential.');
+        setUrlNotice({ error: false, text: notes.join(' ') });
+        resetStatus();
+    };
+
     const payload = () => ({
         dbType,
         host,
@@ -561,10 +409,14 @@ export const ConnectionWindow: React.FC = () => {
             );
         }
         if (environment === 'production' && !readOnly) {
-            const confirmation = window.prompt(
-                `This profile permits writes to production.\n\nType ${name.trim()} to save:`
-            );
-            if (confirmation !== name.trim()) {
+            const confirmed = await typedConfirmDialog({
+                title: 'Save a writable production profile?',
+                message: 'This profile permits writes to a production database.',
+                expected: name.trim(),
+                confirmLabel: 'Save profile',
+                danger: true,
+            });
+            if (!confirmed) {
                 return openErrorWindow(
                     'Production Write Guard',
                     'Connection name did not match. The writable production profile was not saved.'
@@ -587,60 +439,35 @@ export const ConnectionWindow: React.FC = () => {
     };
 
     const presetHint = CLOUD_PRESETS.find((item) => item.id === cloudPresetId)?.hint;
+    const supabase = dbType === 'postgres' ? supabaseEndpoint(host, port) : null;
 
     return (
-        <div
-            style={{
-                height: '100vh',
-                background: 'var(--bg-primary)',
-                color: 'var(--text-primary)',
-                display: 'flex',
-                flexDirection: 'column',
-                fontFamily: 'Inter, system-ui, sans-serif',
-            }}
-        >
-            <header style={{ padding: '1.1rem 1.5rem', borderBottom: '1px solid var(--border-color)' }}>
-                <h2 style={{ margin: 0, fontSize: '1.15rem' }}>
-                    {connectionId ? 'Edit Connection' : 'New Secure Connection'}
-                </h2>
-                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.78rem', marginTop: 4 }}>
+        <div className={styles.window}>
+            <header className={styles.header}>
+                <h2 className={styles.title}>{connectionId ? 'Edit Connection' : 'New Secure Connection'}</h2>
+                <div className={styles.subtitle}>
                     Secrets stay in the operating-system vault; connection profiles contain metadata only.
                 </div>
             </header>
 
-            <main style={{ flex: 1, overflowY: 'auto', padding: '1.25rem 1.5rem' }}>
+            <main className={styles.main}>
                 <Section title="Target and safety">
-                    <div
-                        style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-                            gap: 8,
-                            marginBottom: '0.9rem',
-                        }}
-                    >
+                    <div className={styles.engineGrid}>
                         {(Object.keys({ mysql: 1, postgres: 1, sqlite: 1, mssql: 1, oracle: 1 }) as DbType[]).map(
                             (type) => (
                                 <button
                                     key={type}
                                     type="button"
                                     onClick={() => changeDatabaseType(type)}
-                                    style={{
-                                        flex: 1,
-                                        border: `2px solid ${dbType === type ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                                        borderRadius: 8,
-                                        background:
-                                            dbType === type
-                                                ? 'color-mix(in srgb, var(--accent-primary) 12%, transparent)'
-                                                : 'var(--bg-tertiary)',
-                                        color: 'var(--text-primary)',
-                                        padding: 10,
-                                        cursor: 'pointer',
-                                    }}
+                                    aria-pressed={dbType === type}
+                                    className={
+                                        dbType === type
+                                            ? `${styles.engineButton} ${styles.engineButtonActive}`
+                                            : styles.engineButton
+                                    }
                                 >
                                     <DatabaseIcon dbType={type} size={27} />
-                                    <div style={{ fontSize: '0.75rem', marginTop: 3 }}>
-                                        {getEngineDefinition(type).shortLabel}
-                                    </div>
+                                    <div className={styles.engineLabel}>{getEngineDefinition(type).shortLabel}</div>
                                 </button>
                             )
                         )}
@@ -661,29 +488,16 @@ export const ConnectionWindow: React.FC = () => {
                             />
                         </Field>
                     )}
-                    {presetHint && (
-                        <div style={{ marginTop: 7, color: 'var(--text-tertiary)', fontSize: '0.76rem' }}>
-                            {presetHint}
-                        </div>
-                    )}
+                    {presetHint && <div className={styles.hint}>{presetHint}</div>}
                     {engine.runtimeRequirement && (
-                        <div
-                            style={{
-                                marginTop: 8,
-                                padding: '0.65rem 0.75rem',
-                                borderRadius: 6,
-                                background: 'color-mix(in srgb, var(--accent-primary) 10%, transparent)',
-                                color: 'var(--text-secondary)',
-                                fontSize: '0.76rem',
-                            }}
-                        >
+                        <div className={styles.runtimeNote}>
                             <strong>{engine.shortLabel} runtime:</strong> {engine.runtimeRequirement}
                         </div>
                     )}
-                    <div style={{ display: 'flex', gap: 12, marginTop: '0.9rem' }}>
+                    <div className={`${styles.row} ${styles.rowSpacedWide}`}>
                         <Field label="Connection name">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 value={name}
                                 maxLength={128}
                                 onChange={(event) => {
@@ -711,16 +525,9 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                     </div>
                     <label
-                        style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 8,
-                            marginTop: '0.9rem',
-                            cursor: 'pointer',
-                            padding: 9,
-                            borderRadius: 6,
-                            background: readOnly ? 'rgba(34,197,94,.12)' : 'var(--bg-tertiary)',
-                        }}
+                        className={
+                            readOnly ? `${styles.readOnlyToggle} ${styles.readOnlyToggleOn}` : styles.readOnlyToggle
+                        }
                     >
                         <input
                             type="checkbox"
@@ -732,7 +539,7 @@ export const ConnectionWindow: React.FC = () => {
                         />
                         <span>
                             <strong>Read-only connection</strong>
-                            <small style={{ display: 'block', color: 'var(--text-tertiary)', marginTop: 2 }}>
+                            <small className={styles.toggleHint}>
                                 Enforced in the UI boundary, backend command layer, and database session.
                             </small>
                         </span>
@@ -742,9 +549,9 @@ export const ConnectionWindow: React.FC = () => {
                 <Section title="Database endpoint">
                     {dbType === 'sqlite' ? (
                         <Field label="SQLite database file">
-                            <div style={{ display: 'flex', gap: 8 }}>
+                            <div className={styles.inline}>
                                 <input
-                                    style={inputStyle}
+                                    className={styles.input}
                                     value={host}
                                     onChange={(event) => {
                                         setHost(event.target.value);
@@ -754,14 +561,7 @@ export const ConnectionWindow: React.FC = () => {
                                 />
                                 <button
                                     type="button"
-                                    style={{
-                                        ...inputStyle,
-                                        width: 'auto',
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 6,
-                                    }}
+                                    className={`${styles.button} ${styles.iconButton}`}
                                     onClick={async () => {
                                         const selected = await open({
                                             multiple: false,
@@ -778,10 +578,51 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                     ) : (
                         <>
-                            <div style={{ display: 'flex', gap: 12 }}>
+                            <Field label="Paste a connection string (optional)">
+                                <div className={helperStyles.pasteRow}>
+                                    <input
+                                        className={styles.input}
+                                        value={connectionUrl}
+                                        spellCheck={false}
+                                        autoComplete="off"
+                                        onChange={(event) => {
+                                            setConnectionUrl(event.target.value);
+                                            setUrlNotice(null);
+                                        }}
+                                        onKeyDown={(event) => {
+                                            if (event.key === 'Enter') {
+                                                event.preventDefault();
+                                                applyConnectionUrl();
+                                            }
+                                        }}
+                                        placeholder="postgresql://user@host:5432/postgres"
+                                    />
+                                    <button
+                                        type="button"
+                                        className={`${styles.button} ${styles.nowrap}`}
+                                        disabled={!connectionUrl.trim()}
+                                        onClick={applyConnectionUrl}
+                                    >
+                                        Fill fields
+                                    </button>
+                                </div>
+                            </Field>
+                            {urlNotice && (
+                                <div
+                                    role="status"
+                                    className={
+                                        urlNotice.error
+                                            ? `${helperStyles.notice} ${helperStyles.noticeError}`
+                                            : helperStyles.notice
+                                    }
+                                >
+                                    {urlNotice.text}
+                                </div>
+                            )}
+                            <div className={`${styles.row} ${styles.rowSpaced}`}>
                                 <Field label="Host">
                                     <input
-                                        style={inputStyle}
+                                        className={styles.input}
                                         value={host}
                                         maxLength={253}
                                         onChange={(event) => {
@@ -793,7 +634,7 @@ export const ConnectionWindow: React.FC = () => {
                                 </Field>
                                 <Field label="Port">
                                     <input
-                                        style={inputStyle}
+                                        className={styles.input}
                                         type="number"
                                         min={1}
                                         max={65535}
@@ -802,12 +643,12 @@ export const ConnectionWindow: React.FC = () => {
                                     />
                                 </Field>
                             </div>
-                            <div style={{ marginTop: '0.85rem' }}>
+                            <div className={styles.spacedTop}>
                                 <Field
                                     label={`${engine.databaseFieldLabel}${dbType === 'oracle' ? '' : ' (optional)'}`}
                                 >
                                     <input
-                                        style={inputStyle}
+                                        className={styles.input}
                                         value={databaseName}
                                         maxLength={256}
                                         onChange={(event) => {
@@ -818,13 +659,28 @@ export const ConnectionWindow: React.FC = () => {
                                     />
                                 </Field>
                             </div>
+                            {dbType === 'postgres' && (cloudProvider === 'supabase' || supabase) && (
+                                <SupabaseGuide
+                                    endpoint={supabase}
+                                    projectRef={supabaseProjectRef(host)}
+                                    hasTlsProfile={!!tlsCertificateId}
+                                    readOnly={readOnly}
+                                    onManageVault={() => void openVaultWindow()}
+                                />
+                            )}
+                            {dbType === 'postgres' && !supabase && readOnly && isTransactionPooler(host, port) && (
+                                <div role="alert" className={`${helperStyles.notice} ${helperStyles.noticeError}`}>
+                                    Read-only profiles cannot use a transaction-mode pooler (this looks like a Neon
+                                    -pooler host). Use the direct endpoint instead.
+                                </div>
+                            )}
                         </>
                     )}
                 </Section>
 
                 {dbType !== 'sqlite' && (
                     <Section title="Authentication and TLS">
-                        <div style={{ display: 'flex', gap: 12 }}>
+                        <div className={styles.row}>
                             <Field label="Database credential">
                                 <ThemedSelect
                                     value={credentialId}
@@ -856,7 +712,7 @@ export const ConnectionWindow: React.FC = () => {
                                 />
                             </Field>
                         </div>
-                        <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
+                        <div className={`${styles.row} ${styles.rowSpaced}`}>
                             <Field label="TLS certificate profile (optional)">
                                 <ThemedSelect
                                     value={tlsCertificateId}
@@ -883,7 +739,7 @@ export const ConnectionWindow: React.FC = () => {
                             <button
                                 type="button"
                                 onClick={() => void openVaultWindow()}
-                                style={{ ...inputStyle, width: 'auto', alignSelf: 'flex-end', cursor: 'pointer' }}
+                                className={`${styles.button} ${styles.alignEnd}`}
                             >
                                 Manage vault
                             </button>
@@ -893,7 +749,7 @@ export const ConnectionWindow: React.FC = () => {
 
                 {dbType !== 'sqlite' && (
                     <Section title="SSH tunnel">
-                        <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer' }}>
+                        <label className={styles.checkboxRow}>
                             <input
                                 type="checkbox"
                                 checked={sshEnabled}
@@ -905,11 +761,11 @@ export const ConnectionWindow: React.FC = () => {
                             <strong>Connect through OpenSSH</strong>
                         </label>
                         {sshEnabled && (
-                            <div style={{ marginTop: '0.9rem' }}>
-                                <div style={{ display: 'flex', gap: 12 }}>
+                            <div className={styles.spacedTopWide}>
+                                <div className={styles.row}>
                                     <Field label="SSH host">
                                         <input
-                                            style={inputStyle}
+                                            className={styles.input}
                                             value={sshHost}
                                             onChange={(event) => {
                                                 setSshHost(event.target.value);
@@ -920,7 +776,7 @@ export const ConnectionWindow: React.FC = () => {
                                     </Field>
                                     <Field label="SSH port">
                                         <input
-                                            style={inputStyle}
+                                            className={styles.input}
                                             type="number"
                                             min={1}
                                             max={65535}
@@ -932,7 +788,7 @@ export const ConnectionWindow: React.FC = () => {
                                     </Field>
                                     <Field label="SSH username">
                                         <input
-                                            style={inputStyle}
+                                            className={styles.input}
                                             value={sshUsername}
                                             onChange={(event) => {
                                                 setSshUsername(event.target.value);
@@ -942,7 +798,7 @@ export const ConnectionWindow: React.FC = () => {
                                         />
                                     </Field>
                                 </div>
-                                <div style={{ display: 'flex', gap: 12, marginTop: '0.85rem' }}>
+                                <div className={`${styles.row} ${styles.rowSpaced}`}>
                                     <Field label="Authentication">
                                         <ThemedSelect
                                             value={sshAuthMethod}
@@ -991,7 +847,7 @@ export const ConnectionWindow: React.FC = () => {
                                         />
                                     </Field>
                                 </div>
-                                <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: 8 }}>
+                                <div className={styles.note}>
                                     Password authentication is disabled. Encrypted key passphrases are fetched by a
                                     one-shot askpass helper directly from the OS vault.
                                 </div>
@@ -1001,10 +857,10 @@ export const ConnectionWindow: React.FC = () => {
                 )}
 
                 <Section title="Query and connection budgets">
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(110px, 1fr))', gap: 12 }}>
+                    <div className={styles.budgetGrid}>
                         <Field label="Connect (seconds)">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={3}
                                 max={120}
@@ -1016,7 +872,7 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                         <Field label="Query (seconds)">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={1}
                                 max={3600}
@@ -1026,7 +882,7 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                         <Field label="Maximum result rows">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={100}
                                 max={100000}
@@ -1036,7 +892,7 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                         <Field label="Maximum result (MiB)">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={1}
                                 max={100}
@@ -1046,7 +902,7 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                         <Field label="Idle pool (seconds)">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={30}
                                 max={86400}
@@ -1058,7 +914,7 @@ export const ConnectionWindow: React.FC = () => {
                         </Field>
                         <Field label="SSH (seconds)">
                             <input
-                                style={inputStyle}
+                                className={styles.input}
                                 type="number"
                                 min={3}
                                 max={120}
@@ -1067,7 +923,7 @@ export const ConnectionWindow: React.FC = () => {
                             />
                         </Field>
                     </div>
-                    <div style={{ color: 'var(--text-tertiary)', fontSize: '0.75rem', marginTop: 8 }}>
+                    <div className={styles.note}>
                         Budgets apply independently to every raw query. A one-time relaxed run still has a hard
                         15-minute, 100,000-row, and 100 MiB safety ceiling.
                     </div>
@@ -1075,30 +931,17 @@ export const ConnectionWindow: React.FC = () => {
 
                 {diagnostics.length > 0 && (
                     <Section title="Connection diagnostics">
-                        <div style={{ display: 'grid', gap: 7 }}>
+                        <div className={styles.diagnosticList}>
                             {diagnostics.map((stage) => (
-                                <div
-                                    key={stage.stage}
-                                    style={{
-                                        display: 'grid',
-                                        gridTemplateColumns: '22px 170px 1fr auto',
-                                        gap: 8,
-                                        alignItems: 'start',
-                                        fontSize: '0.78rem',
-                                        padding: 7,
-                                        borderRadius: 5,
-                                        background: 'var(--bg-tertiary)',
-                                    }}
-                                >
+                                <div key={stage.stage} className={styles.diagnosticRow}>
                                     <span
-                                        style={{
-                                            color:
-                                                stage.status === 'passed'
-                                                    ? '#22c55e'
-                                                    : stage.status === 'failed'
-                                                      ? '#ef4444'
-                                                      : '#f59e0b',
-                                        }}
+                                        className={
+                                            stage.status === 'passed'
+                                                ? styles.statusPassed
+                                                : stage.status === 'failed'
+                                                  ? styles.statusFailed
+                                                  : styles.statusWarning
+                                        }
                                     >
                                         {stage.status === 'passed'
                                             ? '●'
@@ -1109,21 +952,13 @@ export const ConnectionWindow: React.FC = () => {
                                                 : '!'}
                                     </span>
                                     <strong>{stage.stage}</strong>
-                                    <span style={{ color: 'var(--text-secondary)' }}>
+                                    <span className={styles.diagnosticMessage}>
                                         {stage.message}
                                         {stage.recovery && (
-                                            <span
-                                                style={{
-                                                    display: 'block',
-                                                    color: 'var(--text-tertiary)',
-                                                    marginTop: 3,
-                                                }}
-                                            >
-                                                {stage.recovery}
-                                            </span>
+                                            <span className={styles.diagnosticRecovery}>{stage.recovery}</span>
                                         )}
                                     </span>
-                                    <span style={{ color: 'var(--text-tertiary)' }}>
+                                    <span className={styles.diagnosticDuration}>
                                         {stage.duration_ms ? `${stage.duration_ms} ms` : ''}
                                     </span>
                                 </div>
@@ -1133,35 +968,21 @@ export const ConnectionWindow: React.FC = () => {
                 )}
             </main>
 
-            <footer
-                style={{
-                    display: 'flex',
-                    gap: 10,
-                    padding: '0.9rem 1.5rem',
-                    borderTop: '1px solid var(--border-color)',
-                    background: 'var(--bg-secondary)',
-                }}
-            >
+            <footer className={styles.footer}>
                 <button
                     type="button"
                     onClick={handleTestConnection}
-                    style={{
-                        ...inputStyle,
-                        width: 'auto',
-                        minWidth: 175,
-                        cursor: 'pointer',
-                        borderColor: isTesting
-                            ? '#d97706'
+                    className={[
+                        styles.button,
+                        styles.testButton,
+                        isTesting
+                            ? styles.testRunning
                             : testSuccess
-                              ? '#22c55e'
+                              ? styles.testPassed
                               : testSuccess === false
-                                ? '#ef4444'
-                                : 'var(--border-color)',
-                        display: 'flex',
-                        gap: 7,
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                    }}
+                                ? styles.testFailed
+                                : '',
+                    ].join(' ')}
                 >
                     {isTesting ? (
                         <>
@@ -1177,31 +998,15 @@ export const ConnectionWindow: React.FC = () => {
                         </>
                     )}
                 </button>
-                <div style={{ flex: 1 }} />
-                <button
-                    type="button"
-                    onClick={() => void getCurrentWindow().close()}
-                    style={{ ...inputStyle, width: 'auto', cursor: 'pointer' }}
-                >
+                <div className={styles.spacer} />
+                <button type="button" onClick={() => void getCurrentWindow().close()} className={styles.button}>
                     Cancel
                 </button>
                 <button
                     type="button"
                     onClick={handleSave}
                     disabled={isSaving}
-                    style={{
-                        ...inputStyle,
-                        width: 'auto',
-                        minWidth: 120,
-                        border: 0,
-                        background: 'var(--accent-primary)',
-                        color: '#fff',
-                        cursor: isSaving ? 'wait' : 'pointer',
-                        display: 'flex',
-                        gap: 7,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                    }}
+                    className={`${styles.button} ${styles.saveButton}`}
                 >
                     <CiFloppyDisk size={18} /> {isSaving ? 'Saving…' : 'Save'}
                 </button>

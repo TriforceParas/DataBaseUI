@@ -325,7 +325,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
             >
                 <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
                     <strong>Advanced filter builder</strong>
-                    <span style={{ marginLeft: 10, color: 'var(--text-tertiary)', fontSize: '0.72rem' }}>
+                    <span style={{ marginLeft: 10, color: 'var(--text-muted)', fontSize: '0.72rem' }}>
                         {countEnabledConditions(local)} active conditions
                     </span>
                     <button
@@ -342,7 +342,7 @@ export const FilterModal: React.FC<FilterModalProps> = ({
                     </button>
                 </div>
                 <GroupEditor group={local} columns={columns} depth={0} onChange={setLocal} />
-                <div style={{ marginTop: 9, color: 'var(--text-tertiary)', fontSize: '0.7rem' }}>
+                <div style={{ marginTop: 9, color: 'var(--text-muted)', fontSize: '0.7rem' }}>
                     {dbType === 'postgres' &&
                         'PostgreSQL capability: JSON/JSONB paths use #>>; dates and enum/list values remain bound parameters.'}
                     {dbType === 'mysql' &&

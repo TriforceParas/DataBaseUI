@@ -10,12 +10,14 @@
     padding: 0;
 }
 
+/*
+ * Do not add translateZ(0), preserve-3d, or will-change "GPU acceleration" hacks here. On Linux,
+ * WebKitGTK turns each of them into extra compositing layers, which made scrolling and typing
+ * noticeably laggy there while Chromium-based WebView2 on Windows hid the cost.
+ */
 html {
     overflow: hidden;
     overflow-x: hidden;
-    /* Force GPU compositing for smoother rendering */
-    -webkit-transform: translateZ(0);
-    transform: translateZ(0);
 }
 
 body {
@@ -31,9 +33,6 @@ body {
     /* App like feel */
     height: 100vh;
     width: 100vw;
-    /* Enable 3D transform context for GPU acceleration */
-    -webkit-transform-style: preserve-3d;
-    transform-style: preserve-3d;
     /* Prevent text selection globally (fixes Ctrl+A and drag selection) */
     user-select: none;
     -webkit-user-select: none;

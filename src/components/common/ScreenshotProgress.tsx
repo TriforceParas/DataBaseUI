@@ -1,5 +1,14 @@
 import { useEffect } from 'react';
 import styles from '../../styles/ScreenshotProgress.module.css';
+import { LoadingBadge } from './LoadingBadge';
+
+const diagramIcon = (
+    <svg viewBox="0 0 24 24" fill="none">
+        <rect x="3" y="3" width="8" height="7" rx="1.5" />
+        <rect x="13" y="14" width="8" height="7" rx="1.5" />
+        <path className={styles.link} d="M7 10v7.5h6" />
+    </svg>
+);
 
 export const ScreenshotProgress = () => {
     useEffect(() => {
@@ -11,33 +20,13 @@ export const ScreenshotProgress = () => {
     }, []);
 
     return (
-        <main className={styles.window} role="status" aria-live="polite" aria-label="Creating schema screenshot">
-            <div className={styles.glow} aria-hidden="true" />
+        <main className={styles.window} role="status" aria-live="polite" aria-busy="true">
+            <LoadingBadge icon={diagramIcon} />
 
-            <section className={styles.panel}>
-                <div className={styles.visual} aria-hidden="true">
-                    <span className={styles.orbit} />
-                    <svg className={styles.diagramIcon} viewBox="0 0 48 48" fill="none">
-                        <path d="M15 15.5H33M15 32.5H33M15 15.5V32.5M33 15.5V32.5" />
-                        <rect x="8.5" y="9" width="13" height="13" rx="3" />
-                        <rect x="26.5" y="26" width="13" height="13" rx="3" />
-                    </svg>
-                </div>
-
-                <div className={styles.copy}>
-                    <h1>Creating your diagram</h1>
-                    <p>Rendering tables and relationships at high resolution.</p>
-                </div>
-
-                <div className={styles.progress} aria-hidden="true">
-                    <span />
-                </div>
-
-                <div className={styles.statusLine}>
-                    <span className={styles.statusDot} aria-hidden="true" />
-                    Preparing a crisp PNG export
-                </div>
-            </section>
+            <div className={styles.copy}>
+                <h1>Creating your diagram</h1>
+                <p>Rendering tables and relationships to PNG.</p>
+            </div>
         </main>
     );
 };

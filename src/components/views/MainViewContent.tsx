@@ -7,12 +7,12 @@ import {
     type PaginationState,
     type TableDataState,
     type Connection,
+    type QueryResult,
 } from '../../types/index';
 import { type TableCreatorState } from '../editors';
 import { EmptyStateView } from './EmptyStateView';
 import { TableTabView } from './TableTabView';
 import { LogTabView } from './LogTabView';
-import { FunctionOutputView } from './FunctionOutputView';
 import { emptyFilterGroup } from '../../features/filters/filterModel';
 import { type FilterGroup } from '../../types';
 
@@ -33,7 +33,6 @@ const ViewFallback = () => (
 interface MainViewContentProps {
     activeTab: Tab | undefined;
     activeTabId: string;
-    tabs: Tab[];
 
     // Common State
     results: Record<string, TableDataState>;
@@ -45,8 +44,6 @@ interface MainViewContentProps {
     setPendingChanges: React.Dispatch<React.SetStateAction<Record<string, PendingChange[]>>>;
     highlightRowIndex: number | null;
     tableSchemas: Record<string, ColumnSchema[]>;
-    activeDropdown: 'copy' | 'export' | 'pageSize' | null;
-    setActiveDropdown: React.Dispatch<React.SetStateAction<'copy' | 'export' | 'pageSize' | null>>;
     logs: SystemLog[];
     clearLogs: () => Promise<void>;
     refreshLogs: () => Promise<void>;
@@ -71,8 +68,8 @@ interface MainViewContentProps {
     // All Handlers
     onInsertRow: () => void;
     onDeleteRows: () => void;
-    onCopy: (format: 'CSV' | 'JSON') => void;
-    onExport: (format: 'CSV' | 'JSON') => void;
+    onCopy: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
+    onExport: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
     fetchTableData: (
         tabId: string,
         tableName: string,
@@ -89,12 +86,9 @@ interface MainViewContentProps {
     setShowChangelog: React.Dispatch<React.SetStateAction<boolean>>;
     handleAddQuery: () => void;
     handleSaveQuery: () => void;
-    handleSaveFunction: () => void;
     handleUpdateQuery: ((id: number, name: string, sql: string) => void) | undefined;
-    handleUpdateFunction: ((id: number, name: string, body: string) => void) | undefined;
     handleExportQuery: () => void;
     handleSort: (column: string) => void;
-    handleRefresh: () => void;
     setIsCapturing: React.Dispatch<React.SetStateAction<boolean>>;
     addToast: (title: string, message: string, filePath?: string, type?: 'success' | 'error' | 'info') => void;
 
@@ -106,7 +100,6 @@ interface MainViewContentProps {
 export const MainViewContent: React.FC<MainViewContentProps> = ({
     activeTab,
     activeTabId,
-    tabs,
     results,
     selectedIndices,
     setSelectedIndices,
@@ -116,8 +109,6 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
     setPendingChanges,
     highlightRowIndex,
     tableSchemas,
-    activeDropdown,
-    setActiveDropdown,
     logs,
     clearLogs,
     refreshLogs,
@@ -148,12 +139,9 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
     setShowChangelog,
     handleAddQuery,
     handleSaveQuery,
-    handleSaveFunction,
     handleUpdateQuery,
-    handleUpdateFunction,
     handleExportQuery,
     handleSort,
-    handleRefresh,
     setIsCapturing,
     addToast,
     filtersMap,
@@ -174,10 +162,9 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 pendingChanges={pendingChanges}
                 highlightRowIndex={highlightRowIndex}
                 tableSchemas={tableSchemas}
-                activeDropdown={activeDropdown}
-                setActiveDropdown={setActiveDropdown}
                 filters={filtersMap[activeTab.id] || emptyFilterGroup()}
                 dbType={connection.db_type}
+                rowLimit={connection.query_row_limit}
                 onFiltersChange={(filters) => {
                     updateFilters(activeTab.id, activeTab.title, filters);
                     // Refetch data when filters change - pass filters directly to avoid stale state
@@ -218,19 +205,10 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 logs={logs}
                 paginationMap={paginationMap}
                 setPaginationMap={setPaginationMap}
-                activeDropdown={activeDropdown}
-                setActiveDropdown={setActiveDropdown}
                 onCopy={onCopy}
                 onExport={onExport}
                 onClear={clearLogs}
-                onRefresh={() => {
-                    void refreshLogs();
-                    // Reset pagination to page 1 on refresh
-                    setPaginationMap((prev) => ({
-                        ...prev,
-                        [activeTab.id]: { ...prev[activeTab.id], page: 1 },
-                    }));
-                }}
+                onRefresh={refreshLogs}
             />
         );
     }
@@ -268,24 +246,6 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
         );
     }
 
-    if (activeTab.type === 'function-output') {
-        return (
-            <FunctionOutputView
-                tabId={activeTabId}
-                results={results}
-                selectedIndices={selectedIndices}
-                setSelectedIndices={setSelectedIndices}
-                onSort={(col) =>
-                    setSortState((prev) =>
-                        prev?.column === col && prev.direction === 'ASC'
-                            ? { column: col, direction: 'DESC' }
-                            : { column: col, direction: 'ASC' }
-                    )
-                }
-            />
-        );
-    }
-
     // Default: Query View
     return (
         <Suspense fallback={<ViewFallback />}>
@@ -302,37 +262,20 @@ export const MainViewContent: React.FC<MainViewContentProps> = ({
                 theme={theme}
                 tables={tables}
                 onSaveQuery={handleSaveQuery}
-                onSaveFunction={handleSaveFunction}
                 onExportSql={handleExportQuery}
-                isSaved={
-                    !!(
-                        tabs.find((t) => t.id === activeTabId)?.savedQueryId ||
-                        tabs.find((t) => t.id === activeTabId)?.savedFunctionId
-                    )
-                }
+                isSaved={!!activeTab.savedQueryId}
                 onSaveChanges={() => {
-                    const query = tabQueries[activeTabId] || '';
                     if (activeTab.savedQueryId && handleUpdateQuery) {
-                        handleUpdateQuery(activeTab.savedQueryId, activeTab.title, query);
-                    } else if (activeTab.savedFunctionId && handleUpdateFunction) {
-                        handleUpdateFunction(activeTab.savedFunctionId, activeTab.title, query);
+                        handleUpdateQuery(activeTab.savedQueryId, activeTab.title, tabQueries[activeTabId] || '');
                     }
                 }}
                 results={results}
                 resultsVisible={resultsVisible}
                 resultsHeight={resultsHeight}
                 isResizing={isResizing}
-                paginationMap={paginationMap}
                 toggleResults={toggleResults}
                 startResizing={startResizing}
-                onRefresh={handleRefresh}
-                onPageChange={(p) => fetchTableData(activeTab.id, activeTab.title, p)}
-                onPageSizeChange={(s) => fetchTableData(activeTab.id, activeTab.title, 1, s)}
                 onSort={handleSort}
-                activeDropdown={activeDropdown}
-                setActiveDropdown={setActiveDropdown}
-                onUpdateValue={(rowIdx, col, val) => onCellEdit(rowIdx, col, val)}
-                pendingChanges={pendingChanges}
             />
         </Suspense>
     );

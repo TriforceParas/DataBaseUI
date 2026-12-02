@@ -1,0 +1,23 @@
+.root {
+    position: relative;
+    display: inline-flex;
+}
+
+/* Panel look comes from Menu.module.css; this only positions it. */
+.menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 100;
+    min-width: 140px;
+}
+
+.alignRight {
+    right: 0;
+    left: auto;
+}
+
+.above {
+    top: auto;
+    bottom: calc(100% + 4px);
+}

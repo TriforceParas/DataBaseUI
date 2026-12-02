@@ -1,6 +1,6 @@
 {
-    "name": "High Contrast",
-    "id": "high-contrast",
+    "name": "Dark Contrast",
+    "id": "dark-contrast",
     "type": "dark",
     "colors": {
         "bg-primary": "#000000",

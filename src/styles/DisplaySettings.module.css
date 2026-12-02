@@ -1,0 +1,117 @@
+.display {
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+}
+
+.title {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.subtitle {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+}
+
+.controls {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.sliderRow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    max-width: 460px;
+}
+
+.slider {
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+    accent-color: var(--accent-primary);
+}
+
+.iconButton {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    place-items: center;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    transition: border-color 0.15s;
+}
+
+.iconButton:hover:not(:disabled) {
+    border-color: var(--accent-primary);
+}
+
+.iconButton:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.value {
+    min-width: 3.2rem;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.preset {
+    padding: 4px 11px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    transition:
+        color 0.15s,
+        border-color 0.15s,
+        background 0.15s;
+}
+
+.preset:hover {
+    color: var(--text-primary);
+    border-color: color-mix(in srgb, var(--accent-primary) 50%, var(--border-color));
+}
+
+.presetActive {
+    color: var(--accent-primary);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+    border-color: var(--accent-primary);
+}
+
+.hint {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+}
+
+.hint kbd {
+    padding: 0 5px;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}

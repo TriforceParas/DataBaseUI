@@ -22,6 +22,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import dagre from 'dagre';
 import { type ColumnSchema } from '../../types/index';
+import { buildReferencedKeyColorMap, stableStringHash } from '../../features/schema/relationshipColors';
 
 // ... (imports remain)
 import { RiKey2Line, RiLink, RiTableLine, RiArrowDownSLine, RiArrowUpSLine, RiDownloadLine } from 'react-icons/ri';
@@ -115,10 +116,12 @@ const TableHandles = ({
     columns,
     sourceHandleSides,
     targetHandleSides,
+    referencedColumnColors,
 }: {
     columns: ColumnSchema[];
     sourceHandleSides: ColumnHandleSides;
     targetHandleSides: ColumnHandleSides;
+    referencedColumnColors: Record<string, string>;
 }) => {
     return (
         <>
@@ -128,6 +131,7 @@ const TableHandles = ({
                 const topOffset = TABLE_HEADER_HEIGHT + idx * TABLE_ROW_HEIGHT + TABLE_ROW_HEIGHT / 2;
                 const sourceSides = sourceHandleSides[col.name] ?? (isFK ? ['right'] : []);
                 const targetSides = targetHandleSides[col.name] ?? ['left'];
+                const referencedColor = referencedColumnColors[col.name.toLowerCase()];
 
                 return (
                     <React.Fragment key={`handles-${col.name}`}>
@@ -140,7 +144,7 @@ const TableHandles = ({
                                 style={{
                                     top: topOffset,
                                     ...(side === 'left' ? { left: -1 } : { right: -1 }),
-                                    background: isPK ? '#eab308' : '#64748b',
+                                    background: referencedColor ?? (isPK ? '#eab308' : '#64748b'),
                                     width: 8,
                                     height: 8,
                                     border: '1px solid var(--bg-secondary)',
@@ -171,7 +175,15 @@ const TableHandles = ({
     );
 };
 
-const ColumnRow = ({ col, isLast }: { col: ColumnSchema; isLast: boolean }) => {
+const ColumnRow = ({
+    col,
+    isLast,
+    referencedColor,
+}: {
+    col: ColumnSchema;
+    isLast: boolean;
+    referencedColor?: string;
+}) => {
     const isPK = col.is_primary_key;
     const isFK = !!col.foreign_key;
 
@@ -185,13 +197,19 @@ const ColumnRow = ({ col, isLast }: { col: ColumnSchema; isLast: boolean }) => {
                 justifyContent: 'space-between',
                 gap: '0.5rem',
                 borderBottom: !isLast ? '1px solid var(--border-color)' : 'none',
-                background: isPK ? 'rgba(234, 179, 8, 0.15)' : isFK ? 'rgba(59, 130, 246, 0.15)' : 'transparent',
+                background: referencedColor
+                    ? `color-mix(in srgb, ${referencedColor} 15%, transparent)`
+                    : isPK
+                      ? 'rgba(234, 179, 8, 0.15)'
+                      : isFK
+                        ? 'rgba(59, 130, 246, 0.15)'
+                        : 'transparent',
                 height: '28px',
                 boxSizing: 'border-box',
             }}
         >
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                {isPK && <RiKey2Line size={11} style={{ color: '#eab308' }} />}
+                {isPK && <RiKey2Line size={11} style={{ color: referencedColor ?? '#eab308' }} />}
                 {isFK && <RiLink size={11} style={{ color: '#3b82f6' }} />}
                 <span style={{ color: 'var(--text-primary)', fontWeight: isPK ? 600 : 400 }}>{col.name}</span>
             </div>
@@ -277,10 +295,19 @@ const TableNode = ({
         connectedColumns: string[];
         sourceHandleSides: ColumnHandleSides;
         targetHandleSides: ColumnHandleSides;
+        referencedColumnColors: Record<string, string>;
         onTableClick?: (name: string) => void;
     };
 }) => {
-    const { label, columns, connectedColumns, sourceHandleSides, targetHandleSides, onTableClick } = data;
+    const {
+        label,
+        columns,
+        connectedColumns,
+        sourceHandleSides,
+        targetHandleSides,
+        referencedColumnColors,
+        onTableClick,
+    } = data;
     const [expanded, setExpanded] = useState(false);
     const nodeId = useNodeId();
     const updateNodeInternals = useUpdateNodeInternals();
@@ -333,6 +360,7 @@ const TableNode = ({
                 columns={visibleColumns}
                 sourceHandleSides={sourceHandleSides}
                 targetHandleSides={targetHandleSides}
+                referencedColumnColors={referencedColumnColors}
             />
             <TableHeader label={label} onClick={onTableClick} />
 
@@ -342,6 +370,7 @@ const TableNode = ({
                         key={col.name}
                         col={col}
                         isLast={idx === visibleColumns.length - 1 && hiddenCount === 0}
+                        referencedColor={referencedColumnColors[col.name.toLowerCase()]}
                     />
                 ))}
 
@@ -528,68 +557,6 @@ const CircuitEdge = ({
 
 const edgeTypes = { circuit: CircuitEdge };
 
-// Deterministic FNV-1a hash: the same relationship endpoint always receives
-// the same hue, across renders and application launches.
-const stableStringHash = (value: string) => {
-    let hash = 0x811c9dc5;
-    for (let index = 0; index < value.length; index += 1) {
-        hash ^= value.charCodeAt(index);
-        hash = Math.imul(hash, 0x01000193);
-    }
-    return hash >>> 0;
-};
-
-// Hand-picked colors maintain useful perceptual distance on both the light and
-// dark themes. A relationship hashes into this palette and then probes for a
-// color not already used by another relationship touching either table.
-const RELATIONSHIP_PALETTE = [
-    '#2563eb', // blue
-    '#dc2626', // red
-    '#059669', // emerald
-    '#d97706', // amber
-    '#7c3aed', // violet
-    '#db2777', // pink
-    '#0891b2', // cyan
-    '#65a30d', // lime
-    '#ea580c', // orange
-    '#4f46e5', // indigo
-    '#0d9488', // teal
-    '#c026d3', // fuchsia
-    '#b91c1c', // dark red
-    '#0284c7', // sky
-    '#9333ea', // purple
-    '#15803d', // green
-    '#ca8a04', // gold
-    '#e11d48', // rose
-] as const;
-
-const chooseRelationshipColor = (
-    relationshipKey: string,
-    sourceTable: string,
-    targetTable: string,
-    colorsByTable: Map<string, Set<number>>
-) => {
-    const sourceColors = colorsByTable.get(sourceTable) ?? new Set<number>();
-    const targetColors = colorsByTable.get(targetTable) ?? new Set<number>();
-    const baseIndex = stableStringHash(relationshipKey) % RELATIONSHIP_PALETTE.length;
-    let chosenIndex = baseIndex;
-
-    // Seven is coprime with the palette length, so every color is considered.
-    for (let attempt = 0; attempt < RELATIONSHIP_PALETTE.length; attempt += 1) {
-        const candidate = (baseIndex + attempt * 7) % RELATIONSHIP_PALETTE.length;
-        if (!sourceColors.has(candidate) && !targetColors.has(candidate)) {
-            chosenIndex = candidate;
-            break;
-        }
-    }
-
-    sourceColors.add(chosenIndex);
-    targetColors.add(chosenIndex);
-    colorsByTable.set(sourceTable, sourceColors);
-    colorsByTable.set(targetTable, targetColors);
-    return RELATIONSHIP_PALETTE[chosenIndex];
-};
-
 const stableRelationshipLane = (relationshipKey: string) => {
     const hash = stableStringHash(relationshipKey);
     // Use a continuous range rather than a small set of lane numbers. This
@@ -632,6 +599,7 @@ const calculateNodesAndEdges = (
             connectedColumns: Array.from(referencedColumnsByTable.get(tableName) ?? []),
             sourceHandleSides: {},
             targetHandleSides: {},
+            referencedColumnColors: {},
             onTableClick,
         },
     }));
@@ -644,6 +612,7 @@ const calculateNodesAndEdges = (
         sourceColumn: string;
         targetTable: string;
         targetColumn: string;
+        referencedKey: string;
         key: string;
     }> = [];
 
@@ -660,11 +629,13 @@ const calculateNodesAndEdges = (
                     const relationshipKey =
                         `${tableName.toLowerCase()}.${col.name.toLowerCase()}` +
                         `->${matchedTable.toLowerCase()}.${referenced_column.toLowerCase()}`;
+                    const referencedKey = `${matchedTable.toLowerCase()}.${referenced_column.toLowerCase()}`;
                     relationships.push({
                         sourceTable: tableName,
                         sourceColumn: col.name,
                         targetTable: matchedTable,
                         targetColumn: referenced_column,
+                        referencedKey,
                         key: relationshipKey,
                     });
                 }
@@ -672,16 +643,20 @@ const calculateNodesAndEdges = (
         });
     });
 
-    const colorsByTable = new Map<string, Set<number>>();
+    const colorsByReferencedKey = buildReferencedKeyColorMap(
+        relationships.map((relationship) => relationship.referencedKey)
+    );
+    const referencedColumnColorsByTable = new Map<string, Record<string, string>>();
+    relationships.forEach((relationship) => {
+        const tableColors = referencedColumnColorsByTable.get(relationship.targetTable) ?? {};
+        tableColors[relationship.targetColumn.toLowerCase()] =
+            colorsByReferencedKey.get(relationship.referencedKey) ?? '#64748b';
+        referencedColumnColorsByTable.set(relationship.targetTable, tableColors);
+    });
     relationships
         .sort((left, right) => left.key.localeCompare(right.key))
         .forEach((relationship) => {
-            const relationshipColor = chooseRelationshipColor(
-                relationship.key,
-                relationship.sourceTable,
-                relationship.targetTable,
-                colorsByTable
-            );
+            const relationshipColor = colorsByReferencedKey.get(relationship.referencedKey) ?? '#64748b';
 
             rawEdges.push({
                 id: relationship.key,
@@ -711,7 +686,14 @@ const calculateNodesAndEdges = (
     // Apply Dagre first, then select the physical side of every endpoint from
     // the final node positions. This keeps all paths inside their endpoint
     // bounds, including cycle/back edges.
-    const { nodes: lNodes, edges: lEdges } = getLayoutedElements(rawNodes, rawEdges, 'LR');
+    const coloredNodes = rawNodes.map((node) => ({
+        ...node,
+        data: {
+            ...node.data,
+            referencedColumnColors: referencedColumnColorsByTable.get(node.id) ?? {},
+        },
+    }));
+    const { nodes: lNodes, edges: lEdges } = getLayoutedElements(coloredNodes, rawEdges, 'LR');
     const nodesById = new Map(lNodes.map((node) => [node.id, node]));
     const sourceSidesByTable = new Map<string, Map<string, Set<HandleSide>>>();
     const targetSidesByTable = new Map<string, Map<string, Set<HandleSide>>>();

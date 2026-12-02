@@ -17,8 +17,6 @@ interface UsePersistenceActionsProps {
     results: Record<string, { data: QueryResult | null }>;
     saveQuery: (name: string, query: string) => Promise<number | null>;
     updateQuery: (id: number, name: string, query: string) => Promise<void>;
-    saveFunction: (name: string, body: string) => Promise<number | null>;
-    updateFunction: (id: number, name: string, body: string) => Promise<void>;
     setTabs: React.Dispatch<React.SetStateAction<Tab[]>>;
     addToast: (title: string, message: string, filePath?: string, type?: 'info' | 'success' | 'error') => void;
     logs: SystemLog[];
@@ -32,8 +30,6 @@ export const usePersistenceActions = ({
     results,
     saveQuery,
     updateQuery,
-    saveFunction,
-    updateFunction,
     setTabs,
     addToast,
     logs,
@@ -66,37 +62,8 @@ export const usePersistenceActions = ({
         await updateQuery(activeTab.savedQueryId, activeTab.title, query);
     }, [activeTab, tabQueries, updateQuery]);
 
-    const handleSaveFunction = useCallback(
-        async (name: string) => {
-            if (!activeTab) return;
-            const functionBody = tabQueries[activeTab.id] || '';
-            if (!functionBody.trim()) return;
-            try {
-                const savedId = await saveFunction(name, functionBody);
-                if (savedId) {
-                    setTabs((prev) =>
-                        prev.map((t) =>
-                            t.id === activeTab.id ? { ...t, title: `ƒ ${name}`, savedFunctionId: savedId } : t
-                        )
-                    );
-                }
-            } catch (e) {
-                console.error('Error saving function:', e);
-            }
-        },
-        [activeTab, tabQueries, saveFunction, setTabs]
-    );
-
-    const handleUpdateFunction = useCallback(async () => {
-        if (!activeTab?.savedFunctionId) return;
-        const functionBody = tabQueries[activeTab.id] || '';
-        if (!functionBody.trim()) return;
-        const name = activeTab.title.replace(/^ƒ /, '');
-        await updateFunction(activeTab.savedFunctionId, name, functionBody);
-    }, [activeTab, tabQueries, updateFunction]);
-
     const handleCopy = useCallback(
-        async (format: 'CSV' | 'JSON') => {
+        async (format: 'CSV' | 'JSON', source?: QueryResult) => {
             let data: QueryResult | null = null;
             let indices: number[] = [];
 
@@ -116,6 +83,10 @@ export const usePersistenceActions = ({
                     duration_ms: 0,
                 };
                 indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
+            } else if (source) {
+                // An explicit result set (e.g. one of several query results): selection, else every row.
+                data = source;
+                indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : source.rows.map((_, i) => i);
             } else if (activeTab && results[activeTab.id]?.data) {
                 data = results[activeTab.id].data!;
                 indices = Array.from(selectedIndices);
@@ -133,7 +104,7 @@ export const usePersistenceActions = ({
     );
 
     const handleExport = useCallback(
-        async (format: 'CSV' | 'JSON') => {
+        async (format: 'CSV' | 'JSON', source?: QueryResult) => {
             let data: QueryResult | null = null;
             let indices: number[] = [];
 
@@ -153,6 +124,10 @@ export const usePersistenceActions = ({
                     duration_ms: 0,
                 };
                 indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : logs.map((_, i) => i);
+            } else if (source) {
+                // An explicit result set (e.g. one of several query results): selection, else every row.
+                data = source;
+                indices = selectedIndices.size > 0 ? Array.from(selectedIndices) : source.rows.map((_, i) => i);
             } else if (activeTab && results[activeTab.id]?.data) {
                 data = results[activeTab.id].data!;
                 indices = Array.from(selectedIndices);
@@ -195,8 +170,6 @@ export const usePersistenceActions = ({
     return {
         handleSaveQuery,
         handleUpdateQuery,
-        handleSaveFunction,
-        handleUpdateFunction,
         handleCopy,
         handleExport,
         handleExportQueryToFile,

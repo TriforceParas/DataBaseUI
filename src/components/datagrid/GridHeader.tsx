@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icons } from '../../assets/icons';
+import gridStyles from '../../styles/DataGrid.module.css';
 
 interface GridHeaderProps {
     columns: string[];
@@ -25,79 +26,40 @@ export const GridHeader: React.FC<GridHeaderProps> = ({
     return (
         <thead>
             <tr>
-                <th
-                    style={{
-                        width: '40px',
-                        minWidth: '40px',
-                        maxWidth: '40px',
-                        textAlign: 'center',
-                        borderBottom: '1px solid var(--border-color)',
-                        borderRight: '1px solid var(--border-color)',
-                        backgroundColor: 'var(--bg-secondary)',
-                        position: 'sticky',
-                        top: 0,
-                        zIndex: 1,
-                        padding: '0.5rem',
-                    }}
-                >
+                <th className={gridStyles.checkHeader}>
                     <input
                         type="checkbox"
+                        aria-label="Select all rows"
                         checked={allSelected}
                         ref={(input) => {
                             if (input) input.indeterminate = indeterminate;
                         }}
                         onChange={(e) => onToggleAll(e.target.checked)}
-                        style={{ cursor: 'pointer' }}
                     />
                 </th>
                 {columns.map((col, idx) => (
                     <th
                         key={idx}
+                        className={gridStyles.th}
                         onClick={() => onSort && onSort(col)}
-                        style={{
-                            textAlign: 'left',
-                            padding: '0.5rem 1rem',
-                            borderBottom: '1px solid var(--border-color)',
-                            borderRight: '1px solid var(--border-color)',
-                            backgroundColor: 'var(--bg-secondary)',
-                            position: 'sticky',
-                            top: 0,
-                            zIndex: 1,
-                            cursor: onSort ? 'pointer' : 'default',
-                            userSelect: 'none',
-                        }}
+                        style={{ cursor: onSort ? 'pointer' : 'default' }}
                     >
-                        <div
-                            style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: '8px',
-                            }}
-                        >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1 }}>
+                        <div className={gridStyles.thInner}>
+                            <span className={gridStyles.thLabel}>
                                 {col}
                                 {primaryKeys.has(col) && (
-                                    <Icons.Key size={12} style={{ color: '#f59e0b', flexShrink: 0 }} />
+                                    <Icons.Key size={12} className={gridStyles.pkIcon} aria-label="primary key" />
                                 )}
                                 {foreignKeys.has(col) && (
-                                    <Icons.Link size={12} style={{ color: '#3b82f6', flexShrink: 0 }} />
+                                    <Icons.Link size={12} className={gridStyles.fkIcon} aria-label="foreign key" />
                                 )}
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center' }}>
-                                <div
-                                    style={{
-                                        opacity: 0.6,
-                                        display: 'flex',
-                                        flexDirection: 'column',
-                                        height: '10px',
-                                        justifyContent: 'center',
-                                    }}
-                                >
+                            </span>
+                            {onSort && (
+                                <span className={gridStyles.sortIcon} aria-hidden="true">
                                     <Icons.ChevronUp size={8} />
                                     <Icons.ChevronDown size={8} />
-                                </div>
-                            </div>
+                                </span>
+                            )}
                         </div>
                     </th>
                 ))}

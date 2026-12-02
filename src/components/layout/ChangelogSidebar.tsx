@@ -254,7 +254,7 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                                                             display: 'flex',
                                                             alignItems: 'center',
                                                             color: selectedChanges.has(getChangeKey(tabId, idx))
-                                                                ? 'var(--accent-color)'
+                                                                ? 'var(--accent-primary)'
                                                                 : 'var(--text-secondary)',
                                                         }}
                                                         title={
@@ -471,7 +471,7 @@ export const ChangelogSidebar: React.FC<ChangelogSidebarProps> = ({
                             fontFamily: 'monospace',
                         }}
                     >
-                        <div style={{ color: 'var(--accent-color)', marginBottom: '1rem', fontStyle: 'italic' }}>
+                        <div style={{ color: 'var(--accent-primary)', marginBottom: '1rem', fontStyle: 'italic' }}>
                             -- Generated SQL Preview
                         </div>
                         {Object.entries(changes)

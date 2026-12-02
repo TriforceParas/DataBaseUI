@@ -1,0 +1,343 @@
+//! `PoolWrapper`: one connection handle per database engine, plus the shared execute helpers.
+
+use crate::commands::tls::TlsMaterial;
+use sqlx::{
+    mysql::{MySqlConnectOptions, MySqlPoolOptions},
+    postgres::{PgConnectOptions, PgPoolOptions},
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    MySql, Pool, Postgres, Sqlite,
+};
+use std::str::FromStr;
+use std::time::Duration;
+
+use std::sync::Arc;
+use tokio::sync::Mutex;
+use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+use zeroize::Zeroizing;
+
+type SqlServerClient = tiberius::Client<Compat<tokio::net::TcpStream>>;
+
+#[derive(Clone)]
+pub enum PoolWrapper {
+    Mysql(Pool<MySql>),
+    Postgres(Pool<Postgres>),
+    Sqlite(Pool<Sqlite>),
+    Mssql(Arc<Mutex<SqlServerClient>>),
+    Oracle(Arc<std::sync::Mutex<oracle::Connection>>),
+}
+
+impl PoolWrapper {
+    pub fn engine_name(&self) -> &'static str {
+        match self {
+            PoolWrapper::Mysql(_) => "mysql",
+            PoolWrapper::Postgres(_) => "postgres",
+            PoolWrapper::Sqlite(_) => "sqlite",
+            PoolWrapper::Mssql(_) => "mssql",
+            PoolWrapper::Oracle(_) => "oracle",
+        }
+    }
+
+    /// Runs one statement with positional arguments and returns the affected row count.
+    /// Supported for the sqlx engines (MySQL, Postgres, SQLite).
+    pub async fn execute(&self, sql: &str, args: &[Option<String>]) -> Result<u64, String> {
+        macro_rules! run {
+            ($pool:expr) => {{
+                let mut query = sqlx::query(sql);
+                for arg in args {
+                    query = query.bind(arg.clone());
+                }
+                query
+                    .execute($pool)
+                    .await
+                    .map(|result| result.rows_affected())
+                    .map_err(|e| e.to_string())
+            }};
+        }
+        match self {
+            PoolWrapper::Mysql(p) => run!(p),
+            PoolWrapper::Postgres(p) => run!(p),
+            PoolWrapper::Sqlite(p) => run!(p),
+            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(format!(
+                "This operation is not available for {} connections yet",
+                self.engine_name()
+            )),
+        }
+    }
+
+    /// Runs statements in order. Postgres and SQLite run them in one transaction; MySQL DDL
+    /// commits implicitly, so there each statement runs on its own.
+    pub async fn execute_all(&self, statements: &[String]) -> Result<(), String> {
+        macro_rules! in_transaction {
+            ($pool:expr) => {{
+                let mut tx = $pool.begin().await.map_err(|e| e.to_string())?;
+                for statement in statements {
+                    sqlx::query(statement)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                tx.commit().await.map_err(|e| e.to_string())
+            }};
+        }
+        match self {
+            PoolWrapper::Postgres(p) => in_transaction!(p),
+            PoolWrapper::Sqlite(p) => in_transaction!(p),
+            PoolWrapper::Mysql(p) => {
+                for statement in statements {
+                    sqlx::query(statement)
+                        .execute(p)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            }
+            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(format!(
+                "This operation is not available for {} connections yet",
+                self.engine_name()
+            )),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new(
+        connection_string: Option<&str>,
+        db_type: &str,
+        host: &str,
+        port: i32,
+        database_name: Option<&str>,
+        username: Option<&str>,
+        password: Option<&str>,
+        ssl_mode: Option<&str>,
+        tls: &TlsMaterial,
+        connect_timeout_seconds: u64,
+        idle_timeout_seconds: u64,
+        read_only: bool,
+        transaction_pooler: bool,
+    ) -> Result<Self, String> {
+        let connect_timeout = Duration::from_secs(connect_timeout_seconds);
+        let idle_timeout = Duration::from_secs(idle_timeout_seconds);
+        if db_type == "mssql" {
+            let username =
+                username.ok_or_else(|| "SQL Server requires a database username".to_string())?;
+            let password =
+                password.ok_or_else(|| "SQL Server requires a database password".to_string())?;
+            let mut config = tiberius::Config::new();
+            config.host(host);
+            config.port(port as u16);
+            if let Some(database_name) = database_name.filter(|value| !value.is_empty()) {
+                config.database(database_name);
+            }
+            config.authentication(tiberius::AuthMethod::sql_server(username, password));
+            config.encryption(tiberius::EncryptionLevel::Required);
+            if ssl_mode == Some("trust-server-certificate") {
+                config.trust_cert();
+            }
+            let tcp = tokio::time::timeout(
+                connect_timeout,
+                tokio::net::TcpStream::connect(config.get_addr()),
+            )
+            .await
+            .map_err(|_| {
+                format!("SQL Server connection timed out after {connect_timeout_seconds} seconds")
+            })?
+            .map_err(|_| "SQL Server network connection failed".to_string())?;
+            tcp.set_nodelay(true)
+                .map_err(|_| "Failed to configure the SQL Server network connection".to_string())?;
+            let client = tokio::time::timeout(
+                connect_timeout,
+                tiberius::Client::connect(config, tcp.compat_write()),
+            )
+            .await
+            .map_err(|_| {
+                format!("SQL Server login timed out after {connect_timeout_seconds} seconds")
+            })?
+            .map_err(|_| "SQL Server authentication or TLS negotiation failed".to_string())?;
+            Ok(PoolWrapper::Mssql(Arc::new(Mutex::new(client))))
+        } else if db_type == "oracle" {
+            let username =
+                username.ok_or_else(|| "Oracle requires a database username".to_string())?;
+            let password =
+                password.ok_or_else(|| "Oracle requires a database password".to_string())?;
+            let service_name = database_name
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "Oracle requires a service name".to_string())?;
+            let protocol = if ssl_mode == Some("required") {
+                "tcps"
+            } else {
+                "tcp"
+            };
+            let connect_string = format!("{protocol}://{host}:{port}/{service_name}");
+            let username = Zeroizing::new(username.to_string());
+            let password = Zeroizing::new(password.to_string());
+            let task = tokio::task::spawn_blocking(move || {
+                oracle::Connection::connect(username.as_str(), password.as_str(), connect_string)
+                    .map_err(|_| {
+                        "Oracle authentication, client initialization, or TLS negotiation failed"
+                            .to_string()
+                    })
+            });
+            let connection = tokio::time::timeout(connect_timeout, task)
+                .await
+                .map_err(|_| {
+                    format!("Oracle connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|_| "Oracle connection worker failed".to_string())??;
+            Ok(PoolWrapper::Oracle(Arc::new(std::sync::Mutex::new(
+                connection,
+            ))))
+        } else if connection_string.is_some_and(|value| value.starts_with("mysql")) {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing MySQL connection configuration".to_string())?;
+            let mut options = MySqlConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid MySQL connection configuration".to_string())?;
+            if let Some(ca) = &tls.ca_certificate {
+                options = options.ssl_ca_from_pem(ca.as_bytes().to_vec());
+            }
+            if let Some(cert) = &tls.client_certificate {
+                options = options.ssl_client_cert_from_pem(cert.as_bytes());
+            }
+            if let Some(key) = &tls.client_key {
+                options = options.ssl_client_key_from_pem(key.as_bytes());
+            }
+            let pool_options = MySqlPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("SET SESSION TRANSACTION READ ONLY")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
+                .await
+                .map_err(|_| {
+                    format!("MySQL connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|error| format!("MySQL connection failed: {error}"))?;
+            Ok(PoolWrapper::Mysql(pool))
+        } else if connection_string.is_some_and(|value| value.starts_with("postgres")) {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing PostgreSQL connection configuration".to_string())?;
+            let mut options = PgConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid PostgreSQL connection configuration".to_string())?;
+            if let Some(ca) = &tls.ca_certificate {
+                options = options.ssl_root_cert_from_pem(ca.as_bytes().to_vec());
+            }
+            if let Some(cert) = &tls.client_certificate {
+                options = options.ssl_client_cert_from_pem(cert.as_bytes());
+            }
+            if let Some(key) = &tls.client_key {
+                options = options.ssl_client_key_from_pem(key.as_bytes());
+            }
+            if transaction_pooler {
+                // Transaction-mode poolers can hand each transaction a different backend, so
+                // server-side prepared statements cannot be cached.
+                options = options.statement_cache_capacity(0);
+            }
+            let pool_options = PgPoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("SET default_transaction_read_only = on")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
+                .await
+                .map_err(|_| {
+                    format!(
+                        "PostgreSQL connection timed out after {connect_timeout_seconds} seconds"
+                    )
+                })?
+                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
+            Ok(PoolWrapper::Postgres(pool))
+        } else {
+            let connection_string = connection_string
+                .ok_or_else(|| "Missing SQLite connection configuration".to_string())?;
+            let options = SqliteConnectOptions::from_str(connection_string)
+                .map_err(|_| "Invalid SQLite connection configuration".to_string())?;
+            let pool_options = SqlitePoolOptions::new()
+                .max_connections(5)
+                .acquire_timeout(connect_timeout)
+                .idle_timeout(Some(idle_timeout))
+                .after_connect(move |connection, _metadata| {
+                    Box::pin(async move {
+                        if read_only {
+                            sqlx::query("PRAGMA query_only = ON")
+                                .execute(connection)
+                                .await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = tokio::time::timeout(connect_timeout, pool_options.connect_with(options))
+                .await
+                .map_err(|_| {
+                    format!("SQLite connection timed out after {connect_timeout_seconds} seconds")
+                })?
+                .map_err(|error| format!("SQLite connection failed: {error}"))?;
+            Ok(PoolWrapper::Sqlite(pool))
+        }
+    }
+
+    pub async fn ping(&self, timeout_seconds: u64) -> Result<u128, String> {
+        let started = std::time::Instant::now();
+        let ping = async {
+            match self {
+                PoolWrapper::Mysql(pool) => sqlx::query("SELECT 1").execute(pool).await.map(|_| ()),
+                PoolWrapper::Postgres(pool) => {
+                    sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
+                }
+                PoolWrapper::Sqlite(pool) => {
+                    sqlx::query("SELECT 1").execute(pool).await.map(|_| ())
+                }
+                PoolWrapper::Mssql(client) => {
+                    let mut client = client.lock().await;
+                    let result = client
+                        .simple_query("SELECT 1")
+                        .await
+                        .map_err(|_| {
+                            sqlx::Error::Protocol("SQL Server health check failed".into())
+                        })?
+                        .into_results()
+                        .await
+                        .map(|_| ())
+                        .map_err(|_| {
+                            sqlx::Error::Protocol("SQL Server health check failed".into())
+                        });
+                    result
+                }
+                PoolWrapper::Oracle(connection) => {
+                    let connection = connection.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let connection = connection.lock().map_err(|_| {
+                            sqlx::Error::Protocol("Oracle session lock failed".into())
+                        })?;
+                        connection
+                            .query_row_as::<i32>("SELECT 1 FROM DUAL", &[])
+                            .map(|_| ())
+                            .map_err(|_| sqlx::Error::Protocol("Oracle health check failed".into()))
+                    })
+                    .await
+                    .map_err(|_| sqlx::Error::Protocol("Oracle health worker failed".into()))?
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(timeout_seconds), ping)
+            .await
+            .map_err(|_| "Connection health check timed out".to_string())?
+            .map_err(|_| "The database connection is unavailable".to_string())?;
+        Ok(started.elapsed().as_millis())
+    }
+}

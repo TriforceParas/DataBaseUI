@@ -159,6 +159,9 @@ pub(crate) fn is_read_only_statement(statement: &str) -> bool {
         "INSERT", "UPDATE", "DELETE", "MERGE", "REPLACE", "UPSERT", "CREATE", "ALTER", "DROP",
         "TRUNCATE", "GRANT", "REVOKE", "VACUUM", "ANALYZE", "ATTACH", "DETACH", "REINDEX",
         "CLUSTER", "REFRESH", "CALL", "DO", "COPY", "LOAD", "LOCK", "UNLOCK", "SET", "RESET",
+        // `SELECT … INTO new_table` (Postgres, SQL Server) creates a table, and MySQL's
+        // `INTO OUTFILE/DUMPFILE` writes files, which a read-only transaction does not stop.
+        "INTO", "OUTFILE", "DUMPFILE",
     ];
     !words
         .iter()
@@ -256,6 +259,23 @@ mod tests {
             "SET default_transaction_read_only = off"
         ));
         assert!(!is_read_only_statement("PRAGMA journal_mode = WAL"));
+    }
+
+    #[test]
+    fn read_only_gate_blocks_select_into() {
+        assert!(!is_read_only_statement(
+            "SELECT * FROM users INTO OUTFILE '/tmp/users.csv'"
+        ));
+        assert!(!is_read_only_statement(
+            "SELECT secret FROM keys LIMIT 1 INTO DUMPFILE '/var/www/x.php'"
+        ));
+        assert!(!is_read_only_statement(
+            "SELECT * INTO users_backup FROM users"
+        ));
+        // The words alone inside literals or identifiers stay allowed.
+        assert!(is_read_only_statement(
+            "SELECT 'insert into' AS note, intolerance FROM t"
+        ));
     }
 
     #[test]

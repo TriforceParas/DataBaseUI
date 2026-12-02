@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
+import { RefreshIcon } from '../common/RefreshIcon';
+import { useBusyAction } from '../../hooks/useBusyAction';
+import { confirmDialog } from '../common/dialogService';
 import {
     RiPulseLine,
     RiFileCopyLine,
-    RiArrowDownSLine,
     RiDownloadLine,
     RiArrowLeftSLine,
     RiArrowRightSLine,
     RiEyeOffLine,
     RiEyeLine,
-    RiRefreshLine,
     RiDeleteBinLine,
 } from 'react-icons/ri';
 import styles from '../../styles/MainLayout.module.css';
+import { MenuButton } from '../common/MenuButton';
 import { DataGrid } from '../datagrid/DataGrid';
 import { type Tab, type SystemLog, type PaginationState } from '../../types/index';
 
@@ -20,11 +22,9 @@ interface LogTabViewProps {
     logs: SystemLog[];
     paginationMap: Record<string, PaginationState>;
     setPaginationMap: React.Dispatch<React.SetStateAction<Record<string, PaginationState>>>;
-    activeDropdown: 'copy' | 'export' | 'pageSize' | null;
-    setActiveDropdown: (val: 'copy' | 'export' | 'pageSize' | null) => void;
     onCopy: (format: 'CSV' | 'JSON') => void;
     onExport: (format: 'CSV' | 'JSON') => void;
-    onRefresh?: () => void;
+    onRefresh?: () => void | Promise<void>;
     onClear: () => Promise<void>;
 }
 
@@ -33,22 +33,21 @@ export const LogTabView: React.FC<LogTabViewProps> = ({
     logs,
     paginationMap,
     setPaginationMap,
-    activeDropdown,
-    setActiveDropdown,
     onCopy,
     onExport,
     onRefresh,
     onClear,
 }) => {
+    const refresh = useBusyAction(() => onRefresh?.());
     const [hideSuccess, setHideSuccess] = useState(false);
     const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
 
     // Filter logs based on hideSuccess toggle
     const filteredLogs = hideSuccess ? logs.filter((l) => l.status.toLowerCase() !== 'success') : logs;
 
-    const pag = paginationMap[activeTab.id] || { page: 1, pageSize: 50, total: filteredLogs.length };
-    // Update total based on filtered logs
-    if (pag.total !== filteredLogs.length) pag.total = filteredLogs.length;
+    // The total always follows the filtered list (never mutate the stored pagination object).
+    const stored = paginationMap[activeTab.id];
+    const pag = { page: stored?.page ?? 1, pageSize: stored?.pageSize ?? 50, total: filteredLogs.length };
 
     const totalPages = Math.ceil(pag.total / pag.pageSize) || 1;
 
@@ -66,8 +65,14 @@ export const LogTabView: React.FC<LogTabViewProps> = ({
                 <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <RiPulseLine size={16} />
                     {onRefresh && (
-                        <button className={styles.iconBtn} onClick={onRefresh} title="Refresh logs">
-                            <RiRefreshLine size={14} />
+                        <button
+                            className={styles.iconBtn}
+                            onClick={() => void refresh.run()}
+                            title="Refresh logs"
+                            aria-label="Refresh logs"
+                            aria-busy={refresh.busy}
+                        >
+                            <RefreshIcon spinning={refresh.busy} />
                         </button>
                     )}
                 </div>
@@ -93,8 +98,16 @@ export const LogTabView: React.FC<LogTabViewProps> = ({
 
                 <button
                     className={styles.secondaryBtn}
-                    onClick={() => {
-                        if (window.confirm('Delete all retained local application events? This cannot be undone.')) {
+                    onClick={async () => {
+                        if (
+                            await confirmDialog({
+                                title: 'Clear application logs?',
+                                message:
+                                    'All retained local application events will be deleted. This cannot be undone.',
+                                confirmLabel: 'Clear logs',
+                                danger: true,
+                            })
+                        ) {
                             void onClear();
                         }
                     }}
@@ -103,102 +116,30 @@ export const LogTabView: React.FC<LogTabViewProps> = ({
                     <RiDeleteBinLine size={14} style={{ marginRight: 4 }} /> Clear logs
                 </button>
 
-                {/* Copy Dropdown */}
-                <div style={{ position: 'relative', marginLeft: '0.5rem', display: 'inline-block' }}>
-                    <button
-                        className={styles.secondaryBtn}
-                        onClick={() => setActiveDropdown(activeDropdown === 'copy' ? null : 'copy')}
-                    >
-                        <RiFileCopyLine size={14} style={{ marginRight: 4 }} /> Copy{' '}
-                        <RiArrowDownSLine size={12} style={{ marginLeft: 2 }} />
-                    </button>
-                    {activeDropdown === 'copy' && (
-                        <div
-                            className={styles.dropdownMenu}
-                            style={{
-                                position: 'absolute',
-                                top: '100%',
-                                left: 0,
-                                zIndex: 100,
-                                backgroundColor: 'var(--bg-primary)',
-                                border: '1px solid var(--border-color)',
-                                borderRadius: '4px',
-                                marginTop: '4px',
-                                boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                minWidth: '100px',
-                            }}
-                        >
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onCopy('CSV');
-                                    setActiveDropdown(null);
-                                }}
-                                style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                            >
-                                As CSV
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onCopy('JSON');
-                                    setActiveDropdown(null);
-                                }}
-                                style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                            >
-                                As JSON
-                            </div>
-                        </div>
-                    )}
-                </div>
-                {/* Export Dropdown */}
-                <div style={{ position: 'relative', marginLeft: '0.5rem', display: 'inline-block' }}>
-                    <button
-                        className={styles.secondaryBtn}
-                        onClick={() => setActiveDropdown(activeDropdown === 'export' ? null : 'export')}
-                    >
-                        <RiDownloadLine size={14} style={{ marginRight: 4 }} /> Export{' '}
-                        <RiArrowDownSLine size={12} style={{ marginLeft: 2 }} />
-                    </button>
-                    {activeDropdown === 'export' && (
-                        <div
-                            className={styles.dropdownMenu}
-                            style={{
-                                position: 'absolute',
-                                top: '100%',
-                                left: 0,
-                                zIndex: 100,
-                                backgroundColor: 'var(--bg-primary)',
-                                border: '1px solid var(--border-color)',
-                                borderRadius: '4px',
-                                marginTop: '4px',
-                                boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                minWidth: '100px',
-                            }}
-                        >
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onExport('CSV');
-                                    setActiveDropdown(null);
-                                }}
-                                style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                            >
-                                As CSV
-                            </div>
-                            <div
-                                className={styles.dropdownItem}
-                                onClick={() => {
-                                    onExport('JSON');
-                                    setActiveDropdown(null);
-                                }}
-                                style={{ padding: '8px 12px', cursor: 'pointer', fontSize: '0.9rem' }}
-                            >
-                                As JSON
-                            </div>
-                        </div>
-                    )}
-                </div>
+                <MenuButton
+                    label={
+                        <>
+                            <RiFileCopyLine size={14} /> Copy
+                        </>
+                    }
+                    buttonClassName={styles.secondaryBtn}
+                    items={[
+                        { label: 'As CSV', onSelect: () => onCopy('CSV') },
+                        { label: 'As JSON', onSelect: () => onCopy('JSON') },
+                    ]}
+                />
+                <MenuButton
+                    label={
+                        <>
+                            <RiDownloadLine size={14} /> Export
+                        </>
+                    }
+                    buttonClassName={styles.secondaryBtn}
+                    items={[
+                        { label: 'As CSV', onSelect: () => onExport('CSV') },
+                        { label: 'As JSON', onSelect: () => onExport('JSON') },
+                    ]}
+                />
 
                 {/* Pagination Controls */}
                 <div
@@ -224,71 +165,21 @@ export const LogTabView: React.FC<LogTabViewProps> = ({
                         <RiArrowRightSLine size={16} />
                     </button>
 
-                    <div style={{ position: 'relative', marginLeft: '0.5rem' }}>
-                        <div
-                            style={{
-                                cursor: 'pointer',
-                                display: 'flex',
-                                alignItems: 'center',
-                                border: '1px solid var(--border-color)',
-                                borderRadius: '4px',
-                                padding: '2px 6px',
-                            }}
-                            onClick={() => setActiveDropdown(activeDropdown === 'pageSize' ? null : 'pageSize')}
-                        >
-                            {pag.pageSize} / page <RiArrowDownSLine size={12} style={{ marginLeft: 4 }} />
-                        </div>
-                        {activeDropdown === 'pageSize' && (
-                            <div
-                                className={styles.dropdownMenu}
-                                style={{
-                                    position: 'absolute',
-                                    bottom: '100%',
-                                    right: 0,
-                                    marginBottom: '4px',
-                                    backgroundColor: 'var(--bg-primary)',
-                                    border: '1px solid var(--border-color)',
-                                    borderRadius: '4px',
-                                    boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
-                                    minWidth: '80px',
-                                    zIndex: 100,
-                                }}
-                            >
-                                {[10, 20, 50, 100, 500].map((size) => (
-                                    <div
-                                        key={size}
-                                        className={styles.dropdownItem}
-                                        onClick={() => {
-                                            setSize(size);
-                                            setActiveDropdown(null);
-                                        }}
-                                        style={{
-                                            padding: '8px 12px',
-                                            cursor: 'pointer',
-                                            fontSize: '0.9rem',
-                                            backgroundColor:
-                                                pag.pageSize === size ? 'var(--bg-tertiary)' : 'transparent',
-                                        }}
-                                    >
-                                        {size}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                    <MenuButton
+                        label={`${pag.pageSize} / page`}
+                        buttonClassName={styles.secondaryBtn}
+                        align="right"
+                        items={[10, 20, 50, 100, 500].map((size) => ({
+                            label: size.toLocaleString(),
+                            selected: pag.pageSize === size,
+                            onSelect: () => setSize(size),
+                        }))}
+                    />
                     <div style={{ minWidth: '80px', textAlign: 'right' }}>{pag.total} entries</div>
                 </div>
             </div>
-            <div style={{ flex: 1, padding: '1rem', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                <div
-                    style={{
-                        flex: 1,
-                        border: '1px solid var(--border-color)',
-                        borderRadius: '6px',
-                        background: 'var(--bg-secondary)',
-                        overflow: 'hidden',
-                    }}
-                >
+            <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                     <DataGrid
                         data={{
                             columns: [

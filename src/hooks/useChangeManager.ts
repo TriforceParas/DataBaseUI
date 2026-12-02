@@ -8,14 +8,10 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import {
-    type BatchChange,
-    type ChangeImpactPreview,
-    type Connection,
-    type PendingChange,
-    type QueryResult,
-    type Tab,
-} from '../types/index';
+import { alertDialog } from '../components/common/dialogService';
+import { type BatchChange, type Connection, type PendingChange, type QueryResult, type Tab } from '../types/index';
+
+const HIGHLIGHT_DURATION_MS = 2000;
 import * as api from '../api';
 
 export interface ChangeError {
@@ -43,7 +39,8 @@ interface UseChangeManagerReturn {
     changelogConfirm: { type: 'confirm' | 'discard' } | null;
     setChangelogConfirm: React.Dispatch<React.SetStateAction<{ type: 'confirm' | 'discard' } | null>>;
     highlightRowIndex: number | null;
-    setHighlightRowIndex: React.Dispatch<React.SetStateAction<number | null>>;
+    /** Highlights a grid row briefly; a newer call replaces an older highlight. */
+    flashRow: (rowIndex: number) => void;
     handleRevertChange: (tabId: string, changeIndex: number) => void;
     handleConfirmChanges: () => void;
     executeConfirmChanges: (
@@ -76,7 +73,6 @@ interface UseChangeManagerReturn {
         fetchTableData: (tabId: string, tableName: string) => Promise<void>
     ) => Promise<void>;
     executeDiscardSelected: (selected: SelectedChange[]) => void;
-    handleNavigateToChange: (tabId: string, rowIndex: number) => void;
     retryWithFKDisabled: (
         errors: ChangeError[],
         addLog: (
@@ -145,54 +141,6 @@ const buildBatchChanges = (changes: PendingChange[], result: { data: QueryResult
         }
     });
 
-const confirmationMessage = (
-    previews: ChangeImpactPreview[],
-    schemaChanges: PendingChange[],
-    totalChanges: number
-): string => {
-    const affected = previews.reduce((total, preview) => total + preview.affected_row_estimate, 0);
-    const constraints = previews.reduce((total, preview) => total + preview.constraint_count, 0);
-    const triggers = previews.reduce((total, preview) => total + preview.trigger_count, 0);
-    const lockRisk = previews.some((preview) => preview.lock_risk === 'high')
-        ? 'HIGH'
-        : previews.some((preview) => preview.lock_risk === 'medium')
-          ? 'MEDIUM'
-          : 'LOW';
-    const exact = previews.every((preview) => preview.estimate_is_snapshot);
-    const operations = previews.flatMap((preview) => preview.operations);
-    const shownOperations = operations
-        .slice(0, 30)
-        .map(
-            (operation, index) =>
-                `${index + 1}. [${operation.operation}] ${operation.parameterized_sql} (${operation.parameter_count} bound values)`
-        )
-        .join('\n');
-    const omitted = Math.max(0, operations.length - 30);
-    const limitations = Array.from(new Set(previews.flatMap((preview) => preview.limitations)));
-    const phrase = `APPLY ${totalChanges} CHANGES`;
-
-    return [
-        'CHANGE IMPACT PREVIEW',
-        `Pending changes: ${totalChanges} (${schemaChanges.length} schema, ${operations.length} row)`,
-        `Affected-row estimate: ${affected}${exact ? ' (point-in-time snapshot)' : ' (partial; one or more counts were unavailable)'}`,
-        `Constraints found: ${constraints} · Triggers found: ${triggers} · Lock risk: ${lockRisk}`,
-        `Transaction boundary: ${previews.length || 0} row transaction(s), one per table tab. Schema operations execute separately.`,
-        previews[0]?.cancellation_behavior || 'Schema-only changes cannot be cancelled as one atomic batch.',
-        schemaChanges.length
-            ? 'Engine limitation: DDL may auto-commit depending on the database; review the SQL tab before continuing.'
-            : '',
-        ...limitations.map((limitation) => `Limitation: ${limitation}`),
-        '',
-        'Generated parameterized row operations (values are never embedded):',
-        shownOperations || '(no row operations)',
-        omitted ? `… ${omitted} additional operations are validated but omitted from this bounded preview.` : '',
-        '',
-        `Type exactly “${phrase}” to commit. Any other response cancels without applying changes.`,
-    ]
-        .filter(Boolean)
-        .join('\n');
-};
-
 export const useChangeManager = (connection: Connection, options?: UseChangeManagerOptions): UseChangeManagerReturn => {
     const [pendingChanges, setPendingChanges] = useState<Record<string, PendingChange[]>>({});
     const [showChangelog, setShowChangelog] = useState(false);
@@ -229,29 +177,18 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
         setChangelogConfirm({ type: 'confirm' });
     }, []);
 
-    const previewAndConfirm = useCallback(
-        async (
-            connectionString: string,
-            groups: BatchChange[][],
-            schemaChanges: PendingChange[],
-            totalChanges: number
-        ): Promise<boolean> => {
-            const previews: ChangeImpactPreview[] = [];
-            for (const changes of groups) {
-                if (changes.length === 0) continue;
-                const operationId = crypto.randomUUID();
-                setActiveChangeOperationId(operationId);
-                try {
-                    previews.push(await api.previewBatchChanges(connectionString, changes, operationId));
-                } finally {
-                    setActiveChangeOperationId(null);
-                }
+    const previewChanges = useCallback(async (connectionString: string, groups: BatchChange[][]): Promise<void> => {
+        for (const changes of groups) {
+            if (changes.length === 0) continue;
+            const operationId = crypto.randomUUID();
+            setActiveChangeOperationId(operationId);
+            try {
+                await api.previewBatchChanges(connectionString, changes, operationId);
+            } finally {
+                setActiveChangeOperationId(null);
             }
-            const phrase = `APPLY ${totalChanges} CHANGES`;
-            return window.prompt(confirmationMessage(previews, schemaChanges, totalChanges), '') === phrase;
-        },
-        []
-    );
+        }
+    }, []);
 
     const cancelActiveChangeOperation = useCallback(async () => {
         if (!activeChangeOperationId) return;
@@ -288,17 +225,15 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
                     )
                 )
                 .filter((group) => group.length > 0);
-            const schemaPreviewChanges = Object.values(pendingChanges)
-                .flat()
-                .filter((change) => change.type === 'ADD_COLUMN' || change.type === 'DROP_COLUMN');
-            const totalChanges = Object.values(pendingChanges).reduce((total, changes) => total + changes.length, 0);
             setChangelogConfirm(null);
             try {
-                if (!(await previewAndConfirm(connectionString, previewGroups, schemaPreviewChanges, totalChanges))) {
-                    return;
-                }
+                await previewChanges(connectionString, previewGroups);
             } catch {
-                window.alert('The change impact preview could not be completed, so no changes were applied.');
+                void alertDialog({
+                    title: 'Changes not applied',
+                    message: 'The change impact preview could not be completed, so no changes were applied.',
+                    danger: true,
+                });
                 return;
             }
 
@@ -400,7 +335,7 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
 
             setChangelogConfirm(null);
         },
-        [pendingChanges, options, getConnectionString, previewAndConfirm]
+        [pendingChanges, options, getConnectionString, previewChanges]
     );
 
     // Retry failed changes with FK checks disabled (MySQL only)
@@ -418,7 +353,10 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
         ) => {
             const isMysql = connection.db_type === 'mysql';
             if (!isMysql) {
-                alert('Foreign key bypass is only supported for MySQL databases.');
+                void alertDialog({
+                    title: 'Not supported',
+                    message: 'Foreign key bypass is only supported for MySQL databases.',
+                });
                 return;
             }
 
@@ -503,21 +441,14 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
                     );
                 })
                 .filter((group) => group.length > 0);
-            const selectedSchemaChanges = selected.flatMap(({ tabId, indices }) => {
-                const changes = pendingChanges[tabId] || [];
-                return indices
-                    .map((index) => changes[index])
-                    .filter((change) => change && (change.type === 'ADD_COLUMN' || change.type === 'DROP_COLUMN'));
-            });
-            const selectedCount = selected.reduce((total, group) => total + group.indices.length, 0);
             try {
-                if (
-                    !(await previewAndConfirm(connectionString, selectedGroups, selectedSchemaChanges, selectedCount))
-                ) {
-                    return;
-                }
+                await previewChanges(connectionString, selectedGroups);
             } catch {
-                window.alert('The change impact preview could not be completed, so no changes were applied.');
+                void alertDialog({
+                    title: 'Changes not applied',
+                    message: 'The change impact preview could not be completed, so no changes were applied.',
+                    danger: true,
+                });
                 return;
             }
 
@@ -619,7 +550,7 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
                 options.onSuccess();
             }
         },
-        [pendingChanges, options, getConnectionString, previewAndConfirm]
+        [pendingChanges, options, getConnectionString, previewChanges]
     );
 
     const handleDiscardChanges = useCallback(() => {
@@ -654,10 +585,13 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
         });
     }, []);
 
-    const handleNavigateToChange = useCallback((_tabId: string, rowIndex: number) => {
+    const highlightTimerRef = useRef<number | undefined>(undefined);
+    const flashRow = useCallback((rowIndex: number) => {
+        window.clearTimeout(highlightTimerRef.current);
         setHighlightRowIndex(rowIndex);
-        setTimeout(() => setHighlightRowIndex(null), 2000);
+        highlightTimerRef.current = window.setTimeout(() => setHighlightRowIndex(null), HIGHLIGHT_DURATION_MS);
     }, []);
+    useEffect(() => () => window.clearTimeout(highlightTimerRef.current), []);
 
     return {
         pendingChanges,
@@ -667,7 +601,7 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
         changelogConfirm,
         setChangelogConfirm,
         highlightRowIndex,
-        setHighlightRowIndex,
+        flashRow,
         handleRevertChange,
         handleConfirmChanges,
         executeConfirmChanges,
@@ -675,7 +609,6 @@ export const useChangeManager = (connection: Connection, options?: UseChangeMana
         handleDiscardChanges,
         executeDiscardChanges,
         executeDiscardSelected,
-        handleNavigateToChange,
         retryWithFKDisabled,
         activeChangeOperationId,
         cancelActiveChangeOperation,

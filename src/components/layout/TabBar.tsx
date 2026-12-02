@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
     DndContext,
     closestCenter,
@@ -48,8 +48,6 @@ const TabIcon = ({ tab, color }: { tab: TabItem; color?: string }) => {
     const iconColor = color || 'var(--text-primary)';
 
     if (tab.type === 'query') return <Icons.Code2 size={14} color={iconColor} style={{ flexShrink: 0 }} />;
-    if (tab.type === 'function' || tab.type === 'function-output')
-        return <Icons.MathFunction size={14} color={iconColor} style={{ flexShrink: 0 }} />;
     if (tab.type === 'table') return <Icons.Table size={14} color={iconColor} style={{ flexShrink: 0 }} />;
     if (tab.type === 'logs') return <Icons.Activity size={14} color={iconColor} style={{ flexShrink: 0 }} />;
     if (tab.type === 'create-table') return <Icons.Plus size={14} color={iconColor} style={{ flexShrink: 0 }} />;
@@ -74,8 +72,6 @@ function SortableTab({
     color?: string;
 }) {
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tab.id });
-    const [isHovered, setIsHovered] = useState(false);
-    const [isCloseHovered, setIsCloseHovered] = useState(false);
     const dragTransform = transform
         ? {
               ...transform,
@@ -84,32 +80,19 @@ function SortableTab({
           }
         : null;
 
-    const style = {
-        transform: CSS.Transform.toString(dragTransform),
-        transition,
-        cursor: 'pointer',
-        padding: '0.5rem 1rem',
-        backgroundColor: isActive ? 'var(--bg-secondary)' : isHovered ? 'var(--bg-tertiary)' : 'var(--bg-primary)',
-        borderRight: '1px solid var(--border-color)',
-        borderTop: isActive ? '2px solid var(--text-primary)' : '2px solid transparent',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.5rem',
-        flexShrink: 0,
-        justifyContent: 'space-between',
-        color: isActive ? 'var(--text-primary)' : isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-        userSelect: 'none' as const,
-        height: '100%',
-        minHeight: '100%',
-        boxSizing: 'border-box' as const,
-        opacity: isDragging ? 0.82 : 1,
-    };
     return (
         <div
             ref={setNodeRef}
-            style={style}
+            className={isActive ? `${styles.tab} ${styles.active}` : styles.tab}
+            style={{
+                transform: CSS.Transform.toString(dragTransform),
+                transition,
+                opacity: isDragging ? 0.82 : 1,
+            }}
             {...attributes}
             {...listeners}
+            role="tab"
+            aria-selected={isActive}
             onMouseDown={(e) => {
                 if (e.button === 1) {
                     e.preventDefault();
@@ -125,41 +108,21 @@ function SortableTab({
                     onClose(e, tab.id);
                 }
             }}
-            onMouseEnter={() => setIsHovered(true)}
-            onMouseLeave={() => setIsHovered(false)}
         >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <TabIcon tab={tab} color={color} />
-                <span
-                    style={{
-                        fontSize: '0.85rem',
-                        whiteSpace: 'nowrap',
-                        // overflow/textOverflow removed per UI polish
-                        fontStyle: tab.isPreview ? 'italic' : 'normal',
-                    }}
-                >
-                    {tab.title}
-                </span>
-            </div>
-            <div
-                role="button"
+            <TabIcon tab={tab} color={color} />
+            <span className={tab.isPreview ? `${styles.tabTitle} ${styles.tabPreview}` : styles.tabTitle}>
+                {tab.title}
+            </span>
+            <button
+                type="button"
+                className={styles.tabCloseBtn}
+                aria-label={`Close ${tab.title}`}
                 onClick={(e) => onClose(e, tab.id)}
-                onMouseEnter={() => setIsCloseHovered(true)}
-                onMouseLeave={() => setIsCloseHovered(false)}
-                style={{
-                    opacity: isCloseHovered ? 1 : 0.6,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    flexShrink: 0,
-                    marginLeft: '4px',
-                    backgroundColor: isCloseHovered ? 'rgba(255, 77, 77, 0.2)' : 'transparent',
-                    borderRadius: '4px',
-                    padding: '2px',
-                    color: isCloseHovered ? '#ff4d4d' : 'inherit',
-                }}
+                // The tab itself is draggable; keep the close button from starting a drag.
+                onPointerDown={(e) => e.stopPropagation()}
             >
                 <Icons.X size={12} />
-            </div>
+            </button>
         </div>
     );
 }
@@ -191,7 +154,7 @@ export const TabBar: React.FC<TabBarProps> = ({
                 <SortableContext items={tabs.map((t) => t.id)} strategy={horizontalListSortingStrategy}>
                     <div
                         className={styles.tabsContainer}
-                        style={{ display: 'flex', overflowX: 'auto' }}
+                        role="tablist"
                         onWheel={(e) => {
                             if (e.deltaY !== 0) {
                                 e.currentTarget.scrollLeft += e.deltaY;

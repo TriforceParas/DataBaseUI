@@ -1,0 +1,19 @@
+.icon {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+/* Each turn eases in and out, so a single refresh reads as one deliberate rotation. */
+.spin {
+    animation: refresh-spin 0.75s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
+@keyframes refresh-spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(-360deg);
+    }
+}

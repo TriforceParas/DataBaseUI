@@ -37,6 +37,30 @@ pub(crate) fn normalize_referential_action(action: &str) -> Result<&'static str,
     }
 }
 
+pub(crate) fn format_default_value(default_value: &str) -> String {
+    let is_sql_keyword_or_function = matches!(
+        default_value,
+        "CURRENT_DATE"
+            | "CURRENT_TIME"
+            | "CURRENT_TIMESTAMP"
+            | "NULL"
+            | "TRUE"
+            | "FALSE"
+            | "gen_random_uuid()"
+    );
+    let is_number = !default_value.is_empty()
+        && default_value.chars().all(|character| {
+            character.is_ascii_digit() || matches!(character, '+' | '-' | '.' | 'e' | 'E')
+        })
+        && default_value.parse::<f64>().is_ok();
+
+    if is_sql_keyword_or_function || is_number {
+        default_value.to_string()
+    } else {
+        format!("'{}'", default_value.replace('\'', "''"))
+    }
+}
+
 pub(crate) fn generate_create_table_sql(
     table_name: &str,
     columns: &[ColumnSchema],
@@ -84,17 +108,7 @@ pub(crate) fn generate_create_table_sql(
                         && !default_value.starts_with("nextval")
                         && !default_value.contains("::")
                     {
-                        let value = if matches!(
-                            default_value.as_str(),
-                            "CURRENT_TIMESTAMP" | "NULL" | "TRUE" | "FALSE"
-                        ) || default_value
-                            .chars()
-                            .all(|character| character.is_numeric() || character == '.')
-                        {
-                            default_value.clone()
-                        } else {
-                            format!("'{}'", default_value.replace('\'', "''"))
-                        };
+                        let value = format_default_value(default_value);
                         definition.push_str(&format!(" DEFAULT {value}"));
                     }
                 }
@@ -139,7 +153,7 @@ pub(crate) fn generate_create_table_sql(
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_referential_action, validate_type_name};
+    use super::{format_default_value, normalize_referential_action, validate_type_name};
 
     #[test]
     fn ddl_tokens_are_constrained() {
@@ -147,5 +161,21 @@ mod tests {
         assert!(validate_type_name("TEXT; DROP TABLE users").is_err());
         assert_eq!(normalize_referential_action("cascade").unwrap(), "CASCADE");
         assert!(normalize_referential_action("CASCADE; DROP TABLE users").is_err());
+    }
+
+    #[test]
+    fn default_values_distinguish_allowlisted_expressions_from_literals() {
+        assert_eq!(format_default_value("CURRENT_DATE"), "CURRENT_DATE");
+        assert_eq!(format_default_value("CURRENT_TIME"), "CURRENT_TIME");
+        assert_eq!(
+            format_default_value("gen_random_uuid()"),
+            "gen_random_uuid()"
+        );
+        assert_eq!(format_default_value("-12.5"), "-12.5");
+        assert_eq!(format_default_value("hello"), "'hello'");
+        assert_eq!(
+            format_default_value("gen_random_uuid(); DROP TABLE users"),
+            "'gen_random_uuid(); DROP TABLE users'"
+        );
     }
 }

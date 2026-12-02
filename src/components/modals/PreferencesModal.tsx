@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import {
     RiCloseLine,
-    RiZoomInLine,
-    RiZoomOutLine,
     RiComputerLine,
     RiFolderLine,
     RiSettings3Line,
@@ -11,6 +9,9 @@ import {
 } from 'react-icons/ri';
 import { open } from '@tauri-apps/plugin-dialog';
 import styles from '../../styles/MainLayout.module.css';
+import { DisplaySettings } from './DisplaySettings';
+import { ThemePicker } from './ThemePicker';
+import { confirmDialog } from '../common/dialogService';
 
 interface PreferencesModalProps {
     isOpen: boolean;
@@ -49,52 +50,6 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
     ];
 
     const [activeTab, setActiveTab] = useState<TabType>('theme');
-
-    // 1. Determine Current Mode and Base Name
-    const currentThemeObj = availableThemes.find((t) => t.id === theme);
-    // Initialize viewMode lazily to avoid conditional hook issues, defaults to light
-    const [viewMode, setViewMode] = useState<'light' | 'dark'>(() => {
-        if (currentThemeObj?.type === 'dark') return 'dark';
-        return 'light';
-    });
-
-    // Sync local viewMode when global theme changes (external changes)
-    React.useEffect(() => {
-        if (currentThemeObj && (currentThemeObj.type === 'light' || currentThemeObj.type === 'dark')) {
-            setViewMode(currentThemeObj.type);
-        }
-    }, [currentThemeObj]);
-
-    // 2. Group Themes by Base Name
-    // This useMemo is now unconditional at the top level
-    const baseThemes = React.useMemo(() => {
-        const map = new Map<string, { light?: string; dark?: string; name: string; colors: Record<string, string> }>();
-        availableThemes.forEach((t) => {
-            const baseName = t.name.replace(/ \((Light|Dark)\)/, '');
-            if (!map.has(baseName)) {
-                map.set(baseName, { name: baseName, colors: t.colors });
-            }
-            const entry = map.get(baseName)!;
-            if (t.type === 'light') entry.light = t.id;
-            else entry.dark = t.id;
-        });
-        return Array.from(map.values());
-    }, [availableThemes]);
-
-    // Helper to switch mode
-    const toggleMode = () => {
-        const newMode = viewMode === 'light' ? 'dark' : 'light';
-        setViewMode(newMode);
-
-        // Try to switch current theme to the new mode variant
-        const currentBaseName = currentThemeObj?.name.replace(/ \((Light|Dark)\)/, '');
-        const baseMatch = baseThemes.find((b) => b.name === currentBaseName);
-
-        if (baseMatch) {
-            const targetId = newMode === 'light' ? baseMatch.light : baseMatch.dark;
-            if (targetId) setTheme(targetId);
-        }
-    };
 
     const handleBrowseDefaultDir = async () => {
         try {
@@ -167,7 +122,8 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                     display: 'flex',
                     flexDirection: 'column',
                     overflow: 'hidden',
-                    transform: `scale(${1 / zoom})`,
+                    // Counter the workspace zoom so Preferences stays at 100%; no transform layer at 100%.
+                    transform: zoom === 1 ? undefined : `scale(${1 / zoom})`,
                     transformOrigin: 'center center',
                 }}
                 onClick={(e) => e.stopPropagation()}
@@ -219,266 +175,10 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                     {/* Content */}
                     <div style={{ flex: 1, padding: '30px', overflowY: 'auto' }}>
                         {activeTab === 'theme' && (
-                            <div>
-                                <div
-                                    style={{
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center',
-                                        marginBottom: '20px',
-                                    }}
-                                >
-                                    <h3 style={{ fontSize: '1.5rem', margin: 0 }}>Application Theme</h3>
-
-                                    {/* Mode Toggle Switch */}
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                                        <span
-                                            style={{
-                                                fontSize: '0.9rem',
-                                                color:
-                                                    viewMode === 'light'
-                                                        ? 'var(--text-primary)'
-                                                        : 'var(--text-secondary)',
-                                            }}
-                                        >
-                                            Light
-                                        </span>
-                                        <div
-                                            onClick={toggleMode}
-                                            style={{
-                                                width: '44px',
-                                                height: '24px',
-                                                background: viewMode === 'dark' ? 'var(--accent-primary)' : '#ccc',
-                                                borderRadius: '24px',
-                                                position: 'relative',
-                                                cursor: 'pointer',
-                                                transition: 'background 0.3s',
-                                            }}
-                                        >
-                                            <div
-                                                style={{
-                                                    width: '18px',
-                                                    height: '18px',
-                                                    background: 'white',
-                                                    borderRadius: '50%',
-                                                    position: 'absolute',
-                                                    top: '3px',
-                                                    left: viewMode === 'dark' ? '23px' : '3px',
-                                                    transition: 'left 0.3s',
-                                                    boxShadow: '0 1px 3px rgba(0,0,0,0.3)',
-                                                }}
-                                            />
-                                        </div>
-                                        <span
-                                            style={{
-                                                fontSize: '0.9rem',
-                                                color:
-                                                    viewMode === 'dark'
-                                                        ? 'var(--text-primary)'
-                                                        : 'var(--text-secondary)',
-                                            }}
-                                        >
-                                            Dark
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div
-                                    style={{
-                                        display: 'grid',
-                                        gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))',
-                                        gap: '15px',
-                                    }}
-                                >
-                                    {baseThemes.map((base) => {
-                                        const targetId = viewMode === 'light' ? base.light : base.dark;
-                                        // Use optional chaining for safe access
-                                        const isActive =
-                                            currentThemeObj?.name?.replace(/ \((Light|Dark)\)/, '') === base.name;
-
-                                        // If a theme doesn't have a variant for the current mode, disable it or show placeholder
-                                        if (!targetId) return null;
-
-                                        // Find the actual theme object for colors to render correct preview
-                                        const themeObj = availableThemes.find((t) => t.id === targetId);
-
-                                        return (
-                                            <div
-                                                key={base.name}
-                                                onClick={() => setTheme(targetId)}
-                                                style={{
-                                                    padding: '15px',
-                                                    borderRadius: '8px',
-                                                    border: `2px solid ${isActive ? 'var(--accent-primary)' : 'var(--border-color)'}`,
-                                                    cursor: 'pointer',
-                                                    backgroundColor: themeObj?.colors.bg || base.colors.bg,
-                                                    color: themeObj?.colors.text || base.colors.text,
-                                                    position: 'relative',
-                                                    overflow: 'hidden',
-                                                    opacity: isActive ? 1 : 0.8,
-                                                }}
-                                            >
-                                                <div
-                                                    style={{
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        gap: '8px',
-                                                        marginBottom: '8px',
-                                                    }}
-                                                >
-                                                    <div
-                                                        style={{
-                                                            width: 12,
-                                                            height: 12,
-                                                            borderRadius: '50%',
-                                                            background: themeObj?.colors.accent || base.colors.accent,
-                                                        }}
-                                                    />
-                                                    <span style={{ fontWeight: 500 }}>{base.name}</span>
-                                                </div>
-                                                <span style={{ fontSize: '0.8rem', opacity: 0.7 }}>
-                                                    {base.light && base.dark
-                                                        ? 'Auto-Switchable'
-                                                        : viewMode === 'light'
-                                                          ? 'Light Only'
-                                                          : 'Dark Only'}
-                                                </span>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
+                            <ThemePicker theme={theme} setTheme={setTheme} availableThemes={availableThemes} />
                         )}
 
-                        {activeTab === 'scaling' && (
-                            <div>
-                                <h3 style={{ fontSize: '1.5rem', marginBottom: '20px' }}>Display Interface Scaling</h3>
-
-                                <div style={{ marginBottom: '30px' }}>
-                                    <label
-                                        style={{
-                                            display: 'block',
-                                            marginBottom: '10px',
-                                            color: 'var(--text-secondary)',
-                                        }}
-                                    >
-                                        Scale Factor
-                                    </label>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                                        <button
-                                            onClick={() => setZoom(Math.max(0.7, zoom - 0.1))}
-                                            className={styles.zoomBtn}
-                                        >
-                                            <RiZoomOutLine size={16} />
-                                        </button>
-                                        <input
-                                            type="range"
-                                            min="0.7"
-                                            max="1.5"
-                                            step="0.05"
-                                            value={zoom}
-                                            onChange={(e) => setZoom(parseFloat(e.target.value))}
-                                            style={{
-                                                flex: 1,
-                                                maxWidth: '200px',
-                                                cursor: 'pointer',
-                                                accentColor: 'var(--accent-primary)',
-                                            }}
-                                        />
-                                        <span style={{ minWidth: '3rem', textAlign: 'center' }}>
-                                            {Math.round(zoom * 100)}%
-                                        </span>
-                                        <button
-                                            onClick={() => setZoom(Math.min(1.5, zoom + 0.1))}
-                                            className={styles.zoomBtn}
-                                        >
-                                            <RiZoomInLine size={16} />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* Simple text-based preview */}
-                                <div
-                                    style={{
-                                        padding: '24px',
-                                        background: 'var(--bg-tertiary)',
-                                        borderRadius: '8px',
-                                        border: '1px solid var(--border-color)',
-                                        marginBottom: '20px',
-                                    }}
-                                >
-                                    <div
-                                        style={{
-                                            marginBottom: '16px',
-                                            color: 'var(--text-secondary)',
-                                            fontSize: '0.85rem',
-                                        }}
-                                    >
-                                        Live Preview
-                                    </div>
-
-                                    {/* Sample UI elements at selected scale */}
-                                    <div
-                                        style={{
-                                            transform: `scale(${zoom})`,
-                                            transformOrigin: 'top left',
-                                            marginBottom: `${(zoom - 1) * 80}px`,
-                                        }}
-                                    >
-                                        <div style={{ marginBottom: '12px' }}>
-                                            <span
-                                                style={{
-                                                    fontSize: '1.2rem',
-                                                    fontWeight: 600,
-                                                    color: 'var(--text-primary)',
-                                                }}
-                                            >
-                                                Database Tables
-                                            </span>
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-                                            <div
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    background: 'var(--bg-secondary)',
-                                                    borderRadius: '4px',
-                                                    fontSize: '0.9rem',
-                                                    color: 'var(--text-primary)',
-                                                }}
-                                            >
-                                                users
-                                            </div>
-                                            <div
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    background: 'var(--bg-secondary)',
-                                                    borderRadius: '4px',
-                                                    fontSize: '0.9rem',
-                                                    color: 'var(--text-primary)',
-                                                }}
-                                            >
-                                                orders
-                                            </div>
-                                            <div
-                                                style={{
-                                                    padding: '6px 12px',
-                                                    background: 'var(--bg-secondary)',
-                                                    borderRadius: '4px',
-                                                    fontSize: '0.9rem',
-                                                    color: 'var(--text-primary)',
-                                                }}
-                                            >
-                                                products
-                                            </div>
-                                        </div>
-                                        <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                                            This is how your interface text will appear at {Math.round(zoom * 100)}%
-                                            scale.
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
+                        {activeTab === 'scaling' && <DisplaySettings zoom={zoom} setZoom={setZoom} />}
 
                         {activeTab === 'directories' && (
                             <div>
@@ -570,12 +270,16 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                                         <input
                                             type="checkbox"
                                             checked={enableChangeLog}
-                                            onChange={(e) => {
+                                            onChange={async (e) => {
                                                 if (!e.target.checked) {
                                                     if (
-                                                        confirm(
-                                                            'WARNING: Disabling Change Log will cause all UPDATE and DELETE queries to execute IMMEDIATELY without review. Are you sure you want to proceed?'
-                                                        )
+                                                        await confirmDialog({
+                                                            title: 'Turn off change review?',
+                                                            message:
+                                                                'Without the change log, grid edits and deletes are applied to the database immediately, with no chance to review them first.',
+                                                            confirmLabel: 'Turn off review',
+                                                            danger: true,
+                                                        })
                                                     ) {
                                                         setEnableChangeLog(false);
                                                     }

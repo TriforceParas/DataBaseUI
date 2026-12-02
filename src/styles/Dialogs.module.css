@@ -1,0 +1,170 @@
+.backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    /* No backdrop-filter: blur is slow in WebKitGTK; a slightly darker dim reads just as well. */
+    background: rgb(0 0 0 / 0.5);
+    animation: dialog-fade 0.12s ease-out;
+}
+
+.dialog {
+    display: flex;
+    width: min(440px, 100%);
+    flex-direction: column;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgb(0 0 0 / 0.3);
+    animation: dialog-rise 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 20px 0;
+}
+
+.header h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+}
+
+.icon {
+    display: grid;
+    width: 32px;
+    height: 32px;
+    flex-shrink: 0;
+    place-items: center;
+    color: var(--accent-primary);
+    background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+    border-radius: 50%;
+}
+
+.iconDanger {
+    color: var(--error);
+    background: color-mix(in srgb, var(--error) 14%, transparent);
+}
+
+.body {
+    padding: 12px 20px 4px 62px;
+}
+
+.message {
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    line-height: 1.5;
+    white-space: pre-line;
+}
+
+.typed {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 14px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.typed code {
+    padding: 1px 5px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    background: var(--bg-tertiary);
+    border-radius: 4px;
+}
+
+.typed input {
+    height: 34px;
+    padding: 0 10px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+    background: var(--input-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    outline: none;
+}
+
+.typed input:focus {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 20%, transparent);
+}
+
+.actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 18px 20px 18px;
+}
+
+.cancel,
+.confirm {
+    height: 32px;
+    padding: 0 14px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    border-radius: 6px;
+}
+
+.cancel {
+    color: var(--text-primary);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+}
+
+.cancel:hover {
+    border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-color));
+}
+
+.confirm {
+    color: #fff;
+    background: var(--accent-primary);
+    border: 1px solid var(--accent-primary);
+}
+
+.confirmDanger {
+    background: var(--error);
+    border-color: var(--error);
+}
+
+.confirm:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+.confirm:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.cancel:focus-visible,
+.confirm:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+@keyframes dialog-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes dialog-rise {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.98);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .backdrop,
+    .dialog {
+        animation: none;
+    }
+}

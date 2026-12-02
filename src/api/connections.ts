@@ -58,9 +58,6 @@ export const updateConnectionProfile = (id: number, name: string, config: Connec
 
 export const deleteConnection = (id: number) => invokeCommand<void>('delete_connection', { id });
 
-export const verifyConnectionConfig = (config: ConnectionConfigInput) =>
-    invokeCommand<void>('verify_connection_config', config);
-
 export const diagnoseConnectionConfig = (diagnosticId: string, config: ConnectionConfigInput) =>
     invokeCommand<DiagnosticStage[]>('diagnose_connection_config', { diagnosticId, ...config });
 

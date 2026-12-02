@@ -1,5 +1,5 @@
 use crate::db::AppState;
-use crate::models::{SavedFunction, SavedQuery};
+use crate::models::SavedQuery;
 use sqlx::{Pool, Sqlite};
 use tauri::State;
 
@@ -15,7 +15,7 @@ fn validate_saved_item(name: &str, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-// Helper for saving items (query or function)
+// Helper for saving items
 async fn insert_saved_item(
     db: &Pool<Sqlite>,
     table: &str,
@@ -129,64 +129,4 @@ pub async fn update_query(
     query: String,
 ) -> Result<(), String> {
     update_saved_item(&state.db, "saved_queries", "query", id, &name, &query).await
-}
-
-#[tauri::command]
-pub async fn save_function(
-    state: State<'_, AppState>,
-    name: String,
-    function_body: String,
-    connection_id: i64,
-    database_name: Option<String>,
-) -> Result<i64, String> {
-    insert_saved_item(
-        &state.db,
-        "saved_functions",
-        "function_body",
-        &name,
-        &function_body,
-        connection_id,
-        database_name.as_deref(),
-    )
-    .await
-}
-
-#[tauri::command]
-pub async fn list_functions(
-    state: State<'_, AppState>,
-    connection_id: i64,
-    database_name: Option<String>,
-) -> Result<Vec<SavedFunction>, String> {
-    sqlx::query_as::<_, SavedFunction>(
-        "SELECT id, name, function_body, connection_id, database_name, datetime(created_at) as created_at FROM saved_functions WHERE connection_id = ? AND (database_name = ? OR (database_name IS NULL AND ? IS NULL)) ORDER BY created_at DESC",
-    )
-    .bind(connection_id)
-    .bind(&database_name)
-    .bind(&database_name)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| format!("Failed to list functions: {}", e))
-}
-
-#[tauri::command]
-pub async fn delete_function(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    delete_saved_item(&state.db, "saved_functions", id).await
-}
-
-#[tauri::command]
-pub async fn update_function(
-    state: State<'_, AppState>,
-    id: i64,
-    name: String,
-    function_body: String,
-) -> Result<(), String> {
-    update_saved_item(
-        &state.db,
-        "saved_functions",
-        "function_body",
-        id,
-        &name,
-        &function_body,
-    )
-    .await
 }

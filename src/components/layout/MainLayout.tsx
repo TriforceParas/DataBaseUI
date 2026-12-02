@@ -12,7 +12,6 @@ import {
     type Tag,
     type TableTag,
     type SavedQuery,
-    type SavedFunction,
     type LogEntry,
     type TableDataState,
     type PaginationState,
@@ -20,6 +19,7 @@ import {
     type SortState,
     type SessionHealth,
     type ToastMessage,
+    type QueryResult,
 } from '../../types/index';
 import { type TableCreatorState } from '../editors';
 import { useWorkspaceLayout } from '../../features/workspace/WorkspaceContext';
@@ -60,7 +60,7 @@ export interface MainLayoutProps {
     handleOpenEditWindow: () => void;
     handleOpenSchema: () => void;
     onRefresh: () => void; // For data refresh (active tab)
-    onRefreshConnection: () => void; // For connection refresh (tables list)
+    onRefreshConnection: () => void | Promise<void>; // For connection refresh (tables list)
 
     // Sidebar Props
     tables: string[];
@@ -69,6 +69,7 @@ export interface MainLayoutProps {
     onSwitchConnection: (conn: Connection) => void;
     onSwitchDatabase: (dbName: string) => void;
     onTableClick: (tableName: string) => void;
+    onTableDoubleClick: (tableName: string) => void;
     onAddConnection: () => void;
     onGetTableSchema: (tableName: string) => void;
     onEditTableSchema: (tableName: string) => void;
@@ -76,13 +77,10 @@ export interface MainLayoutProps {
     onTruncateTable: (tableName: string) => void;
     onDropTable: (tableName: string) => void;
     savedQueries: SavedQuery[];
-    savedFunctions: SavedFunction[];
     savedConnections: Connection[];
     onQueryClick: (savedQuery: SavedQuery) => void;
-    onFunctionClick: (savedFunction: SavedFunction) => void;
+    onRunSavedQuery: (savedQuery: SavedQuery) => void;
     onDeleteQuery: (id: number) => void;
-    onDeleteFunction: (id: number) => void;
-    onEditFunction: (func: SavedFunction) => void;
 
     // TabBar Props
     setActiveTabId: (id: string) => void;
@@ -101,8 +99,6 @@ export interface MainLayoutProps {
     setPendingChanges: React.Dispatch<React.SetStateAction<Record<string, PendingChange[]>>>;
     highlightRowIndex: number | null;
     tableSchemas: Record<string, ColumnSchema[]>;
-    activeDropdown: 'copy' | 'export' | 'pageSize' | null;
-    setActiveDropdown: React.Dispatch<React.SetStateAction<'copy' | 'export' | 'pageSize' | null>>;
     logs: LogEntry[];
     clearLogs: () => Promise<void>;
     refreshLogs: () => Promise<void>;
@@ -118,8 +114,8 @@ export interface MainLayoutProps {
     startResizing: (e: React.MouseEvent) => void;
     handleInsertRow: () => void;
     handleDeleteRows: () => void;
-    handleCopy: (format: 'CSV' | 'JSON') => void;
-    handleExport: (format: 'CSV' | 'JSON') => void;
+    handleCopy: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
+    handleExport: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
     fetchTableData: (
         id: string,
         table: string,
@@ -133,9 +129,7 @@ export interface MainLayoutProps {
     handleRunQuery: (tabId: string, query: string, budgetOverrideConfirmation?: string) => void;
     handleTableCreated: () => void;
     handleSaveQuery: () => void;
-    handleSaveFunction: () => void;
     handleUpdateQuery: ((id: number, name: string, sql: string) => void) | undefined;
-    handleUpdateFunction: ((id: number, name: string, body: string) => void) | undefined;
     handleExportQuery: () => void;
     handleSort: (column: string) => void;
     setIsCapturing: React.Dispatch<React.SetStateAction<boolean>>;
@@ -168,15 +162,14 @@ export interface MainLayoutProps {
     confirmDuplicateTable: (newName: string, includeData: boolean) => void;
 
     // ModalManager Props
-    saveModal: { type: 'query' | 'function' } | null;
-    setSaveModal: (val: { type: 'query' | 'function' } | null) => void;
+    saveModal: { type: 'query' } | null;
+    setSaveModal: (val: { type: 'query' } | null) => void;
 
     showEditWindow: boolean;
     setShowEditWindow: (val: boolean) => void;
     panelColumns: string[];
     handlePanelSubmit: (data: Record<string, string>[]) => void;
     saveQuery: (name: string) => void;
-    saveFunction: (name: string) => void;
     showPreferences: boolean;
 
     // Misc
@@ -211,12 +204,18 @@ export const MainLayout: React.FC = () => {
             <div
                 className={styles.container}
                 data-theme={props.theme}
-                style={{
-                    transform: `scale(${props.zoomLevel})`,
-                    transformOrigin: 'top left',
-                    width: `${100 / props.zoomLevel}vw`,
-                    height: `${100 / props.zoomLevel}vh`,
-                }}
+                // At 100% skip the transform entirely: even scale(1) puts the whole workspace in its
+                // own compositing layer, which is expensive in WebKitGTK.
+                style={
+                    props.zoomLevel === 1
+                        ? { width: '100vw', height: '100vh' }
+                        : {
+                              transform: `scale(${props.zoomLevel})`,
+                              transformOrigin: 'top left',
+                              width: `${100 / props.zoomLevel}vw`,
+                              height: `${100 / props.zoomLevel}vh`,
+                          }
+                }
             >
                 <ToastContainer toasts={props.toasts} onDismiss={props.onDismissToast} />
 
@@ -275,7 +274,6 @@ export const MainLayout: React.FC = () => {
                         modal: props.saveModal,
                         setModal: props.setSaveModal,
                         onSaveQuery: props.saveQuery,
-                        onSaveFunction: props.saveFunction,
                     }}
                 />
 
@@ -311,6 +309,7 @@ export const MainLayout: React.FC = () => {
                         onSwitchConnection={props.onSwitchConnection}
                         onSwitchDatabase={props.onSwitchDatabase}
                         onTableClick={props.onTableClick}
+                        onTableDoubleClick={props.onTableDoubleClick}
                         onAddConnection={props.onAddConnection}
                         onGetTableSchema={props.onGetTableSchema}
                         onEditTableSchema={props.onEditTableSchema}
@@ -318,12 +317,9 @@ export const MainLayout: React.FC = () => {
                         onTruncateTable={props.onTruncateTable}
                         onDropTable={props.onDropTable}
                         savedQueries={props.savedQueries}
-                        savedFunctions={props.savedFunctions}
                         onQueryClick={props.onQueryClick}
-                        onFunctionClick={props.onFunctionClick}
+                        onRunSavedQuery={props.onRunSavedQuery}
                         onDeleteQuery={props.onDeleteQuery}
-                        onDeleteFunction={props.onDeleteFunction}
-                        onEditFunction={props.onEditFunction}
                         connection={props.connection}
                         sessionId={props.sessionId}
                         savedConnections={props.savedConnections}
@@ -348,7 +344,6 @@ export const MainLayout: React.FC = () => {
                             <MainViewContent
                                 activeTab={props.activeTab}
                                 activeTabId={props.activeTabId || ''}
-                                tabs={props.tabs}
                                 results={props.results}
                                 selectedIndices={props.selectedIndices}
                                 setSelectedIndices={props.setSelectedIndices}
@@ -358,8 +353,6 @@ export const MainLayout: React.FC = () => {
                                 setPendingChanges={props.setPendingChanges}
                                 highlightRowIndex={props.highlightRowIndex}
                                 tableSchemas={props.tableSchemas}
-                                activeDropdown={props.activeDropdown}
-                                setActiveDropdown={props.setActiveDropdown}
                                 logs={props.logs}
                                 clearLogs={props.clearLogs}
                                 refreshLogs={props.refreshLogs}
@@ -393,12 +386,9 @@ export const MainLayout: React.FC = () => {
                                 setShowChangelog={props.setShowChangelog}
                                 handleAddQuery={props.handleAddQuery}
                                 handleSaveQuery={props.handleSaveQuery}
-                                handleSaveFunction={props.handleSaveFunction}
                                 handleUpdateQuery={props.handleUpdateQuery}
-                                handleUpdateFunction={props.handleUpdateFunction}
                                 handleExportQuery={props.handleExportQuery}
                                 handleSort={props.handleSort}
-                                handleRefresh={props.onRefresh}
                                 setIsCapturing={props.setIsCapturing}
                                 addToast={props.addToast}
                                 filtersMap={props.filtersMap}

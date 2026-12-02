@@ -3,6 +3,7 @@ use crate::commands::ssh::tunnel_for_connection;
 use crate::commands::tls::get_tls_material;
 use crate::db::{AppState, NewSession, PoolWrapper};
 use crate::models::{Connection, Credential};
+use crate::services::cloud_postgres;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +21,8 @@ const CONNECTION_SELECT: &str =
      ssh_host_key_policy, ssh_auth_method, environment, read_only,
      connect_timeout_seconds, query_timeout_seconds, query_row_limit,
      query_result_limit_bytes, idle_timeout_seconds,
-     ssh_timeout_seconds, cloud_provider, datetime(created_at) AS created_at";
+     ssh_timeout_seconds, cloud_provider, datetime(last_opened_at) AS last_opened_at,
+     datetime(created_at) AS created_at";
 
 const CONNECTION_PROFILE_BUNDLE_VERSION: u32 = 1;
 const MAX_CONNECTION_PROFILE_IMPORT_BYTES: usize = 1024 * 1024;
@@ -129,6 +131,12 @@ pub(crate) fn validate_connection_config_fields(connection: &Connection) -> Resu
     }
     if !(1..=65535).contains(&connection.port) && connection.db_type != "sqlite" {
         return Err("Database port must be between 1 and 65535".to_string());
+    }
+    if connection.db_type == "postgres"
+        && connection.read_only
+        && cloud_postgres::is_transaction_pooler(&connection.host, connection.port)
+    {
+        return Err(cloud_postgres::TRANSACTION_POOLER_READ_ONLY_ERROR.to_string());
     }
     if connection.db_type == "sqlite" {
         if connection.host.trim().is_empty()
@@ -403,6 +411,9 @@ pub(crate) async fn connect_pool(
             connection.connect_timeout_seconds as u64,
             connection.idle_timeout_seconds as u64,
             connection.read_only,
+            // Detect from the profile's real endpoint; through an SSH tunnel the pool sees 127.0.0.1.
+            connection.db_type == "postgres"
+                && cloud_postgres::is_transaction_pooler(&connection.host, connection.port),
         )
         .await
         {
@@ -468,76 +479,9 @@ fn connection_candidate(
         idle_timeout_seconds,
         ssh_timeout_seconds,
         cloud_provider,
+        last_opened_at: None,
         created_at: String::new(),
     }
-}
-
-/// Test an unsaved connection, including its TLS and SSH configuration.
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn verify_connection_config(
-    state: State<'_, AppState>,
-    db_type: String,
-    host: String,
-    port: i32,
-    database_name: Option<String>,
-    credential_id: Option<String>,
-    ssl_mode: Option<String>,
-    tls_certificate_id: Option<String>,
-    ssh_enabled: bool,
-    ssh_host: Option<String>,
-    ssh_port: Option<i32>,
-    ssh_username: Option<String>,
-    ssh_key_id: Option<String>,
-    ssh_host_key_policy: Option<String>,
-    ssh_auth_method: String,
-    environment: String,
-    read_only: bool,
-    connect_timeout_seconds: i32,
-    query_timeout_seconds: i32,
-    query_row_limit: i32,
-    query_result_limit_bytes: i32,
-    idle_timeout_seconds: i32,
-    ssh_timeout_seconds: i32,
-    cloud_provider: Option<String>,
-) -> Result<(), String> {
-    let connection = connection_candidate(
-        db_type,
-        host,
-        port,
-        database_name,
-        credential_id,
-        ssl_mode,
-        tls_certificate_id,
-        ssh_enabled,
-        ssh_host,
-        ssh_port,
-        ssh_username,
-        ssh_key_id,
-        ssh_host_key_policy,
-        ssh_auth_method,
-        environment,
-        read_only,
-        connect_timeout_seconds,
-        query_timeout_seconds,
-        query_row_limit,
-        query_result_limit_bytes,
-        idle_timeout_seconds,
-        ssh_timeout_seconds,
-        cloud_provider,
-    );
-    validate_connection_config_fields(&connection)?;
-    let (username, password) =
-        credentials_for_connection(&state, connection.credential_id.as_deref()).await?;
-    connect_pool(
-        &state,
-        &connection,
-        connection.database_name.as_deref(),
-        username.as_ref(),
-        password.as_ref(),
-    )
-    .await
-    .map(|_| ())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -669,6 +613,22 @@ pub async fn diagnose_connection_config(
         "Connection settings are valid",
         started,
     ));
+    let supabase = (connection.db_type == "postgres")
+        .then(|| cloud_postgres::supabase_endpoint(&connection.host, connection.port))
+        .flatten();
+    if let Some(endpoint) = supabase {
+        stages.push(DiagnosticStage {
+            stage: "Supabase endpoint".into(),
+            status: match endpoint {
+                cloud_postgres::SupabaseEndpoint::SessionPooler => "passed",
+                _ => "warning",
+            }
+            .into(),
+            message: cloud_postgres::supabase_guidance(endpoint).into(),
+            recovery: String::new(),
+            duration_ms: 0,
+        });
+    }
     if cancelled.load(Ordering::Acquire) {
         stages.push(cancelled_stage());
         return Ok(stages);
@@ -885,7 +845,10 @@ pub async fn diagnose_connection_config(
                 duration_ms: 0,
             });
         }
-        Err(_error) => {
+        Err(error) => {
+            // The raw error stays private; only a fixed Supabase hint may be derived from it.
+            let supabase_hint =
+                supabase.map(|endpoint| cloud_postgres::supabase_failure_hint(endpoint, &error));
             for stage in stages.iter_mut().filter(|stage| stage.status == "pending") {
                 stage.status = "failed".into();
                 stage.message = format!(
@@ -900,6 +863,9 @@ pub async fn diagnose_connection_config(
                 "Database login, TLS negotiation, or SSH forwarding failed",
                 started,
             ));
+            if let (Some(hint), Some(stage)) = (supabase_hint, stages.last_mut()) {
+                stage.recovery = hint.to_string();
+            }
         }
     }
 
@@ -1295,6 +1261,7 @@ pub async fn import_connection_profiles(
             idle_timeout_seconds: profile.idle_timeout_seconds,
             ssh_timeout_seconds: profile.ssh_timeout_seconds,
             cloud_provider: profile.cloud_provider,
+            last_opened_at: None,
             created_at: String::new(),
         };
         validate_connection_config_fields(&candidate)?;
@@ -1466,6 +1433,7 @@ mod tests {
             idle_timeout_seconds: 600,
             ssh_timeout_seconds: 10,
             cloud_provider: Some("aws-rds".into()),
+            last_opened_at: None,
             created_at: String::new(),
         }
     }

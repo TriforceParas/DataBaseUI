@@ -12,7 +12,6 @@
     "allow-list-credentials",
     "allow-list-ssh-keys",
     "allow-list-tls-certificates",
-    "allow-verify-connection-config",
     "allow-diagnose-connection-config",
     "allow-cancel-connection-diagnostics",
     "allow-save-connection",

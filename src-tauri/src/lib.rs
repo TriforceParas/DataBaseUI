@@ -1,3 +1,4 @@
+mod catalog;
 mod commands;
 mod db;
 mod models;
@@ -19,7 +20,6 @@ pub fn run() {
             commands::connection::list_connections,
             commands::connection::export_connection_profiles,
             commands::connection::import_connection_profiles,
-            commands::connection::verify_connection_config,
             commands::connection::diagnose_connection_config,
             commands::connection::cancel_connection_diagnostics,
             commands::connection::verify_connection_by_id,
@@ -31,7 +31,6 @@ pub fn run() {
             commands::credential::save_credential,
             commands::credential::list_credentials,
             commands::credential::delete_credential,
-            commands::credential::update_credential,
             commands::ssh::save_ssh_key,
             commands::ssh::list_ssh_keys,
             commands::ssh::delete_ssh_key,
@@ -57,7 +56,6 @@ pub fn run() {
             // CRUD Operations
             commands::crud::update_record,
             commands::crud::delete_record,
-            commands::crud::insert_record,
             commands::crud::preview_batch_changes,
             commands::crud::cancel_change_operation,
             commands::crud::apply_batch_changes,
@@ -76,10 +74,6 @@ pub fn run() {
             commands::saved::list_queries,
             commands::saved::delete_query,
             commands::saved::update_query,
-            commands::saved::save_function,
-            commands::saved::list_functions,
-            commands::saved::delete_function,
-            commands::saved::update_function,
             // Window
             commands::window::open_connection_window,
             commands::window::open_error_window,

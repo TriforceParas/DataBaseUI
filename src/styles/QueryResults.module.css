@@ -1,0 +1,220 @@
+.panel {
+    position: relative;
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    background: var(--bg-primary);
+    border-top: 1px solid var(--border-color);
+    transition: height 0.2s ease;
+}
+
+.resizeHandle {
+    position: absolute;
+    top: -3px;
+    right: 0;
+    left: 0;
+    z-index: 10;
+    height: 6px;
+    cursor: ns-resize;
+}
+
+.resizeHandle:hover {
+    background: color-mix(in srgb, var(--accent-primary) 35%, transparent);
+}
+
+.header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 12px;
+    height: 34px;
+    padding: 0 8px 0 4px;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-color);
+    user-select: none;
+}
+
+.tabs {
+    display: flex;
+    min-width: 0;
+    align-items: stretch;
+    overflow-x: auto;
+}
+
+.tab {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    white-space: nowrap;
+    border-bottom: 2px solid transparent;
+}
+
+.tab:hover {
+    color: var(--text-primary);
+}
+
+.tabActive {
+    color: var(--text-primary);
+    font-weight: 600;
+    border-bottom-color: var(--accent-primary);
+}
+
+.count {
+    padding: 0 6px;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    background: var(--bg-tertiary);
+    border-radius: 999px;
+}
+
+.errorDot {
+    width: 7px;
+    height: 7px;
+    background: var(--error);
+    border-radius: 50%;
+}
+
+.actions {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+}
+
+.meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: 4px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.toolButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 8px;
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 5px;
+}
+
+.toolButton:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-color));
+}
+
+.toolButton:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+.iconButton {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    color: var(--text-secondary);
+    border-radius: 5px;
+}
+
+.iconButton:hover {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+}
+
+.body {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.messages {
+    height: 100%;
+    padding: 10px 14px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+}
+
+.message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0 0 6px;
+    color: var(--text-primary);
+}
+
+.message svg {
+    flex-shrink: 0;
+    margin-top: 1px;
+}
+
+.message pre {
+    margin: 0;
+    font: inherit;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.messageOk svg {
+    color: var(--success);
+}
+
+.messageError {
+    padding: 8px 10px;
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--error) 8%, transparent);
+    border-left: 3px solid var(--error);
+    border-radius: 4px;
+}
+
+.messageError svg {
+    color: var(--error);
+}
+
+.muted {
+    margin: 6px 0 0;
+    color: var(--text-muted);
+}
+
+.empty {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.empty p {
+    margin: 0;
+}
+
+.empty > svg {
+    color: var(--text-muted);
+}
+
+.empty kbd {
+    padding: 0 5px;
+    font-family: var(--font-sans);
+    font-size: 0.72rem;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+}

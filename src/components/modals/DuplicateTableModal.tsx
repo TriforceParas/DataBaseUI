@@ -36,11 +36,7 @@ export const DuplicateTableModal: React.FC<DuplicateTableModalProps> = ({
     return (
         <BaseModal
             title="Duplicate Table"
-            icon={
-                <div className={styles.iconWrapper}>
-                    <RiFileCopyLine size={32} color="var(--accent-primary)" />
-                </div>
-            }
+            icon={<RiFileCopyLine size={24} color="var(--accent-primary)" />}
             onClose={onCancel}
         >
             <form onSubmit={handleSubmit}>

@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmDialog } from './common/dialogService';
 import * as api from '../api';
 
-import { type Connection, type ColumnSchema, type SavedFunction } from '../types/index';
+import { type Connection, type ColumnSchema, type SavedQuery } from '../types/index';
 import { MainLayout } from './layout/MainLayout';
 import { type TableCreatorState } from './editors';
 import { openConnectionWindow } from '../utils/windowManager';
@@ -22,6 +23,7 @@ import {
     type ChangeError,
     useSession,
     useToast,
+    useRememberedTabs,
 } from '../hooks';
 import { ErrorSummaryModal } from './modals/ErrorSummaryModal';
 import { WorkspaceProviders, type WorkspaceContextValue } from '../features/workspace/WorkspaceContext';
@@ -40,37 +42,6 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
     }, [initialConnection]);
 
     const { sessionId, health: connectionHealth, isReconnecting } = useSession(connection);
-
-    const handleSwitchDatabase = (dbName: string) => {
-        // Confirmation for unsaved changes
-        const hasChanges = Object.values(pendingChanges).some((list) => list.length > 0);
-        if (hasChanges) {
-            if (
-                !window.confirm(
-                    'You have unsaved changes in the current database. Switching will discard them. Continue?'
-                )
-            ) {
-                return;
-            }
-        }
-
-        // Update connection
-        setConnection({ ...connection, database_name: dbName });
-
-        // Clean up workspace
-        setTabs([]);
-        setActiveTabId('');
-        setTabQueries({});
-        setPendingChanges({});
-        setResults({});
-        setSelectedIndicesMap({});
-        setPaginationMap({});
-        setFiltersMap({});
-        setTableSchemas({});
-        setTableCreatorStates({});
-        setOriginalSchemas({});
-        setShowEditWindow(false);
-    };
 
     const {
         sidebarOpen,
@@ -184,19 +155,20 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
     // Insert/Edit Panel State
     const [panelColumns, setPanelColumns] = useState<string[]>([]);
     // Dropdown state for Table View
-    const [activeDropdown, setActiveDropdown] = useState<'copy' | 'export' | 'pageSize' | null>(null);
 
-    const {
+    const { savedQueries, saveQuery, deleteQuery, updateQuery } = useSavedItems(connection);
+
+    // Reopen the tabs from last time when the welcome screen's "Continue" asked for it.
+    useRememberedTabs({
+        connectionId: connection.id,
+        currentDbName,
+        tabs,
+        setTabs,
+        setActiveTabId,
         savedQueries,
-        savedFunctions,
-        saveQuery,
-        saveFunction,
-        deleteQuery,
-        deleteFunction,
-        updateQuery,
-        updateFunction,
-    } = useSavedItems(connection);
-    const [saveModal, setSaveModal] = useState<{ type: 'query' | 'function' } | null>(null);
+        openSavedQuery: handleOpenSavedQuery,
+    });
+    const [saveModal, setSaveModal] = useState<{ type: 'query' } | null>(null);
 
     const {
         tableConfirmModal,
@@ -262,7 +234,7 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
         showChangelog,
         setShowChangelog,
         highlightRowIndex,
-        setHighlightRowIndex,
+        flashRow,
         handleRevertChange,
         handleConfirmChanges,
         handleDiscardChanges,
@@ -274,6 +246,39 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
         activeChangeOperationId,
         cancelActiveChangeOperation,
     } = changeManager;
+
+    /** Asks before throwing away staged grid changes; resolves true when there are none. */
+    const confirmDiscardChanges = async (message: string) =>
+        !Object.values(pendingChanges).some((list) => list.length > 0) ||
+        confirmDialog({ title: 'Discard unsaved changes?', message, confirmLabel: 'Discard and switch', danger: true });
+
+    /** Clears every per-database piece of workspace state (tabs, results, staged changes, …). */
+    const resetWorkspace = () => {
+        setTabs([]);
+        setActiveTabId('');
+        setTabQueries({});
+        setPendingChanges({});
+        setResults({});
+        setSelectedIndicesMap({});
+        setPaginationMap({});
+        setFiltersMap({});
+        setTableSchemas({});
+        setTableCreatorStates({});
+        setOriginalSchemas({});
+        setShowEditWindow(false);
+    };
+
+    const handleSwitchDatabase = async (dbName: string) => {
+        if (
+            !(await confirmDiscardChanges(
+                'You have staged changes in the current database. Switching databases will discard them.'
+            ))
+        ) {
+            return;
+        }
+        setConnection({ ...connection, database_name: dbName });
+        resetWorkspace();
+    };
 
     // Wrapper to execute confirm with the required arguments
     const handleExecuteConfirm = React.useCallback(() => {
@@ -348,78 +353,27 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
         tableSchemas,
     });
 
-    const {
-        handleSaveQuery,
-        handleUpdateQuery,
-        handleSaveFunction,
-        handleUpdateFunction,
-        handleCopy,
-        handleExport,
-        handleExportQueryToFile,
-    } = usePersistenceActions({
-        activeTab,
-        tabQueries,
-        results,
-        saveQuery,
-        updateQuery,
-        saveFunction,
-        updateFunction,
-        setTabs,
-        addToast,
-        logs,
-        selectedIndices,
-        defaultExportPath,
-    });
+    const { handleSaveQuery, handleUpdateQuery, handleCopy, handleExport, handleExportQueryToFile } =
+        usePersistenceActions({
+            activeTab,
+            tabQueries,
+            results,
+            saveQuery,
+            updateQuery,
+            setTabs,
+            addToast,
+            logs,
+            selectedIndices,
+            defaultExportPath,
+        });
 
     const handleDeleteQuery = deleteQuery;
-    const handleDeleteFunction = deleteFunction;
-
-    // Execute saved function and show results (or switch to existing)
-    const handleExecuteFunction = async (func: SavedFunction) => {
-        // Check if tab already exists for this function
-        const existingTab = tabs.find((t) => t.savedFunctionId === func.id);
-        if (existingTab) {
-            setActiveTabId(existingTab.id);
-            return;
-        }
-        const tabId = `func-${func.id}-${Date.now()}`;
-        setTabs([...tabs, { id: tabId, type: 'function-output', title: func.name, savedFunctionId: func.id }]);
-        setTabQueries((prev) => ({ ...prev, [tabId]: func.function_body }));
-        setActiveTabId(tabId);
-        setResults((prev) => ({ ...prev, [tabId]: { data: null, loading: true, error: null } }));
-
-        try {
-            const { getConnectionString } = await import('../utils/connectionHelper');
-            const connectionString = await getConnectionString(connection.id, connection.database_name);
-            const res = await api.executeQuery(connectionString, func.function_body);
-            const lastRes = res.length > 0 ? res[res.length - 1] : null;
-            setResults((prev) => ({ ...prev, [tabId]: { data: lastRes, allData: res, loading: false, error: null } }));
-            addLog(
-                func.function_body,
-                'Success',
-                `fn:${func.name}`,
-                undefined,
-                lastRes ? lastRes.rows.length : 0,
-                'User'
-            );
-        } catch (e) {
-            setResults((prev) => ({ ...prev, [tabId]: { data: null, loading: false, error: String(e) } }));
-            addLog(func.function_body, 'Error', `fn:${func.name}`, String(e), 0, 'User');
-        }
-    };
-
-    // Edit saved function - open in query tab for editing
-    const handleEditFunction = (func: SavedFunction) => {
-        // Check if tab already exists for this function
-        const existingTab = tabs.find((t) => t.savedFunctionId === func.id);
-        if (existingTab) {
-            setActiveTabId(existingTab.id);
-            return;
-        }
-        const tabId = `func-edit-${func.id}-${Date.now()}`;
-        setTabs([...tabs, { id: tabId, type: 'function', title: func.name, savedFunctionId: func.id }]);
-        setTabQueries((prev) => ({ ...prev, [tabId]: func.function_body }));
-        setActiveTabId(tabId);
+    // Run a saved query straight from the sidebar: open (or focus) its tab, then run what that
+    // tab's editor holds so the results always match the SQL on screen.
+    const handleRunSavedQuery = (query: SavedQuery) => {
+        const tabId = handleOpenSavedQuery(query);
+        const sql = tabQueries[tabId] ?? query.query;
+        if (sql.trim()) void runQuery(tabId, sql);
     };
 
     // Reset view state on tab switch
@@ -452,16 +406,10 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
         } else if (activeTab.type === 'query') {
             const query = tabQueries[activeTab.id];
             if (query && query.trim()) runQuery(activeTab.id, query);
-        } else if (activeTab.type === 'function-output') {
-            // For function output, we would ideally re-execute the function.
-            // Currently we rely on savedFunctions list.
-            const func = savedFunctions.find((f) => f.id === activeTab.savedFunctionId);
-            if (func) handleExecuteFunction(func);
         }
     };
 
-    // Single click opens table in preview mode (italic title, can be replaced by next single-click)
-    // Double-click on tab pins it (removes preview mode)
+    // Single click opens a replaceable preview; double-clicking the sidebar item or tab pins it.
     const handleTableClick = (tableName: string) => {
         // Check if already exists as a pinned tab for THIS database
         const existingPinned = tabs.find(
@@ -514,7 +462,27 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
 
     // Pin tab (remove preview mode) - called on double-click
     const pinTab = (tabId: string) => {
-        setTabs(tabs.map((t) => (t.id === tabId ? { ...t, isPreview: false } : t)));
+        setTabs((currentTabs) => currentTabs.map((t) => (t.id === tabId ? { ...t, isPreview: false } : t)));
+    };
+
+    const handleTableDoubleClick = (tableName: string) => {
+        const tabId = `table-${currentDbName}-${tableName}`;
+
+        setTabs((currentTabs) => {
+            const existingTableTab = currentTabs.find(
+                (tab) => tab.type === 'table' && tab.title === tableName && tab.databaseName === currentDbName
+            );
+
+            if (existingTableTab) {
+                return currentTabs.map((tab) => (tab.id === existingTableTab.id ? { ...tab, isPreview: false } : tab));
+            }
+
+            return [
+                ...currentTabs,
+                { id: tabId, type: 'table', title: tableName, isPreview: false, databaseName: currentDbName },
+            ];
+        });
+        setActiveTabId(tabId);
     };
 
     const { handleGetTableSchema, handleEditTableSchema, refreshEditTableSchema } = useSchemaOperations({
@@ -600,33 +568,16 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
                 if (tableName) handleTableClick(tableName);
             }
         }
-        setHighlightRowIndex(rowIndex);
-        setTimeout(() => setHighlightRowIndex(null), 2000);
+        flashRow(rowIndex);
     };
 
-    const handleSwitchConnectionWrapper = (conn: Connection) => {
-        const hasChanges = Object.values(pendingChanges).some((list) => list.length > 0);
-        if (hasChanges) {
-            if (!window.confirm('You have unsaved changes that will be lost. Continue switching connection?')) {
-                return;
-            }
+    const handleSwitchConnectionWrapper = async (conn: Connection) => {
+        if (!(await confirmDiscardChanges('You have staged changes that will be lost if you switch connections.'))) {
+            return;
         }
-
         onSwitchConnection(conn);
-
-        // Clean up even if we expect a remount
-        setTabs([]);
-        setActiveTabId('');
-        setTabQueries({});
-        setPendingChanges({});
-        setResults({});
-        setSelectedIndicesMap({});
-        setPaginationMap({});
-        setFiltersMap({});
-        setTableSchemas({});
-        setTableCreatorStates({});
-        setOriginalSchemas({});
-        setShowEditWindow(false);
+        // Clean up even if we expect a remount.
+        resetWorkspace();
     };
 
     const handleExportQuery = handleExportQueryToFile;
@@ -722,26 +673,20 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             handleOpenSchema,
             onRefresh: handleRefresh,
             onTableClick: handleTableClick,
+            onTableDoubleClick: handleTableDoubleClick,
             onGetTableSchema: handleGetTableSchema,
             onEditTableSchema: guardWrite(handleEditTableSchema, 'schemaWrite'),
             onDuplicateTable: guardWrite(handleDuplicateTable, 'schemaWrite'),
             onTruncateTable: guardWrite(handleTruncateTable, 'schemaWrite'),
             onDropTable: guardWrite(handleDropTable, 'schemaWrite'),
             savedQueries,
-            savedFunctions,
             onQueryClick: handleOpenSavedQuery,
-            onFunctionClick: handleExecuteFunction,
+            onRunSavedQuery: handleRunSavedQuery,
             onDeleteQuery: handleDeleteQuery,
-            onDeleteFunction: handleDeleteFunction,
-            onEditFunction: handleEditFunction,
             tabQueries,
             setTabQueries,
             handleSaveQuery: () => setSaveModal({ type: 'query' }),
-            handleSaveFunction: () => setSaveModal({ type: 'function' }),
             handleUpdateQuery: tabs.find((tab) => tab.id === activeTabId)?.savedQueryId ? handleUpdateQuery : undefined,
-            handleUpdateFunction: tabs.find((tab) => tab.id === activeTabId)?.savedFunctionId
-                ? handleUpdateFunction
-                : undefined,
             handleExportQuery,
         },
         data: {
@@ -751,8 +696,6 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             paginationMap,
             setPaginationMap,
             tableSchemas,
-            activeDropdown,
-            setActiveDropdown,
             logs,
             clearLogs,
             refreshLogs,
@@ -808,7 +751,6 @@ export const MainInterface: React.FC<MainInterfaceProps> = ({ connection: initia
             saveModal,
             setSaveModal,
             saveQuery: handleSaveQuery,
-            saveFunction: handleSaveFunction,
         },
     };
 

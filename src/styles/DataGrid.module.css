@@ -59,3 +59,206 @@
     font-style: italic;
     border-bottom: 1px solid var(--border-color);
 }
+
+/* --- Header --- */
+
+.th,
+.checkHeader {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 7px 12px;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+    background: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    user-select: none;
+}
+
+.th:hover {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--bg-tertiary) 60%, var(--bg-secondary));
+}
+
+.thInner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.thLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pkIcon {
+    flex-shrink: 0;
+    color: #f59e0b;
+}
+
+.fkIcon {
+    flex-shrink: 0;
+    color: #3b82f6;
+}
+
+.sortIcon {
+    display: flex;
+    height: 10px;
+    flex-direction: column;
+    justify-content: center;
+    opacity: 0;
+    transition: opacity 0.1s;
+}
+
+.th:hover .sortIcon {
+    opacity: 0.6;
+}
+
+.checkHeader,
+.checkCell {
+    width: 36px;
+    min-width: 36px;
+    max-width: 36px;
+    padding: 0;
+    text-align: center;
+}
+
+.checkHeader input,
+.checkCell input {
+    cursor: pointer;
+    vertical-align: middle;
+    accent-color: var(--accent-primary);
+}
+
+/* --- Body --- */
+
+.checkCell {
+    color: var(--text-muted);
+    background: var(--bg-secondary);
+    border-right: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.td {
+    position: relative;
+    max-width: 320px;
+    padding: 6px 12px;
+    overflow: hidden;
+    font-size: 0.85rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-right: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 70%, transparent);
+    cursor: cell;
+}
+
+.tdEditing {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+}
+
+.tdNull {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+.row:hover > .td {
+    background: color-mix(in srgb, var(--bg-tertiary) 45%, transparent);
+}
+
+.rowSelected > .td,
+.rowSelected > .checkCell {
+    background: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
+/* --- Floating cell editor --- */
+
+.cellEditor {
+    position: fixed;
+    z-index: 3000;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--bg-primary);
+    border: 2px solid var(--accent-primary);
+    border-radius: 8px;
+    box-shadow: 0 14px 36px rgb(0 0 0 / 0.28);
+    animation: cell-editor-in 0.12s ease-out;
+}
+
+.cellEditorInput {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 60px;
+    padding: 8px 12px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    line-height: 1.5;
+    background: transparent;
+    border: none;
+    outline: none;
+    resize: vertical;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.cellEditorFooter {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 12px;
+    height: 28px;
+    padding: 0 10px;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    white-space: nowrap;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    user-select: none;
+}
+
+.cellEditorFooter kbd {
+    margin-right: 3px;
+    padding: 0 4px;
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+
+.cellEditorHints {
+    display: flex;
+    min-width: 0;
+    gap: 12px;
+    overflow: hidden;
+}
+
+.cellEditorCount {
+    flex-shrink: 0;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+@keyframes cell-editor-in {
+    from {
+        opacity: 0;
+        transform: scale(0.98);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cellEditor {
+        animation: none;
+    }
+}

@@ -6,20 +6,22 @@ import { type DbType } from '../../types';
 interface DatabaseIconProps {
     dbType: DbType;
     size?: number;
+    /** Overrides the brand colour (e.g. `currentColor` for a faint watermark). */
+    color?: string;
 }
 
-export const DatabaseIcon = ({ dbType, size = 24 }: DatabaseIconProps) => {
+export const DatabaseIcon = ({ dbType, size = 24, color }: DatabaseIconProps) => {
     switch (dbType) {
         case 'postgres':
-            return <BiLogoPostgresql size={size} color="#336791" aria-label="PostgreSQL" />;
+            return <BiLogoPostgresql size={size} color={color ?? '#336791'} aria-label="PostgreSQL" />;
         case 'sqlite':
-            return <SiSqlite size={Math.round(size * 0.88)} color="#003b57" aria-label="SQLite" />;
+            return <SiSqlite size={Math.round(size * 0.88)} color={color ?? '#003b57'} aria-label="SQLite" />;
         case 'mssql':
-            return <DiMsqlServer size={size} color="#cc2927" aria-label="Microsoft SQL Server" />;
+            return <DiMsqlServer size={size} color={color ?? '#cc2927'} aria-label="Microsoft SQL Server" />;
         case 'oracle':
-            return <SiOracle size={size} color="#c74634" aria-label="Oracle Database" />;
+            return <SiOracle size={size} color={color ?? '#c74634'} aria-label="Oracle Database" />;
         case 'mysql':
         default:
-            return <DiMysql size={size} color="#00758f" aria-label="MySQL" />;
+            return <DiMysql size={size} color={color ?? '#00758f'} aria-label="MySQL" />;
     }
 };

@@ -149,6 +149,8 @@ export const DataGrid: React.FC<DataGridProps> = ({
     // --- Editing Logic ---
 
     const startEditing = (r: number, c: number) => {
+        // Read-only grids (query results) have nowhere to save an edit.
+        if (!onCellEdit) return;
         const row = displayRows[r];
         const val = row[c];
         const colName = data.columns[c];
@@ -421,14 +423,14 @@ export const DataGrid: React.FC<DataGridProps> = ({
                     x={contextMenu.x}
                     y={contextMenu.y}
                     rowIndex={contextMenu.r}
-                    colIndex={contextMenu.c}
                     selectedIndices={selectedIndices}
                     pendingChanges={pendingChanges}
                     isInsertRow={contextMenu.r >= data.rows.length}
-                    onEdit={() => startEditing(contextMenu.r, contextMenu.c)}
+                    onCopy={() => void handleCopy()}
+                    onEdit={onCellEdit ? () => startEditing(contextMenu.r, contextMenu.c) : undefined}
                     onToggleRowSelection={() => handleSelectRow(contextMenu.r)}
-                    onDeleteRow={() => onDeleteRow?.(contextMenu.r)}
-                    onRecoverRow={() => onRecoverRow?.(contextMenu.r)}
+                    onDeleteRow={onDeleteRow ? () => onDeleteRow(contextMenu.r) : undefined}
+                    onRecoverRow={onRecoverRow ? () => onRecoverRow(contextMenu.r) : undefined}
                     onClose={() => setContextMenu(null)}
                 />
             )}

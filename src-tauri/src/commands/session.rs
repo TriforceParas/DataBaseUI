@@ -33,6 +33,17 @@ pub async fn create_session(
     )
     .await?;
 
+    // Drives "Continue" on the welcome screen. Best effort: a failed stamp must not block
+    // a connection that just succeeded.
+    if let Err(error) =
+        sqlx::query("UPDATE connections SET last_opened_at = CURRENT_TIMESTAMP WHERE id = ?")
+            .bind(connection_id)
+            .execute(&state.db)
+            .await
+    {
+        log::warn!("Could not record last_opened_at for connection {connection_id}: {error}");
+    }
+
     Ok(state.sessions.create_session(NewSession {
         connection_id,
         database_name: selected_database,

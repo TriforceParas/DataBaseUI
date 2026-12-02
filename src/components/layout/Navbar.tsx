@@ -1,4 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { RefreshIcon } from '../common/RefreshIcon';
+import { useBusyAction } from '../../hooks/useBusyAction';
+import { MenuItem } from '../common/Menu';
+import { handleMenuKeyNavigation } from '../common/menuKeyboard';
+import menuStyles from '../../styles/Menu.module.css';
 import styles from '../../styles/MainLayout.module.css';
 import { Icons } from '../../assets/icons';
 import { WindowControls } from './WindowControls';
@@ -13,7 +18,7 @@ interface NavbarProps {
     setShowDbMenu: (v: boolean) => void;
     setShowPreferences: (v: boolean) => void;
     handleAddTableTab: () => void;
-    fetchTables: () => void;
+    fetchTables: () => void | Promise<void>;
     handleAddQuery: () => void;
     showChangelog: boolean;
     setShowChangelog: (v: boolean) => void;
@@ -57,6 +62,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     connectionHealth,
     isReconnecting,
 }) => {
+    const refreshTables = useBusyAction(fetchTables);
     const [showConnectionMenu, setShowConnectionMenu] = useState(false);
     const [isSearchActive, setIsSearchActive] = useState(false);
 
@@ -197,40 +203,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                                             }}
                                         />
                                         <div
-                                            className={styles.dropdownMenu}
+                                            role="menu"
+                                            className={menuStyles.panel}
                                             data-dropdown="true"
                                             style={{
                                                 position: 'fixed',
                                                 top: dbDropdownPos.top,
                                                 left: dbDropdownPos.left,
                                                 zIndex: 9999,
-                                                backgroundColor: 'var(--bg-secondary)',
-                                                border: '1px solid var(--border-color)',
-                                                borderRadius: '6px',
-                                                boxShadow: 'var(--shadow-lg)',
-                                                minWidth: '150px',
-                                                padding: '0.4rem',
-                                                userSelect: 'none',
                                             }}
                                             onClick={(e) => e.stopPropagation()}
+                                            onKeyDown={(e) => e.key === 'Escape' && setShowDbMenu(false)}
                                         >
-                                            <div
-                                                className={styles.dropdownItem}
-                                                onClick={() => {
+                                            <MenuItem
+                                                icon={<Icons.Settings size={14} />}
+                                                onSelect={() => {
                                                     setShowPreferences(true);
                                                     setShowDbMenu(false);
                                                 }}
-                                                style={{
-                                                    padding: '8px 12px',
-                                                    cursor: 'pointer',
-                                                    fontSize: '0.9rem',
-                                                    display: 'flex',
-                                                    alignItems: 'center',
-                                                    gap: '8px',
-                                                }}
                                             >
-                                                <Icons.Settings size={14} /> Preferences
-                                            </div>
+                                                Preferences
+                                            </MenuItem>
                                         </div>
                                     </Portal>
                                 )}
@@ -283,74 +276,40 @@ export const Navbar: React.FC<NavbarProps> = ({
                                 {showConnectionMenu && (
                                     <div
                                         data-connection-dropdown
+                                        role="menu"
+                                        aria-label="Switch connection"
+                                        className={menuStyles.panel}
                                         onClick={(e) => e.stopPropagation()}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Escape') setShowConnectionMenu(false);
+                                            else handleMenuKeyNavigation(e);
+                                        }}
                                         style={{
                                             position: 'fixed',
-                                            top: '44px',
-                                            left: 'auto',
-                                            marginTop: '4px',
+                                            top: 48,
                                             zIndex: 99999,
-                                            backgroundColor: 'var(--bg-secondary)',
-                                            border: '1px solid var(--border-color)',
-                                            borderRadius: '6px',
-                                            boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
-                                            minWidth: '220px',
-                                            padding: '0.4rem',
-                                            userSelect: 'none',
-                                            maxHeight: '300px',
+                                            minWidth: 240,
+                                            maxHeight: 320,
                                             overflowY: 'auto',
                                         }}
                                     >
+                                        <div className={styles.menuSectionLabel}>Connections</div>
                                         {savedConnections.length === 0 ? (
-                                            <div
-                                                style={{
-                                                    padding: '12px',
-                                                    color: 'var(--text-muted)',
-                                                    fontSize: '0.85rem',
-                                                    textAlign: 'center',
-                                                }}
-                                            >
-                                                No saved connections
-                                            </div>
+                                            <div className={styles.menuEmpty}>No saved connections</div>
                                         ) : (
                                             savedConnections.map((conn) => (
-                                                <div
+                                                <MenuItem
                                                     key={conn.id}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
+                                                    icon={<DatabaseIcon dbType={conn.db_type} size={16} />}
+                                                    selected={conn.id === connection.id}
+                                                    hint={conn.environment === 'production' ? 'PROD' : undefined}
+                                                    onSelect={() => {
                                                         onSwitchConnection(conn);
                                                         setShowConnectionMenu(false);
                                                     }}
-                                                    style={{
-                                                        padding: '8px 12px',
-                                                        cursor: 'pointer',
-                                                        fontSize: '0.9rem',
-                                                        display: 'flex',
-                                                        alignItems: 'center',
-                                                        justifyContent: 'space-between',
-                                                        gap: '8px',
-                                                        borderRadius: '4px',
-                                                        backgroundColor:
-                                                            conn.id === connection.id
-                                                                ? 'var(--bg-tertiary)'
-                                                                : 'transparent',
-                                                        transition: 'background-color 0.15s ease',
-                                                    }}
-                                                    onMouseEnter={(e) => {
-                                                        e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)';
-                                                    }}
-                                                    onMouseLeave={(e) => {
-                                                        if (conn.id !== connection.id) {
-                                                            e.currentTarget.style.backgroundColor = 'transparent';
-                                                        }
-                                                    }}
                                                 >
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                                        <DatabaseIcon dbType={conn.db_type} size={16} />
-                                                        <span>{conn.name}</span>
-                                                    </div>
-                                                    {conn.id === connection.id && <Icons.Check size={14} />}
-                                                </div>
+                                                    {conn.name}
+                                                </MenuItem>
                                             ))
                                         )}
                                     </div>
@@ -362,11 +321,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                         {!isSearchActive && (
                             <button
                                 className={styles.iconBtn}
-                                onClick={fetchTables}
-                                title="Refresh Connection"
+                                onClick={() => void refreshTables.run()}
+                                title="Refresh tables"
+                                aria-label="Refresh tables"
+                                aria-busy={refreshTables.busy}
                                 style={{ flexShrink: 0 }}
                             >
-                                <Icons.RefreshCw size={16} />
+                                <RefreshIcon spinning={refreshTables.busy} size={16} />
                             </button>
                         )}
 

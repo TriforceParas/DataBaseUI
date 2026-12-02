@@ -1,0 +1,55 @@
+.spinner {
+    display: inline-block;
+    flex-shrink: 0;
+    color: inherit;
+    vertical-align: middle;
+    animation: spinner-rotate 1.4s linear infinite;
+}
+
+.track {
+    stroke: currentColor;
+    opacity: 0.18;
+}
+
+.arc {
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-dasharray: 1 150;
+    stroke-dashoffset: 0;
+    animation: spinner-dash 1.4s ease-in-out infinite;
+}
+
+@keyframes spinner-rotate {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* The arc grows to ~3/4 of the ring, then its tail catches up. */
+@keyframes spinner-dash {
+    0% {
+        stroke-dasharray: 1 150;
+        stroke-dashoffset: 0;
+    }
+
+    50% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -35;
+    }
+
+    100% {
+        stroke-dasharray: 90 150;
+        stroke-dashoffset: -124;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner,
+    .arc {
+        animation: none;
+    }
+
+    .arc {
+        stroke-dasharray: 60 150;
+    }
+}

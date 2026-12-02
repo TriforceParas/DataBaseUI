@@ -7,7 +7,6 @@
     "core:default",
     "allow-list-credentials",
     "allow-save-credential",
-    "allow-update-credential",
     "allow-delete-credential",
     "allow-list-ssh-keys",
     "allow-save-ssh-key",

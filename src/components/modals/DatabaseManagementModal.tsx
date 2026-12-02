@@ -9,12 +9,12 @@ import {
     RiUploadLine,
     RiDownloadLine,
     RiDatabase2Line,
-    RiLoader4Line,
     RiErrorWarningLine,
     RiFolderOpenLine,
     RiArrowRightSLine,
 } from 'react-icons/ri';
 import * as api from '../../api';
+import { Spinner } from '../common/Spinner';
 
 interface DatabaseManagementModalProps {
     isOpen: boolean;
@@ -440,11 +440,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleCreateDatabase}
                                     disabled={!newDbName.trim() || isCreating}
                                 >
-                                    {isCreating ? (
-                                        <RiLoader4Line size={14} className="spin" />
-                                    ) : (
-                                        <RiAddLine size={14} />
-                                    )}
+                                    {isCreating ? <Spinner size={14} /> : <RiAddLine size={14} />}
                                     Create
                                 </button>
                             </div>
@@ -487,11 +483,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleImportExport}
                                     disabled={!directoryPath.trim() || isExecuting}
                                 >
-                                    {isExecuting ? (
-                                        <RiLoader4Line size={14} className="spin" />
-                                    ) : (
-                                        <RiUploadLine size={14} />
-                                    )}
+                                    {isExecuting ? <Spinner size={14} /> : <RiUploadLine size={14} />}
                                     Import
                                 </button>
                             </div>
@@ -534,11 +526,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleImportExport}
                                     disabled={!directoryPath.trim() || isExecuting}
                                 >
-                                    {isExecuting ? (
-                                        <RiLoader4Line size={14} className="spin" />
-                                    ) : (
-                                        <RiDownloadLine size={14} />
-                                    )}
+                                    {isExecuting ? <Spinner size={14} /> : <RiDownloadLine size={14} />}
                                     Export
                                 </button>
                             </div>
@@ -592,11 +580,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                     onClick={handleDuplicateDatabase}
                                     disabled={!selectedDbToDuplicate || !duplicateNewName.trim() || isDuplicating}
                                 >
-                                    {isDuplicating ? (
-                                        <RiLoader4Line size={14} className="spin" />
-                                    ) : (
-                                        <RiFileCopyLine size={14} />
-                                    )}
+                                    {isDuplicating ? <Spinner size={14} /> : <RiFileCopyLine size={14} />}
                                     Duplicate
                                 </button>
                             </div>
@@ -658,11 +642,7 @@ export const DatabaseManagementModal: React.FC<DatabaseManagementModalProps> = (
                                                 onClick={handleDeleteDatabase}
                                                 disabled={confirmDeleteName !== selectedDbToDelete || isDeleting}
                                             >
-                                                {isDeleting ? (
-                                                    <RiLoader4Line size={14} className="spin" />
-                                                ) : (
-                                                    <RiDeleteBinLine size={14} />
-                                                )}
+                                                {isDeleting ? <Spinner size={14} /> : <RiDeleteBinLine size={14} />}
                                                 Delete
                                             </button>
                                         </div>

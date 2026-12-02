@@ -75,6 +75,87 @@ fn operation_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     }
 }
 
+/// A sqlx query with every argument bound positionally; identical for all sqlx engines.
+macro_rules! bound_query {
+    ($sql:expr, $args:expr) => {{
+        let mut query = sqlx::query($sql);
+        for arg in $args.iter() {
+            query = query.bind(arg.clone());
+        }
+        query
+    }};
+}
+
+/// A validated batch change: the payload fields its operation requires are present.
+enum ChangeOp<'a> {
+    Update {
+        identifier: &'a RowIdentifier,
+        updates: &'a Vec<CellUpdate>,
+    },
+    Delete {
+        identifier: &'a RowIdentifier,
+    },
+    Insert {
+        values: &'a HashMap<String, Option<String>>,
+    },
+}
+
+fn parse_change(change: &BatchChange) -> Result<ChangeOp<'_>, String> {
+    let invalid = || {
+        format!(
+            "Invalid {} payload for table {}",
+            change.operation, change.table_name
+        )
+    };
+    match change.operation.as_str() {
+        "UPDATE" => Ok(ChangeOp::Update {
+            identifier: change.identifier.as_ref().ok_or_else(invalid)?,
+            updates: change.updates.as_ref().ok_or_else(invalid)?,
+        }),
+        "DELETE" => Ok(ChangeOp::Delete {
+            identifier: change.identifier.as_ref().ok_or_else(invalid)?,
+        }),
+        "INSERT" => Ok(ChangeOp::Insert {
+            values: change.insert_values.as_ref().ok_or_else(invalid)?,
+        }),
+        _ => Err(format!("Unknown operation: {}", change.operation)),
+    }
+}
+
+fn change_sql(
+    db_type: &str,
+    table: &str,
+    op: &ChangeOp<'_>,
+    pg_types: Option<&HashMap<String, String>>,
+) -> Result<(String, Vec<Option<String>>), String> {
+    match op {
+        ChangeOp::Update {
+            identifier,
+            updates,
+        } => build_update_query(db_type, table, identifier, updates, pg_types),
+        ChangeOp::Delete { identifier } => build_delete_query(db_type, table, identifier, pg_types),
+        ChangeOp::Insert { values } => build_insert_query(db_type, table, values, pg_types),
+    }
+}
+
+/// Postgres column types for `table`, fetched once per batch (other engines need no casts).
+async fn cached_postgres_types<'c>(
+    pool: &PoolWrapper,
+    cache: &'c mut HashMap<String, HashMap<String, String>>,
+    table: &str,
+) -> Option<&'c HashMap<String, String>> {
+    let PoolWrapper::Postgres(database) = pool else {
+        return None;
+    };
+    if !cache.contains_key(table) {
+        cache.insert(
+            table.to_string(),
+            get_postgres_column_types(database, table).await,
+        );
+    }
+    cache.get(table)
+}
+
 fn validate_batch(changes: &[BatchChange]) -> Result<(), String> {
     if changes.is_empty() || changes.len() > 1_000 {
         return Err("A batch must contain between 1 and 1000 changes".to_string());
@@ -96,42 +177,24 @@ async fn count_target_rows(
 ) -> Option<u64> {
     let sql = delete_sql.replacen("DELETE FROM ", "SELECT COUNT(*) AS impact_count FROM ", 1);
     match pool {
-        PoolWrapper::Sqlite(database) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg.clone());
-            }
-            query
-                .fetch_one(database)
-                .await
-                .ok()
-                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
-                .map(|count| count.max(0) as u64)
-        }
-        PoolWrapper::Mysql(database) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg.clone());
-            }
-            query
-                .fetch_one(database)
-                .await
-                .ok()
-                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
-                .map(|count| count.max(0) as u64)
-        }
-        PoolWrapper::Postgres(database) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg.clone());
-            }
-            query
-                .fetch_one(database)
-                .await
-                .ok()
-                .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
-                .map(|count| count.max(0) as u64)
-        }
+        PoolWrapper::Sqlite(database) => bound_query!(&sql, args)
+            .fetch_one(database)
+            .await
+            .ok()
+            .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+            .map(|count| count.max(0) as u64),
+        PoolWrapper::Mysql(database) => bound_query!(&sql, args)
+            .fetch_one(database)
+            .await
+            .ok()
+            .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+            .map(|count| count.max(0) as u64),
+        PoolWrapper::Postgres(database) => bound_query!(&sql, args)
+            .fetch_one(database)
+            .await
+            .ok()
+            .and_then(|row| row.try_get::<i64, _>("impact_count").ok())
+            .map(|count| count.max(0) as u64),
         PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => None,
     }
 }
@@ -330,9 +393,8 @@ fn build_insert_query(
     let mut cols = Vec::new();
     let mut placeholders = Vec::new();
     let mut args = Vec::new();
-    let mut placeholder_idx = 1usize;
 
-    for (col, val) in values {
+    for (placeholder_idx, (col, val)) in (1usize..).zip(values) {
         if col.trim().is_empty() {
             return Err("Column names cannot be empty".to_string());
         }
@@ -343,7 +405,6 @@ fn build_insert_query(
         } else {
             "?".to_string()
         };
-        placeholder_idx += 1;
         placeholders.push(placeholder);
         args.push(val.clone());
     }
@@ -405,57 +466,17 @@ pub async fn update_record(
     identifier: RowIdentifier,
     updates: Vec<CellUpdate>,
 ) -> Result<u64, String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let db_type = pool.engine_name();
-
-    let pg_types = if let PoolWrapper::Postgres(p) = &pool {
-        Some(get_postgres_column_types(p, &table_name).await)
-    } else {
-        None
-    };
-
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let mut cache = HashMap::new();
+    let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
     let (sql, args) = build_update_query(
-        db_type,
+        pool.engine_name(),
         &table_name,
         &identifier,
         &updates,
-        pg_types.as_ref(),
+        pg_types,
     )?;
-
-    let rows_affected = match pool {
-        PoolWrapper::Sqlite(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mysql(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Postgres(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            return Err("Grid writes are not available for this database engine yet".to_string())
-        }
-    };
-
-    Ok(rows_affected)
+    pool.execute(&sql, &args).await
 }
 
 #[command]
@@ -465,103 +486,11 @@ pub async fn delete_record(
     table_name: String,
     identifier: RowIdentifier,
 ) -> Result<u64, String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-    let db_type = pool.engine_name();
-
-    let pg_types = if let PoolWrapper::Postgres(p) = &pool {
-        Some(get_postgres_column_types(p, &table_name).await)
-    } else {
-        None
-    };
-
-    let (sql, args) = build_delete_query(db_type, &table_name, &identifier, pg_types.as_ref())?;
-
-    let rows_affected = match pool {
-        PoolWrapper::Sqlite(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mysql(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Postgres(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            return Err("Grid writes are not available for this database engine yet".to_string())
-        }
-    };
-
-    Ok(rows_affected)
-}
-
-#[command]
-pub async fn insert_record(
-    state: State<'_, AppState>,
-    connection_string: String,
-    table_name: String,
-    values: std::collections::HashMap<String, Option<String>>,
-) -> Result<u64, String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-    let db_type = pool.engine_name();
-
-    let pg_types = if let PoolWrapper::Postgres(p) = &pool {
-        Some(get_postgres_column_types(p, &table_name).await)
-    } else {
-        None
-    };
-
-    let (sql, args) = build_insert_query(db_type, &table_name, &values, pg_types.as_ref())?;
-
-    let rows_affected = match pool {
-        PoolWrapper::Sqlite(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mysql(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Postgres(p) => {
-            let mut query = sqlx::query(&sql);
-            for arg in args {
-                query = query.bind(arg);
-            }
-            let res = query.execute(&p).await.map_err(|e| e.to_string())?;
-            res.rows_affected()
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            return Err("Grid writes are not available for this database engine yet".to_string())
-        }
-    };
-
-    Ok(rows_affected)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let mut cache = HashMap::new();
+    let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
+    let (sql, args) = build_delete_query(pool.engine_name(), &table_name, &identifier, pg_types)?;
+    pool.execute(&sql, &args).await
 }
 
 #[command]
@@ -580,9 +509,7 @@ pub async fn preview_batch_changes(
     let preview_timeout_seconds = crate::db::get_session_policy(&state, &connection_string)?
         .query_timeout_seconds
         .clamp(1, 60);
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
     let db_type = pool.engine_name();
 
     let mut schema_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
@@ -595,56 +522,29 @@ pub async fn preview_batch_changes(
 
     for change in &changes {
         operation_cancelled(&cancelled)?;
-        let pg_types = if let PoolWrapper::Postgres(database) = &pool {
-            if !schema_cache.contains_key(&change.table_name) {
-                schema_cache.insert(
-                    change.table_name.clone(),
-                    get_postgres_column_types(database, &change.table_name).await,
-                );
-            }
-            schema_cache.get(&change.table_name)
-        } else {
-            None
-        };
-
-        let (sql, args, estimate_query) = match change.operation.as_str() {
-            "UPDATE" => {
+        let op = parse_change(change)?;
+        let pg_types = cached_postgres_types(&pool, &mut schema_cache, &change.table_name).await;
+        let (sql, args) = change_sql(db_type, &change.table_name, &op, pg_types)?;
+        // Rows an UPDATE or DELETE would touch are counted with the matching DELETE's WHERE clause.
+        let estimate_query = match op {
+            ChangeOp::Update { identifier, .. } => {
                 update_count += 1;
-                let identifier = change
-                    .identifier
-                    .as_ref()
-                    .ok_or_else(|| "Invalid UPDATE payload".to_string())?;
-                let updates = change
-                    .updates
-                    .as_ref()
-                    .ok_or_else(|| "Invalid UPDATE payload".to_string())?;
-                let operation =
-                    build_update_query(db_type, &change.table_name, identifier, updates, pg_types)?;
-                let estimate =
-                    build_delete_query(db_type, &change.table_name, identifier, pg_types)?;
-                (operation.0, operation.1, Some(estimate))
+                Some(build_delete_query(
+                    db_type,
+                    &change.table_name,
+                    identifier,
+                    pg_types,
+                )?)
             }
-            "DELETE" => {
+            ChangeOp::Delete { .. } => {
                 delete_count += 1;
-                let identifier = change
-                    .identifier
-                    .as_ref()
-                    .ok_or_else(|| "Invalid DELETE payload".to_string())?;
-                let operation =
-                    build_delete_query(db_type, &change.table_name, identifier, pg_types)?;
-                (operation.0.clone(), operation.1.clone(), Some(operation))
+                Some((sql.clone(), args.clone()))
             }
-            "INSERT" => {
+            ChangeOp::Insert { .. } => {
                 insert_count += 1;
                 affected_row_estimate = affected_row_estimate.saturating_add(1);
-                let values = change
-                    .insert_values
-                    .as_ref()
-                    .ok_or_else(|| "Invalid INSERT payload".to_string())?;
-                let operation = build_insert_query(db_type, &change.table_name, values, pg_types)?;
-                (operation.0, operation.1, None)
+                None
             }
-            _ => return Err("Unknown batch operation".to_string()),
         };
 
         if let Some((delete_sql, estimate_args)) = estimate_query {
@@ -756,230 +656,48 @@ pub async fn apply_batch_changes(
         state: state.inner(),
         id: operation_id,
     };
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
     let db_type = pool.engine_name();
 
-    // Transactional Execution
-    match pool {
-        PoolWrapper::Sqlite(p) => {
-            let mut tx = p.begin().await.map_err(|e| e.to_string())?;
-            let mut total_affected = 0;
+    // Build and validate every statement before opening the transaction, so a malformed change
+    // fails without touching the database.
+    let mut schema_cache = HashMap::new();
+    let mut statements = Vec::with_capacity(changes.len());
+    for change in &changes {
+        operation_cancelled(&cancelled)?;
+        let op = parse_change(change)?;
+        let pg_types = cached_postgres_types(&pool, &mut schema_cache, &change.table_name).await;
+        statements.push(change_sql(db_type, &change.table_name, &op, pg_types)?);
+    }
 
-            for change in changes {
+    macro_rules! apply_in_transaction {
+        ($database:expr) => {{
+            let mut tx = $database.begin().await.map_err(|e| e.to_string())?;
+            let mut total_affected = 0u64;
+            for (sql, args) in &statements {
                 operation_cancelled(&cancelled)?;
-                let (sql, args) = match change.operation.as_str() {
-                    "UPDATE" => {
-                        if change.identifier.is_none() || change.updates.is_none() {
-                            return Err(format!(
-                                "Invalid UPDATE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_update_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            change.updates.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    "DELETE" => {
-                        if change.identifier.is_none() {
-                            return Err(format!(
-                                "Invalid DELETE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_delete_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    "INSERT" => {
-                        if change.insert_values.is_none() {
-                            return Err(format!(
-                                "Invalid INSERT payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_insert_query(
-                            db_type,
-                            &change.table_name,
-                            change.insert_values.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    _ => return Err(format!("Unknown operation: {}", change.operation)),
-                };
-
-                // Execute in transaction
-                let mut query = sqlx::query(&sql);
-                for arg in args {
-                    query = query.bind(arg);
-                }
-
-                let res = query.execute(&mut *tx).await.map_err(|e| e.to_string())?;
-                total_affected += res.rows_affected();
+                total_affected += bound_query!(sql.as_str(), args)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .rows_affected();
             }
-
             operation_cancelled(&cancelled)?;
-            tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
+            tx.commit().await.map_err(|e| e.to_string())?;
             Ok(total_affected)
-        }
-        PoolWrapper::Mysql(p) => {
-            let mut tx = p.begin().await.map_err(|e| e.to_string())?;
-            let mut total_affected = 0;
+        }};
+    }
 
-            for change in changes {
-                operation_cancelled(&cancelled)?;
-                let (sql, args) = match change.operation.as_str() {
-                    "UPDATE" => {
-                        if change.identifier.is_none() || change.updates.is_none() {
-                            return Err(format!(
-                                "Invalid UPDATE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_update_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            change.updates.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    "DELETE" => {
-                        if change.identifier.is_none() {
-                            return Err(format!(
-                                "Invalid DELETE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_delete_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    "INSERT" => {
-                        if change.insert_values.is_none() {
-                            return Err(format!(
-                                "Invalid INSERT payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_insert_query(
-                            db_type,
-                            &change.table_name,
-                            change.insert_values.as_ref().unwrap(),
-                            None,
-                        )?
-                    }
-                    _ => return Err(format!("Unknown operation: {}", change.operation)),
-                };
-
-                let mut query = sqlx::query(&sql);
-                for arg in args {
-                    query = query.bind(arg);
-                }
-
-                let res = query.execute(&mut *tx).await.map_err(|e| e.to_string())?;
-                total_affected += res.rows_affected();
-            }
-
-            operation_cancelled(&cancelled)?;
-            tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
-            Ok(total_affected)
-        }
-        PoolWrapper::Postgres(p) => {
-            let mut tx = p.begin().await.map_err(|e| e.to_string())?;
-            let mut total_affected = 0;
-
-            // Cache for table schemas to minimize queries
-            let mut schema_cache: std::collections::HashMap<
-                String,
-                std::collections::HashMap<String, String>,
-            > = std::collections::HashMap::new();
-
-            for change in changes {
-                operation_cancelled(&cancelled)?;
-                // Fetch schema if not in cache
-                if !schema_cache.contains_key(&change.table_name) {
-                    let map = get_postgres_column_types(&p, &change.table_name).await;
-                    schema_cache.insert(change.table_name.clone(), map);
-                }
-                let pg_types = schema_cache.get(&change.table_name);
-
-                let (sql, args) = match change.operation.as_str() {
-                    "UPDATE" => {
-                        if change.identifier.is_none() || change.updates.is_none() {
-                            return Err(format!(
-                                "Invalid UPDATE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_update_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            change.updates.as_ref().unwrap(),
-                            pg_types,
-                        )?
-                    }
-                    "DELETE" => {
-                        if change.identifier.is_none() {
-                            return Err(format!(
-                                "Invalid DELETE payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_delete_query(
-                            db_type,
-                            &change.table_name,
-                            change.identifier.as_ref().unwrap(),
-                            pg_types,
-                        )?
-                    }
-                    "INSERT" => {
-                        if change.insert_values.is_none() {
-                            return Err(format!(
-                                "Invalid INSERT payload for table {}",
-                                change.table_name
-                            ));
-                        }
-                        build_insert_query(
-                            db_type,
-                            &change.table_name,
-                            change.insert_values.as_ref().unwrap(),
-                            pg_types,
-                        )?
-                    }
-                    _ => return Err(format!("Unknown operation: {}", change.operation)),
-                };
-
-                let mut query = sqlx::query(&sql);
-                for arg in args {
-                    query = query.bind(arg);
-                }
-
-                let res = query.execute(&mut *tx).await.map_err(|e| e.to_string())?;
-                total_affected += res.rows_affected();
-            }
-
-            operation_cancelled(&cancelled)?;
-            tx.commit().await.map_err(|e: sqlx::Error| e.to_string())?;
-            Ok(total_affected)
-        }
+    match &pool {
+        PoolWrapper::Sqlite(database) => apply_in_transaction!(database),
+        PoolWrapper::Mysql(database) => apply_in_transaction!(database),
+        PoolWrapper::Postgres(database) => apply_in_transaction!(database),
         PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(
             "Transactional grid changes are not available for this database engine yet".to_string(),
         ),
     }
 }
+
 async fn get_postgres_column_types(
     pool: &sqlx::PgPool,
     table_name: &str,

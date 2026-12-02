@@ -1,4 +1,3 @@
-import { type Connection } from '../types';
 import * as api from '../api';
 
 /**
@@ -7,27 +6,4 @@ import * as api from '../api';
  */
 export async function getConnectionString(connectionId: number, databaseName?: string): Promise<string> {
     return await api.getConnectionString(connectionId, databaseName);
-}
-
-/**
- * Build a display-friendly connection string from connection metadata.
- * This does NOT include credentials (safe for display).
- */
-export function buildDisplayConnectionString(conn: Connection): string {
-    if (conn.db_type === 'sqlite') {
-        return `sqlite://${conn.host}`;
-    }
-
-    let url = `${conn.db_type}://`;
-    url += `${conn.host}:${conn.port}`;
-
-    if (conn.database_name) {
-        url += `/${conn.database_name}`;
-    }
-
-    if (conn.ssl_mode) {
-        url += `?sslmode=${conn.ssl_mode}`;
-    }
-
-    return url;
 }

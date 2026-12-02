@@ -47,6 +47,23 @@ export default tseslint.config(
                 },
             ],
             'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+            // In this Tauri shell window.confirm is replaced by an async polyfill (always truthy) and
+            // macOS does not implement window.prompt. Use the in-app dialogs in components/common/Dialogs.
+            'no-restricted-globals': [
+                'error',
+                ...['alert', 'confirm', 'prompt'].map((name) => ({
+                    name,
+                    message: 'Use alertDialog/confirmDialog/typedConfirmDialog from components/common/Dialogs.',
+                })),
+            ],
+            'no-restricted-properties': [
+                'error',
+                ...['alert', 'confirm', 'prompt'].map((property) => ({
+                    object: 'window',
+                    property,
+                    message: 'Use alertDialog/confirmDialog/typedConfirmDialog from components/common/Dialogs.',
+                })),
+            ],
         },
     },
     {

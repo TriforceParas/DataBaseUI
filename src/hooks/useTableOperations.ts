@@ -6,6 +6,7 @@
  */
 
 import { useState, useCallback } from 'react';
+import { alertDialog } from '../components/common/dialogService';
 import { type Connection } from '../types/index';
 import * as api from '../api';
 
@@ -59,7 +60,7 @@ export const useTableOperations = ({
             addLog(`CREATE TABLE ${newName} LIKE ${duplicateTableModal}`, 'Success', newName, undefined, 0, 'System');
         } catch (e) {
             console.error('Failed to duplicate table:', e);
-            alert(`Failed to duplicate table: ${e}`);
+            void alertDialog({ title: 'Duplicate failed', message: String(e), danger: true });
             addLog(
                 `CREATE TABLE ${newName} LIKE ${duplicateTableModal}`,
                 'Error',
@@ -111,7 +112,7 @@ export const useTableOperations = ({
             }
         } catch (e) {
             console.error(`Failed to ${tableConfirmModal.type} table:`, e);
-            alert(`Failed to ${tableConfirmModal.type} table: ${e}`);
+            void alertDialog({ title: `Could not ${tableConfirmModal.type} table`, message: String(e), danger: true });
             addLog(
                 `${tableConfirmModal.type.toUpperCase()} TABLE ${tableConfirmModal.tableName}`,
                 'Error',

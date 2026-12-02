@@ -70,19 +70,22 @@ export const useTabs = () => {
         }
     }, []);
 
-    const handleOpenSavedQuery = useCallback((query: SavedQuery) => {
-        setTabs((prev) => {
-            const existing = prev.find((t) => t.savedQueryId === query.id);
+    /** Opens a saved query in its own tab (reusing one that is already open) and returns the tab ID. */
+    const handleOpenSavedQuery = useCallback(
+        (query: SavedQuery): string => {
+            const existing = tabs.find((t) => t.savedQueryId === query.id);
             if (existing) {
                 setActiveTabId(existing.id);
-                return prev;
+                return existing.id;
             }
-            const tabId = `query - ${query.id} -${Date.now()} `;
+            const tabId = `query-${query.id}-${Date.now()}`;
             setTabQueries((q) => ({ ...q, [tabId]: query.query }));
+            setTabs((prev) => [...prev, { id: tabId, type: 'query', title: query.name, savedQueryId: query.id }]);
             setActiveTabId(tabId);
-            return [...prev, { id: tabId, type: 'query', title: query.name, savedQueryId: query.id }];
-        });
-    }, []);
+            return tabId;
+        },
+        [tabs]
+    );
 
     return {
         tabs,

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { confirmDialog } from '../common/dialogService';
 import { emit } from '@tauri-apps/api/event';
 import { RiAddLine, RiDeleteBin7Line, RiKey2Line, RiSearchLine, RiShieldKeyholeLine } from 'react-icons/ri';
 import { type Credential, type SshKey, type TlsCertificate } from '../../types';
@@ -153,7 +154,14 @@ export const VaultWindow: React.FC = () => {
     };
 
     const remove = async (kind: 'credential' | 'ssh' | 'tls', id: string, itemName: string) => {
-        if (!window.confirm(`Delete ${kind === 'tls' ? 'TLS profile' : kind} “${itemName}” from the OS vault?`)) return;
+        const label = kind === 'tls' ? 'TLS profile' : kind === 'ssh' ? 'SSH key' : 'credential';
+        const confirmed = await confirmDialog({
+            title: `Delete ${label}?`,
+            message: `“${itemName}” will be removed from the OS vault. Connections that use it will need a new ${label}.`,
+            confirmLabel: 'Delete',
+            danger: true,
+        });
+        if (!confirmed) return;
         try {
             if (kind === 'credential') await api.deleteCredential(id);
             else if (kind === 'ssh') await api.deleteSshKey(id);

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, type ComponentType } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { DialogHost } from './components/common/Dialogs';
 import { FullscreenLoader } from './components/common/FullscreenLoader';
 import { ScreenshotProgress } from './components/common/ScreenshotProgress';
 import { applyTheme, getSavedTheme } from './utils/themeUtils';
@@ -52,9 +53,12 @@ function App() {
     }
 
     return (
-        <Suspense fallback={<FullscreenLoader isVisible message="Loading DB+..." />}>
-            {WindowRoute ? <WindowRoute /> : <MainApplication />}
-        </Suspense>
+        <>
+            <Suspense fallback={<FullscreenLoader isVisible message="Loading DB+..." />}>
+                {WindowRoute ? <WindowRoute /> : <MainApplication />}
+            </Suspense>
+            <DialogHost />
+        </>
     );
 }
 

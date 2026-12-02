@@ -1,0 +1,65 @@
+.pasteRow {
+    display: flex;
+    gap: 8px;
+}
+
+.notice {
+    margin-top: 0.6rem;
+    padding: 8px 10px;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+    background: color-mix(in srgb, var(--accent-primary) 8%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 30%, var(--border-color));
+    border-radius: 6px;
+}
+
+.noticeError {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--error) 10%, transparent);
+    border-color: color-mix(in srgb, var(--error) 45%, var(--border-color));
+}
+
+.guide {
+    margin-top: 0.85rem;
+    padding: 10px 12px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.guideTitle {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--text-primary);
+}
+
+.guideList {
+    margin: 0;
+    padding-left: 18px;
+    color: var(--text-secondary);
+}
+
+.guideList li + li {
+    margin-top: 4px;
+}
+
+.guideList code {
+    padding: 0 4px;
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    background: var(--bg-primary);
+    border-radius: 4px;
+}
+
+.linkButton {
+    padding: 0;
+    color: var(--accent-primary);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+    background: none;
+    border: none;
+}

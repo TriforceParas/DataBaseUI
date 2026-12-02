@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type Connection } from '../types';
+import * as dialogs from '../components/common/dialogService';
 import { confirmWritableProduction } from './connectionSafety';
 
 const connection = (overrides: Partial<Connection> = {}): Connection => ({
@@ -25,19 +26,20 @@ describe('production write confirmation', () => {
         vi.restoreAllMocks();
     });
 
-    it('does not prompt for non-production or read-only connections', () => {
-        const prompt = vi.spyOn(window, 'prompt');
+    it('does not ask for non-production or read-only connections', async () => {
+        const ask = vi.spyOn(dialogs, 'typedConfirmDialog');
 
-        expect(confirmWritableProduction(connection({ environment: 'development' }))).toBe(true);
-        expect(confirmWritableProduction(connection({ read_only: true }))).toBe(true);
-        expect(prompt).not.toHaveBeenCalled();
+        expect(await confirmWritableProduction(connection({ environment: 'development' }))).toBe(true);
+        expect(await confirmWritableProduction(connection({ read_only: true }))).toBe(true);
+        expect(ask).not.toHaveBeenCalled();
     });
 
-    it('requires the exact connection name for writable production', () => {
-        const prompt = vi.spyOn(window, 'prompt');
-        prompt.mockReturnValueOnce('wrong').mockReturnValueOnce('Production');
+    it('requires typing the exact connection name for writable production', async () => {
+        const ask = vi.spyOn(dialogs, 'typedConfirmDialog');
+        ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
 
-        expect(confirmWritableProduction(connection())).toBe(false);
-        expect(confirmWritableProduction(connection())).toBe(true);
+        expect(await confirmWritableProduction(connection())).toBe(false);
+        expect(await confirmWritableProduction(connection())).toBe(true);
+        expect(ask).toHaveBeenCalledWith(expect.objectContaining({ expected: 'Production', danger: true }));
     });
 });

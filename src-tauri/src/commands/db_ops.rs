@@ -3,6 +3,8 @@ use crate::commands::filter::FilterGroup;
 use crate::commands::filter::{FilterCondition, FilterNode};
 use crate::db::{AppState, PoolWrapper};
 use crate::models::{ColumnSchema, QueryResult};
+use crate::services::cell_format;
+use crate::services::ddl_sql;
 use crate::services::filter_sql::{build_order_by, build_where_clause, SortState};
 #[cfg(test)]
 use crate::services::query_policy::is_read_only_statement;
@@ -17,7 +19,7 @@ use crate::services::schema_sql::{normalize_referential_action, validate_type_na
 use crate::utils::{escape_identifier, split_sql_statements};
 use futures_util::{StreamExt, TryStreamExt};
 use serde::Serialize;
-use sqlx::{Column, Row, TypeInfo};
+use sqlx::{Column, Row};
 use tauri::{self, State};
 
 #[derive(Serialize, Clone, Debug)]
@@ -26,8 +28,40 @@ pub struct TableDataResponse {
     pub total_count: i64,
 }
 
+fn enforce_table_result_budget(
+    data: &QueryResult,
+    row_limit: usize,
+    byte_limit: usize,
+) -> Result<(), String> {
+    let mut rows = 0;
+    let mut bytes = 0;
+    account_query_result(data, &mut rows, &mut bytes, row_limit, byte_limit)
+}
+
+fn validate_table_page_request(
+    page: i32,
+    page_size: i32,
+    maximum_page_size: usize,
+) -> Result<(), String> {
+    if page < 1 || page_size < 1 || page_size as usize > maximum_page_size {
+        return Err(format!(
+            "Page must be positive and page size must be between 1 and {maximum_page_size}"
+        ));
+    }
+    Ok(())
+}
+
 const MAX_SCHEMA_IMPORT_FILES: usize = 1_000;
 const MAX_SCHEMA_FILE_BYTES: u64 = 10 * 1024 * 1024;
+
+fn mssql_datetime2(value: tiberius::time::DateTime2) -> Option<chrono::NaiveDateTime> {
+    Some(
+        cell_format::mssql_date(value.date().days())?.and_time(cell_format::mssql_time(
+            value.time().increments(),
+            value.time().scale(),
+        )?),
+    )
+}
 
 fn mssql_cell_to_string(value: &tiberius::ColumnData<'_>) -> String {
     use tiberius::ColumnData;
@@ -43,19 +77,41 @@ fn mssql_cell_to_string(value: &tiberius::ColumnData<'_>) -> String {
         ColumnData::String(value) => value.as_ref().map(|value| value.to_string()),
         ColumnData::Guid(value) => value.map(|value| value.to_string()),
         ColumnData::Binary(value) => value.as_ref().map(|bytes| {
-            bytes
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
+            format!(
+                "0x{}",
+                bytes
+                    .iter()
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<String>()
+            )
         }),
         ColumnData::Numeric(value) => value.map(|value| value.to_string()),
-        ColumnData::Xml(value) => value.as_ref().map(|value| format!("{value:?}")),
-        ColumnData::DateTime(value) => value.map(|value| format!("{value:?}")),
-        ColumnData::SmallDateTime(value) => value.map(|value| format!("{value:?}")),
-        ColumnData::Time(value) => value.map(|value| format!("{value:?}")),
-        ColumnData::Date(value) => value.map(|value| format!("{value:?}")),
-        ColumnData::DateTime2(value) => value.map(|value| format!("{value:?}")),
-        ColumnData::DateTimeOffset(value) => value.map(|value| format!("{value:?}")),
+        ColumnData::Xml(value) => value.as_ref().map(|value| value.to_string()),
+        ColumnData::DateTime(value) => value.map(|value| {
+            cell_format::mssql_datetime(value.days(), value.seconds_fragments())
+                .map_or_else(|| format!("{value:?}"), |v| v.to_string())
+        }),
+        ColumnData::SmallDateTime(value) => value.map(|value| {
+            cell_format::mssql_smalldatetime(value.days(), value.seconds_fragments())
+                .map_or_else(|| format!("{value:?}"), |v| v.to_string())
+        }),
+        ColumnData::Time(value) => value.map(|value| {
+            cell_format::mssql_time(value.increments(), value.scale())
+                .map_or_else(|| format!("{value:?}"), |v| v.to_string())
+        }),
+        ColumnData::Date(value) => value.map(|value| {
+            cell_format::mssql_date(value.days())
+                .map_or_else(|| format!("{value:?}"), |v| v.to_string())
+        }),
+        ColumnData::DateTime2(value) => value.map(|value| {
+            mssql_datetime2(value).map_or_else(|| format!("{value:?}"), |v| v.to_string())
+        }),
+        ColumnData::DateTimeOffset(value) => value.map(|value| {
+            mssql_datetime2(value.datetime2()).map_or_else(
+                || format!("{value:?}"),
+                |utc| cell_format::mssql_datetimeoffset(utc, value.offset()),
+            )
+        }),
     }
     .unwrap_or_else(|| "NULL".to_string())
 }
@@ -134,9 +190,7 @@ pub async fn export_schema(
     use std::fs;
     use std::path::Path;
 
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
 
     let db_type = pool.engine_name();
 
@@ -220,9 +274,7 @@ pub async fn import_schema(
         return Err("Select the import directory with the system folder picker first".to_string());
     }
 
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
 
     let entries = fs::read_dir(dir).map_err(|e| format!("Failed to read directory: {}", e))?;
     let mut log = String::new();
@@ -339,9 +391,10 @@ pub async fn import_schema(
     Ok(log)
 }
 
-// Macro for MySQL and Postgres (supports rust_decimal)
-macro_rules! process_rows_with_decimal {
+// Decodes every cell by its column type (see services::cell_format) for Postgres, MySQL and SQLite rows.
+macro_rules! process_rows {
     ($rows:expr) => {{
+        use crate::services::cell_format::CellText;
         if $rows.is_empty() {
             QueryResult {
                 columns: vec![],
@@ -353,113 +406,11 @@ macro_rules! process_rows_with_decimal {
                 .iter()
                 .map(|c| c.name().to_string())
                 .collect();
-
-            let mut result_rows = Vec::new();
-
-            for row in $rows {
-                let mut result_row = Vec::new();
-                for i in 0..columns.len() {
-                    let val_str = if let Ok(v) = row.try_get::<String, _>(i) {
-                        v
-                    } else if let Ok(v) = row.try_get::<i64, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<i32, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<f64, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<bool, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::NaiveDate, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::NaiveDateTime, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::DateTime<chrono::Utc>, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<rust_decimal::Decimal, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<Vec<u8>, _>(i) {
-                        String::from_utf8(v.clone())
-                            .unwrap_or_else(|_| format!("<BINARY {} bytes>", v.len()))
-                    } else {
-                        match row.try_get::<Option<String>, _>(i) {
-                            Ok(None) => "NULL".to_string(),
-                            Err(_e) => {
-                                let type_name = row.column(i).type_info().name();
-                                format!("ERR[{}]", type_name)
-                            }
-                            Ok(Some(s)) => s,
-                        }
-                    };
-                    result_row.push(val_str);
-                }
-                result_rows.push(result_row);
-            }
-
-            QueryResult {
-                columns,
-                rows: result_rows,
-            }
-        }
-    }};
-}
-
-macro_rules! process_rows_sqlite {
-    ($rows:expr) => {{
-        if $rows.is_empty() {
-            QueryResult {
-                columns: vec![],
-                rows: vec![],
-            }
-        } else {
-            let columns: Vec<String> = $rows[0]
-                .columns()
+            let rows = $rows
                 .iter()
-                .map(|c| c.name().to_string())
+                .map(|row| (0..columns.len()).map(|i| row.cell_text(i)).collect())
                 .collect();
-
-            let mut result_rows = Vec::new();
-
-            for row in $rows {
-                let mut result_row = Vec::new();
-                for i in 0..columns.len() {
-                    let val_str = if let Ok(v) = row.try_get::<String, _>(i) {
-                        v
-                    } else if let Ok(v) = row.try_get::<i64, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<i32, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<f64, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<bool, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::NaiveDate, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::NaiveDateTime, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<chrono::DateTime<chrono::Utc>, _>(i) {
-                        v.to_string()
-                    } else if let Ok(v) = row.try_get::<Vec<u8>, _>(i) {
-                        String::from_utf8(v.clone())
-                            .unwrap_or_else(|_| format!("<BINARY {} bytes>", v.len()))
-                    } else {
-                        match row.try_get::<Option<String>, _>(i) {
-                            Ok(None) => "NULL".to_string(),
-                            Err(_e) => {
-                                let type_name = row.column(i).type_info().name();
-                                format!("ERR[{}]", type_name)
-                            }
-                            Ok(Some(s)) => s,
-                        }
-                    };
-                    result_row.push(val_str);
-                }
-                result_rows.push(result_row);
-            }
-
-            QueryResult {
-                columns,
-                rows: result_rows,
-            }
+            QueryResult { columns, rows }
         }
     }};
 }
@@ -499,9 +450,7 @@ pub async fn execute_query(
     } else {
         policy.query_result_limit_bytes
     };
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
 
     let mysql = matches!(pool, PoolWrapper::Mysql(_));
     if policy.read_only && !is_read_only_query(&query, mysql) {
@@ -540,7 +489,7 @@ pub async fn execute_query(
                 .await
                 .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                let res = process_rows_with_decimal!(rows);
+                let res = process_rows!(rows);
                 account_query_result(
                     &res,
                     &mut total_rows,
@@ -572,7 +521,7 @@ pub async fn execute_query(
                 .await
                 .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                let res = process_rows_with_decimal!(rows);
+                let res = process_rows!(rows);
                 account_query_result(
                     &res,
                     &mut total_rows,
@@ -604,7 +553,7 @@ pub async fn execute_query(
                 .await
                 .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
                 .map_err(|e| format!("Query failed: {}", e))?;
-                let res = process_rows_sqlite!(rows);
+                let res = process_rows!(rows);
                 account_query_result(
                     &res,
                     &mut total_rows,
@@ -718,9 +667,7 @@ pub async fn get_columns(
     connection_string: String,
     table_name: String,
 ) -> Result<Vec<String>, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
 
     match pool {
         PoolWrapper::Mysql(p) => {
@@ -813,76 +760,8 @@ pub async fn get_tables(
     state: State<'_, AppState>,
     connection_string: String,
 ) -> Result<Vec<String>, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let rows = sqlx::query("SHOW TABLES")
-                .fetch_all(&p)
-                .await
-                .map_err(|e| format!("Failed to fetch tables: {}", e))?;
-            let tables: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(tables)
-        }
-        PoolWrapper::Postgres(p) => {
-            // Added ::TEXT cast to fix PostgreSQL type issue
-            let rows = sqlx::query("SELECT table_name::TEXT FROM information_schema.tables WHERE table_schema = 'public'")
-                 .fetch_all(&p).await.map_err(|e| format!("Failed to fetch tables: {}", e))?;
-            let tables: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(tables)
-        }
-        PoolWrapper::Sqlite(p) => {
-            let rows = sqlx::query("SELECT name FROM sqlite_master WHERE type='table'")
-                .fetch_all(&p)
-                .await
-                .map_err(|e| format!("Failed to fetch tables: {}", e))?;
-            let tables: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(tables)
-        }
-        PoolWrapper::Mssql(client) => {
-            let mut client = client.lock().await;
-            let rows = client
-                .simple_query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")
-                .await
-                .map_err(|_| "Failed to fetch SQL Server tables".to_string())?
-                .into_first_result()
-                .await
-                .map_err(|_| "Failed to read SQL Server tables".to_string())?;
-            Ok(rows
-                .iter()
-                .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
-                .collect())
-        }
-        PoolWrapper::Oracle(connection) => {
-            let connection = connection.clone();
-            tokio::task::spawn_blocking(move || {
-                let connection = connection
-                    .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
-                let rows = connection
-                    .query_as::<String>(
-                        "SELECT TABLE_NAME FROM USER_TABLES ORDER BY TABLE_NAME",
-                        &[],
-                    )
-                    .map_err(|_| "Failed to fetch Oracle tables".to_string())?;
-                rows.map(|row| row.map_err(|_| "Failed to read an Oracle table name".to_string()))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .await
-            .map_err(|_| "Oracle table discovery worker failed".to_string())?
-        }
-    }
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
+    crate::catalog::list_tables(&pool, None).await
 }
 
 fn parse_sqlite_schema_row(row: &sqlx::sqlite::SqliteRow) -> ColumnSchema {
@@ -904,9 +783,7 @@ pub async fn get_table_schema(
     connection_string: String,
     table_name: String,
 ) -> Result<Vec<ColumnSchema>, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
 
     match pool {
         PoolWrapper::Postgres(p) => {
@@ -1152,42 +1029,13 @@ pub async fn truncate_table(
     connection_string: String,
     table_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let sql = ddl_sql::truncate_table(pool.engine_name(), &table_name)
+        .ok_or("Table truncation is not available for this database engine yet")?;
+    pool.execute(&sql, &[])
         .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let query = format!("TRUNCATE TABLE {}", escape_identifier(&table_name, "mysql"));
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to truncate table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Table truncation is not available for this database engine yet".to_string())
-        }
-        PoolWrapper::Postgres(p) => {
-            let query = format!(
-                "TRUNCATE TABLE {}",
-                escape_identifier(&table_name, "postgres")
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to truncate table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Sqlite(p) => {
-            let query = format!("DELETE FROM {}", escape_identifier(&table_name, "sqlite"));
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to truncate table: {}", e))?;
-            Ok(())
-        }
-    }
+        .map(|_| ())
+        .map_err(|e| format!("Failed to truncate table: {e}"))
 }
 
 #[tauri::command]
@@ -1196,39 +1044,13 @@ pub async fn drop_table(
     connection_string: String,
     table_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let sql = ddl_sql::drop_table(pool.engine_name(), &table_name)
+        .ok_or("Dropping tables is not available for this database engine yet")?;
+    pool.execute(&sql, &[])
         .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let query = format!("DROP TABLE {}", escape_identifier(&table_name, "mysql"));
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to drop table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Postgres(p) => {
-            let query = format!("DROP TABLE {}", escape_identifier(&table_name, "postgres"));
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to drop table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Sqlite(p) => {
-            let query = format!("DROP TABLE {}", escape_identifier(&table_name, "sqlite"));
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to drop table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Dropping tables is not available for this database engine yet".to_string())
-        }
-    }
+        .map(|_| ())
+        .map_err(|e| format!("Failed to drop table: {e}"))
 }
 
 #[tauri::command]
@@ -1239,60 +1061,13 @@ pub async fn duplicate_table(
     new_table: String,
     include_data: bool,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let statements =
+        ddl_sql::duplicate_table(pool.engine_name(), &source_table, &new_table, include_data)
+            .ok_or("Duplicating tables is not available for this database engine yet")?;
+    pool.execute_all(&statements)
         .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let escaped_new = escape_identifier(&new_table, "mysql");
-            let escaped_source = escape_identifier(&source_table, "mysql");
-            let query = format!(
-                "CREATE TABLE {} AS SELECT * FROM {}{}",
-                escaped_new,
-                escaped_source,
-                if include_data { "" } else { " WHERE 1=0" }
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to duplicate table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Postgres(p) => {
-            let escaped_new = escape_identifier(&new_table, "postgres");
-            let escaped_source = escape_identifier(&source_table, "postgres");
-            let query = format!(
-                "CREATE TABLE {} AS SELECT * FROM {}{}",
-                escaped_new,
-                escaped_source,
-                if include_data { "" } else { " WITH NO DATA" } // Postgres uses WITH NO DATA
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to duplicate table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Sqlite(p) => {
-            let escaped_new = escape_identifier(&new_table, "sqlite");
-            let escaped_source = escape_identifier(&source_table, "sqlite");
-            let query = format!(
-                "CREATE TABLE {} AS SELECT * FROM {}{}",
-                escaped_new,
-                escaped_source,
-                if include_data { "" } else { " WHERE 1=0" }
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to duplicate table: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Duplicating tables is not available for this database engine yet".to_string())
-        }
-    }
+        .map_err(|e| format!("Failed to duplicate table: {e}"))
 }
 
 #[tauri::command]
@@ -1300,59 +1075,8 @@ pub async fn get_databases(
     state: State<'_, AppState>,
     connection_string: String,
 ) -> Result<Vec<String>, String> {
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let rows = sqlx::query("SHOW DATABASES")
-                .fetch_all(&p)
-                .await
-                .map_err(|e| format!("Failed to fetch databases: {}", e))?;
-            let dbs: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(dbs)
-        }
-        PoolWrapper::Mssql(client) => {
-            let mut client = client.lock().await;
-            let rows = client
-                .simple_query("SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name")
-                .await
-                .map_err(|_| "Failed to fetch SQL Server databases".to_string())?
-                .into_first_result()
-                .await
-                .map_err(|_| "Failed to read SQL Server databases".to_string())?;
-            Ok(rows
-                .iter()
-                .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
-                .collect())
-        }
-        PoolWrapper::Oracle(_) => Ok(vec![]),
-        PoolWrapper::Postgres(p) => {
-            // Added ::TEXT cast to fix PostgreSQL type issue
-            let rows = sqlx::query("SELECT datname::TEXT FROM pg_database WHERE datistemplate = false AND datallowconn = true")
-                 .fetch_all(&p).await.map_err(|e| format!("Failed to fetch databases: {}", e))?;
-            let dbs: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(dbs)
-        }
-        PoolWrapper::Sqlite(p) => {
-            let rows = sqlx::query("SELECT file FROM pragma_database_list WHERE name='main'")
-                .fetch_all(&p)
-                .await
-                .map_err(|e| format!("Failed to fetch databases: {}", e))?;
-            let dbs: Vec<String> = rows
-                .iter()
-                .map(|row| row.try_get(0).unwrap_or_default())
-                .collect();
-            Ok(dbs)
-        }
-    }
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
+    crate::catalog::list_databases(&pool).await
 }
 
 #[tauri::command]
@@ -1361,40 +1085,13 @@ pub async fn create_database(
     connection_string: String,
     database_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let sql = ddl_sql::create_database(pool.engine_name(), &database_name)
+        .ok_or("Creating databases is not available for this database engine")?;
+    pool.execute(&sql, &[])
         .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let query = format!(
-                "CREATE DATABASE {}",
-                escape_identifier(&database_name, "mysql")
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to create database: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Postgres(p) => {
-            let query = format!(
-                "CREATE DATABASE {}",
-                escape_identifier(&database_name, "postgres")
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to create database: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Sqlite(_) => {
-            Err("SQLite does not support creating databases via SQL".to_string())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Creating databases is not available for this database engine yet".to_string())
-        }
-    }
+        .map(|_| ())
+        .map_err(|e| format!("Failed to create database: {e}"))
 }
 
 #[tauri::command]
@@ -1404,61 +1101,44 @@ pub async fn duplicate_database(
     source_database: String,
     target_database: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            // MySQL: Create new DB, then copy tables
-            let escaped_target = escape_identifier(&target_database, "mysql");
-            let escaped_source = escape_identifier(&source_database, "mysql");
-            sqlx::query(&format!("CREATE DATABASE {}", escaped_target))
-                .execute(&p)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    match pool.engine_name() {
+        "mysql" => {
+            let create = ddl_sql::create_database("mysql", &target_database)
+                .ok_or("Creating databases is not available for this database engine")?;
+            pool.execute(&create, &[])
                 .await
-                .map_err(|e| format!("Failed to create target database: {}", e))?;
-
-            let rows = sqlx::query(&format!("SHOW TABLES FROM {}", escaped_source))
-                .fetch_all(&p)
-                .await
-                .map_err(|e| format!("Failed to fetch tables: {}", e))?;
-
-            for row in rows {
-                let table: String = row.try_get(0).unwrap_or_default();
-                // Copy table structure and data
-                let escaped_table = escape_identifier(&table, "mysql");
-                let query = format!(
-                    "CREATE TABLE {}.{} AS SELECT * FROM {}.{}",
-                    escaped_target, escaped_table, escaped_source, escaped_table
+                .map_err(|e| format!("Failed to create target database: {e}"))?;
+            // Copy each table with its keys and indexes (MySQL has no database template).
+            for table in crate::catalog::list_tables(&pool, Some(&source_database)).await? {
+                let statements = ddl_sql::mysql_copy_table_between_databases(
+                    &source_database,
+                    &target_database,
+                    &table,
                 );
-                sqlx::query(&query)
-                    .execute(&p)
+                pool.execute_all(&statements)
                     .await
-                    .map_err(|e| format!("Failed to copy table {}: {}", table, e))?;
+                    .map_err(|e| format!("Failed to copy table {table}: {e}"))?;
             }
             Ok(())
         }
-        PoolWrapper::Postgres(p) => {
-            // Postgres: Use TEMPLATE to duplicate database
-            // First, we might need to disconnect other sessions, but for a simple UI this is usually okay if not in use.
-            let query = format!(
+        "postgres" => {
+            // The source must have no other active connections for TEMPLATE to succeed.
+            let sql = format!(
                 "CREATE DATABASE {} WITH TEMPLATE {}",
                 escape_identifier(&target_database, "postgres"),
                 escape_identifier(&source_database, "postgres")
             );
-            sqlx::query(&query)
-                .execute(&p)
+            pool.execute(&sql, &[])
                 .await
-                .map_err(|e| format!("Failed to duplicate database: {}", e))?;
-            Ok(())
+                .map(|_| ())
+                .map_err(|e| format!("Failed to duplicate database: {e}"))
         }
-        PoolWrapper::Sqlite(_) => {
-            // Copy file?
-            Err("Duplicate database not supported for SQLite in this mode".to_string())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Duplicating databases is not available for this database engine yet".to_string())
-        }
+        "sqlite" => Err(
+            "Duplicating a SQLite database means copying its file; use your file manager"
+                .to_string(),
+        ),
+        _ => Err("Duplicating databases is not available for this database engine yet".to_string()),
     }
 }
 
@@ -1470,9 +1150,7 @@ pub async fn create_table(
     columns: Vec<ColumnSchema>,
     foreign_keys: Vec<ForeignKeyInput>,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
 
     let db_type = pool.engine_name();
 
@@ -1512,48 +1190,21 @@ pub async fn delete_database(
     connection_string: String,
     database_name: String,
 ) -> Result<(), String> {
-    let pool = crate::db::get_write_connection(&state, &connection_string)
+    let pool = crate::db::get_write_connection(&state, &connection_string).await?;
+    let sql = ddl_sql::drop_database(pool.engine_name(), &database_name)
+        .ok_or("Deleting databases is not available for this database engine")?;
+    pool.execute(&sql, &[])
         .await
-        .map_err(|e| e.to_string())?;
-
-    match pool {
-        PoolWrapper::Mysql(p) => {
-            let query = format!(
-                "DROP DATABASE {}",
-                escape_identifier(&database_name, "mysql")
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to delete database: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Postgres(p) => {
-            let query = format!(
-                "DROP DATABASE {}",
-                escape_identifier(&database_name, "postgres")
-            );
-            sqlx::query(&query)
-                .execute(&p)
-                .await
-                .map_err(|e| format!("Failed to delete database: {}", e))?;
-            Ok(())
-        }
-        PoolWrapper::Sqlite(_) => {
-            Err("SQLite does not support deleting databases via SQL".to_string())
-        }
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            Err("Deleting databases is not available for this database engine yet".to_string())
-        }
-    }
+        .map(|_| ())
+        .map_err(|e| format!("Failed to delete database: {e}"))
 }
 
 #[cfg(test)]
 mod security_tests {
     use super::{
         account_query_result, build_order_by, build_where_clause, is_read_only_statement,
-        normalize_referential_action, safe_export_filename, validate_type_name, FilterCondition,
-        FilterGroup, FilterNode, QueryResult, SortState,
+        normalize_referential_action, safe_export_filename, validate_table_page_request,
+        validate_type_name, FilterCondition, FilterGroup, FilterNode, QueryResult, SortState,
     };
 
     #[test]
@@ -1651,6 +1302,15 @@ mod security_tests {
         let mut bytes = 0;
         assert!(account_query_result(&result, &mut rows, &mut bytes, 10, 5).is_err());
     }
+
+    #[test]
+    fn table_page_sizes_allow_large_bounded_pages() {
+        assert!(validate_table_page_request(1, 200, 10_000).is_ok());
+        assert!(validate_table_page_request(1, 5_000, 10_000).is_ok());
+        assert!(validate_table_page_request(1, 10_000, 10_000).is_ok());
+        assert!(validate_table_page_request(1, 10_001, 10_000).is_err());
+        assert!(validate_table_page_request(0, 200, 10_000).is_err());
+    }
 }
 
 #[tauri::command]
@@ -1663,12 +1323,11 @@ pub async fn get_table_data(
     filters: FilterGroup,
     sort: Option<SortState>,
 ) -> Result<TableDataResponse, String> {
-    if page < 1 || !(1..=1000).contains(&page_size) {
-        return Err("Page must be positive and page size must be between 1 and 1000".into());
-    }
-    let pool = crate::db::get_connection(&state, &connection_string)
-        .await
-        .map_err(|e| e.to_string())?;
+    let policy = crate::db::get_session_policy(&state, &connection_string)?;
+    let maximum_page_size = policy.query_row_limit.min(100_000);
+    validate_table_page_request(page, page_size, maximum_page_size)?;
+    let result_byte_limit = policy.query_result_limit_bytes;
+    let pool = crate::db::get_connection(&state, &connection_string).await?;
     let offset = (page as i64 - 1) * page_size as i64;
 
     match pool {
@@ -1692,7 +1351,7 @@ pub async fn get_table_data(
                 .await
                 .map_err(|e| format!("Data fetch failed: {}", e))?;
 
-            let mut result_data = process_rows_with_decimal!(data_rows);
+            let mut result_data = process_rows!(data_rows);
 
             // If no rows, fetch column names from schema
             if result_data.columns.is_empty() {
@@ -1706,6 +1365,7 @@ pub async fn get_table_data(
                     .filter_map(|r| r.try_get::<String, _>(0).ok())
                     .collect();
             }
+            enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
             let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
             for value in &values {
@@ -1741,7 +1401,7 @@ pub async fn get_table_data(
                 .await
                 .map_err(|e| format!("Data fetch failed: {}", e))?;
 
-            let mut result_data = process_rows_with_decimal!(data_rows);
+            let mut result_data = process_rows!(data_rows);
 
             // If no rows, fetch column names from information_schema
             if result_data.columns.is_empty() {
@@ -1758,6 +1418,7 @@ pub async fn get_table_data(
                     .filter_map(|r| r.try_get::<String, _>(0).ok())
                     .collect();
             }
+            enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
             let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
             for value in &values {
@@ -1793,7 +1454,7 @@ pub async fn get_table_data(
                 .await
                 .map_err(|e| format!("Data fetch failed: {}", e))?;
 
-            let mut result_data = process_rows_sqlite!(data_rows);
+            let mut result_data = process_rows!(data_rows);
 
             // If no rows, fetch column names from PRAGMA table_info
             if result_data.columns.is_empty() {
@@ -1809,6 +1470,7 @@ pub async fn get_table_data(
                     .filter_map(|r| r.try_get::<String, _>(1).ok())
                     .collect();
             }
+            enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
             let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
             for value in &values {
@@ -1868,6 +1530,7 @@ pub async fn get_table_data(
                     .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
                     .collect();
             }
+            enforce_table_result_budget(&data, maximum_page_size, result_byte_limit)?;
             let count_rows = client
                 .simple_query(count_query)
                 .await
@@ -1910,6 +1573,7 @@ pub async fn get_table_data(
                         .map_err(|_| "Failed to fetch Oracle columns".to_string())?;
                     data.columns = rows.filter_map(Result::ok).collect();
                 }
+                enforce_table_result_budget(&data, maximum_page_size, result_byte_limit)?;
                 let total_count = connection
                     .query_row_as::<i64>(&count_query, &[])
                     .map_err(|_| "Failed to count Oracle table rows".to_string())?;

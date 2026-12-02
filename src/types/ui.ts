@@ -11,6 +11,8 @@ export interface TabResult {
     allData?: QueryResult[];
     loading: boolean;
     error: string | null;
+    /** Wall-clock time of the last query run, measured in the app. */
+    durationMs?: number;
 }
 
 export interface SortState {
@@ -24,7 +26,6 @@ export interface TabItem {
     title: string;
     isPreview?: boolean;
     savedQueryId?: number;
-    savedFunctionId?: number;
     databaseName?: string;
 }
 

@@ -36,6 +36,11 @@ export default defineConfig(async () => ({
         globals: true,
         environment: 'jsdom',
         setupFiles: './vitest.setup.ts',
+        // The default `forks` pool cannot start its workers under Bun on Windows.
+        pool: 'threads',
+        // jsdom render tests take milliseconds alone but can exceed the 5s default on a
+        // loaded machine (e.g. alongside a cargo build, or on small CI runners).
+        testTimeout: 15000,
         coverage: {
             provider: 'v8',
             reporter: ['text', 'lcov', 'clover'], // SonarQube loves lcov

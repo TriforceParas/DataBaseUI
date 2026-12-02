@@ -1,0 +1,30 @@
+.badge {
+    position: relative;
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    color: var(--accent-primary);
+}
+
+.ring {
+    position: absolute;
+    inset: 0;
+}
+
+.tile {
+    display: grid;
+    width: 70%;
+    height: 70%;
+    place-items: center;
+    background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-secondary));
+    border-radius: 50%;
+}
+
+.tile > svg {
+    width: 50%;
+    height: 50%;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}

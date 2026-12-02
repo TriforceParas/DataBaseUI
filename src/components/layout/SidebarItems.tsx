@@ -3,26 +3,34 @@ import { useDraggable, useDroppable } from '@dnd-kit/core';
 import { Icons } from '../../assets/icons';
 import { type Tag } from '../../types';
 import styles from '../../styles/MainLayout.module.css';
+import { useActiveTableName } from '../../features/workspace/WorkspaceContext';
 
 interface DraggableTableItemProps {
     table: string;
     onClick: () => void;
+    onDoubleClick: () => void;
     fromTagId?: number | null;
     onContextMenu: (event: React.MouseEvent) => void;
     style?: React.CSSProperties;
     tagColor?: string;
     tagName?: string;
+    /** The table shown in the active tab. */
+    isCurrent?: boolean;
 }
 
 export const DraggableTableItem = ({
     table,
     onClick,
+    onDoubleClick,
     fromTagId,
     onContextMenu,
     style,
     tagColor,
     tagName,
+    isCurrent,
 }: DraggableTableItemProps) => {
+    const activeTable = useActiveTableName();
+    const current = isCurrent ?? activeTable === table;
     const nameRef = useRef<HTMLSpanElement>(null);
     const [isNameHovered, setIsNameHovered] = useState(false);
     const marqueeFrameRef = useRef<number | null>(null);
@@ -108,8 +116,10 @@ export const DraggableTableItem = ({
             style={{ ...style, opacity: isDragging ? 0.3 : 1 }}
             {...listeners}
             {...attributes}
-            className={`${styles.sidebarItem} ${isDragging ? styles.sidebarItemActive : ''}`}
+            className={`${styles.sidebarItem} ${isDragging ? styles.sidebarItemActive : ''} ${current ? styles.sidebarItemCurrent : ''}`}
+            aria-current={current ? 'page' : undefined}
             onClick={onClick}
+            onDoubleClick={onDoubleClick}
             onContextMenu={onContextMenu}
         >
             <div title={tagName} className={styles.sidebarItemIcon}>
@@ -132,22 +142,34 @@ export const DraggableTableItem = ({
     );
 };
 
-interface SavedItemProps {
+interface SavedQueryItemProps {
     name: string;
-    icon: React.ReactNode;
-    onClick: () => void;
+    /** Opens the query in an editor tab. */
+    onOpen: () => void;
+    /** Opens the query and runs it straight away. */
+    onRun: () => void;
     onContextMenu: (event: React.MouseEvent) => void;
 }
 
-export const SavedItemWithContextMenu = ({ name, icon, onClick, onContextMenu }: SavedItemProps) => (
-    <div
-        onClick={onClick}
-        onContextMenu={onContextMenu}
-        className={styles.sidebarItem}
-        style={{ paddingLeft: '0.8rem' }}
-    >
-        {icon}
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+/** A saved query in the sidebar: click to open, hover for a run button. */
+export const SavedQueryItem = ({ name, onOpen, onRun, onContextMenu }: SavedQueryItemProps) => (
+    <div onClick={onOpen} onContextMenu={onContextMenu} className={`${styles.sidebarItem} ${styles.savedQueryItem}`}>
+        <Icons.Code2 size={14} color="#8b5cf6" style={{ flexShrink: 0 }} />
+        <span className={styles.savedQueryName} title={name}>
+            {name}
+        </span>
+        <button
+            type="button"
+            className={styles.runQueryBtn}
+            title={`Run “${name}”`}
+            aria-label={`Run ${name}`}
+            onClick={(event) => {
+                event.stopPropagation();
+                onRun();
+            }}
+        >
+            <Icons.Play size={12} />
+        </button>
     </div>
 );
 
@@ -186,34 +208,13 @@ export const CollapsibleSection = ({
                 borderRadius: '4px',
             }}
         >
-            <div
-                onClick={onToggle}
-                style={{
-                    padding: '0.4rem 0.5rem',
-                    fontSize: '0.85rem',
-                    fontWeight: 500,
-                    color: 'var(--text-primary)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                    ...headerStyle,
-                }}
-            >
-                {isOpen ? (
-                    <Icons.ChevronDown size={14} style={{ marginRight: '0.5rem', opacity: 0.7 }} />
-                ) : (
-                    <Icons.ChevronRight size={14} style={{ marginRight: '0.5rem', opacity: 0.7 }} />
-                )}
-                {icon && <span style={{ marginRight: '0.5rem', display: 'flex' }}>{icon}</span>}
-                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {title}
-                </span>
-                {count !== undefined && (
-                    <span style={{ marginLeft: 'auto', opacity: 0.5, fontSize: '0.75rem' }}>{count}</span>
-                )}
+            <div onClick={onToggle} className={styles.sectionHeader} style={headerStyle}>
+                {isOpen ? <Icons.ChevronDown size={13} /> : <Icons.ChevronRight size={13} />}
+                {icon && <span className={styles.sectionIcon}>{icon}</span>}
+                <span className={styles.sectionTitle}>{title}</span>
+                {count !== undefined && <span className={styles.sectionCount}>{count}</span>}
             </div>
-            {isOpen && <div style={{ marginLeft: '1rem', paddingLeft: '0.5rem' }}>{children}</div>}
+            {isOpen && <div className={styles.sectionBody}>{children}</div>}
         </div>
     );
 };
@@ -222,6 +223,7 @@ interface TagGroupProps {
     tag: Tag | null;
     tables: string[];
     onTableClick: (table: string) => void;
+    onTableDoubleClick: (table: string) => void;
     color?: string;
     isOpen: boolean;
     onToggle: () => void;
@@ -233,6 +235,7 @@ export const TagGroup = ({
     tag,
     tables,
     onTableClick,
+    onTableDoubleClick,
     color,
     isOpen,
     onToggle,
@@ -293,6 +296,7 @@ export const TagGroup = ({
                             key={table}
                             table={table}
                             onClick={() => onTableClick(table)}
+                            onDoubleClick={() => onTableDoubleClick(table)}
                             fromTagId={tag ? tag.id : null}
                             onContextMenu={(event) => onTableContextMenu(event, table, tag?.id)}
                         />

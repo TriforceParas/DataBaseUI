@@ -1,13 +1,10 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import * as api from '../../api';
+import { useConnectionWorkspace, useWorkspaceData } from '../../features/workspace/WorkspaceContext';
 import { QueryEditor } from '../editors/QueryEditor';
-import { ResultsPane } from '../layout';
-import {
-    type Connection,
-    type Tab,
-    type TableDataState,
-    type PendingChange,
-    type PaginationState,
-} from '../../types/index';
+import { QueryResults } from '../layout/QueryResults';
+import { RelaxedLimitsModal } from '../modals';
+import { type Connection, type Tab, type TableDataState, type QueryResult } from '../../types/index';
 
 interface QueryViewProps {
     activeTab: Tab;
@@ -17,32 +14,23 @@ interface QueryViewProps {
     connection: Connection;
     selectedIndices: Set<number>;
     setSelectedIndices: (indices: Set<number> | ((prev: Set<number>) => Set<number>)) => void;
-    onCopy: (format: 'CSV' | 'JSON') => void;
-    onExport: (format: 'CSV' | 'JSON') => void;
+    onCopy: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
+    onExport: (format: 'CSV' | 'JSON', source?: QueryResult) => void;
     theme: string;
     tables: string[];
     onSaveQuery: () => void;
-    onSaveFunction: () => void;
     onExportSql: () => void;
     isSaved: boolean;
     onSaveChanges?: () => void;
 
-    // ResultsPane props
+    // Results panel
     results: Record<string, TableDataState>;
     resultsVisible: boolean;
     resultsHeight: number;
     isResizing: boolean;
-    paginationMap: Record<string, PaginationState>;
     toggleResults: () => void;
     startResizing: (e: React.MouseEvent) => void;
-    onRefresh: () => void;
-    onPageChange: (p: number) => void;
-    onPageSizeChange: (s: number) => void;
     onSort: (col: string) => void;
-    activeDropdown: 'copy' | 'export' | 'pageSize' | null;
-    setActiveDropdown: (d: 'copy' | 'export' | 'pageSize' | null) => void;
-    onUpdateValue: (rowIdx: number, col: string, val: string | null) => void;
-    pendingChanges: Record<string, PendingChange[]>;
 }
 
 export const QueryView: React.FC<QueryViewProps> = ({
@@ -58,7 +46,6 @@ export const QueryView: React.FC<QueryViewProps> = ({
     theme,
     tables,
     onSaveQuery,
-    onSaveFunction,
     onExportSql,
     isSaved,
     onSaveChanges,
@@ -66,102 +53,89 @@ export const QueryView: React.FC<QueryViewProps> = ({
     resultsVisible,
     resultsHeight,
     isResizing,
-    paginationMap,
     toggleResults,
     startResizing,
-    onRefresh,
-    onPageChange,
-    onPageSizeChange,
     onSort,
-    activeDropdown,
-    setActiveDropdown,
-    onUpdateValue,
-    pendingChanges,
 }) => {
+    const [showRelaxedLimitsModal, setShowRelaxedLimitsModal] = useState(false);
+    const { sessionId, currentDbName } = useConnectionWorkspace();
+    const { tableSchemas } = useWorkspaceData();
+
+    // Column names for autocomplete: reuse schemas the workspace already loaded, fetch the rest once.
+    const columnCache = useRef(new Map<string, Promise<string[]>>());
+    useEffect(() => columnCache.current.clear(), [sessionId]);
+    const getColumns = useCallback(
+        (table: string) => {
+            const known = tableSchemas[table];
+            if (known) return Promise.resolve(known.map((column) => column.name));
+            let pending = columnCache.current.get(table);
+            if (!pending && sessionId) {
+                pending = api
+                    .getTableSchema(sessionId, table)
+                    .then((schema) => schema.map((column) => column.name))
+                    .catch(() => {
+                        columnCache.current.delete(table);
+                        return [];
+                    });
+                columnCache.current.set(table, pending);
+            }
+            return pending ?? Promise.resolve([]);
+        },
+        [sessionId, tableSchemas]
+    );
+
+    const runWithRelaxedLimits = () => {
+        setShowRelaxedLimitsModal(false);
+        onRunQuery(tabQuery, 'RUN WITH RELAXED LIMITS');
+    };
+
     return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-            <div
-                style={{
-                    minHeight: 30,
-                    padding: '5px 10px',
-                    borderBottom: '1px solid var(--border-color)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 12,
-                    color: 'var(--text-secondary)',
-                    fontSize: '0.72rem',
-                    background: 'var(--bg-secondary)',
-                }}
-            >
-                <strong style={{ color: 'var(--text-primary)' }}>Per-run budget</strong>
-                <span>{connection.query_timeout_seconds}s</span>
-                <span>{connection.query_row_limit.toLocaleString()} rows</span>
-                <span>{(connection.query_result_limit_bytes / (1024 * 1024)).toFixed(0)} MiB</span>
-                <button
-                    type="button"
-                    style={{
-                        marginLeft: 'auto',
-                        border: '1px solid #d97706',
-                        borderRadius: 5,
-                        background: 'transparent',
-                        color: '#d97706',
-                        padding: '3px 8px',
-                        cursor: 'pointer',
-                        fontSize: '0.7rem',
-                    }}
-                    title="Run once with a 15-minute, 100,000-row, 100 MiB hard safety ceiling"
-                    onClick={() => {
-                        const confirmation = window.prompt(
-                            'This run can consume significantly more time and memory. Type RUN WITH RELAXED LIMITS to continue:'
-                        );
-                        if (confirmation === 'RUN WITH RELAXED LIMITS') onRunQuery(tabQuery, confirmation);
-                    }}
-                >
-                    Relax limits once…
-                </button>
-            </div>
-            {/* Query Toolbar */}
             <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                 <QueryEditor
                     value={tabQuery}
                     onChange={onQueryChange}
                     onRunQuery={onRunQuery}
-                    selectedRowCount={selectedIndices.size}
-                    onCopy={() => onCopy('CSV')}
-                    onExport={onExport}
                     theme={theme}
                     tables={tables}
+                    dbType={connection.db_type}
+                    connectionName={connection.name}
+                    databaseName={currentDbName ?? connection.database_name}
+                    getColumns={getColumns}
+                    isRunning={!!results[activeTab.id]?.loading}
+                    budget={{
+                        timeoutSeconds: connection.query_timeout_seconds,
+                        rowLimit: connection.query_row_limit,
+                        resultLimitBytes: connection.query_result_limit_bytes,
+                    }}
+                    onRelaxLimits={() => setShowRelaxedLimitsModal(true)}
                     onSaveQuery={onSaveQuery}
-                    onSaveFunction={onSaveFunction}
                     onExportSql={onExportSql}
                     isSaved={isSaved}
                     onSaveChanges={onSaveChanges}
                 />
             </div>
 
-            <ResultsPane
-                activeTabId={activeTab.id}
-                activeTabType={activeTab.type}
-                results={results}
-                resultsVisible={resultsVisible}
-                resultsHeight={resultsHeight}
+            <QueryResults
+                result={results[activeTab.id]}
+                visible={resultsVisible}
+                height={resultsHeight}
                 isResizing={isResizing}
-                paginationMap={paginationMap}
-                toggleResults={toggleResults}
-                startResizing={startResizing}
-                onRefresh={onRefresh}
-                onPageChange={onPageChange}
-                onPageSizeChange={onPageSizeChange}
+                onToggle={toggleResults}
+                onStartResize={startResizing}
                 onSort={onSort}
                 selectedIndices={selectedIndices}
                 setSelectedIndices={setSelectedIndices}
-                activeDropdown={activeDropdown}
-                setActiveDropdown={setActiveDropdown}
-                onUpdateValue={onUpdateValue}
-                pendingChanges={pendingChanges}
                 onExport={onExport}
                 onCopy={onCopy}
             />
+
+            {showRelaxedLimitsModal && (
+                <RelaxedLimitsModal
+                    onConfirm={runWithRelaxedLimits}
+                    onCancel={() => setShowRelaxedLimitsModal(false)}
+                />
+            )}
         </div>
     );
 };

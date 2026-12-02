@@ -45,7 +45,7 @@ export const MainApplication = () => {
     }, []);
 
     const switchConnection = useCallback(async (connection: Connection) => {
-        if (!confirmWritableProduction(connection)) {
+        if (!(await confirmWritableProduction(connection))) {
             await openErrorWindow(
                 'Production Connection Cancelled',
                 'The connection name must match exactly to enable production writes.'

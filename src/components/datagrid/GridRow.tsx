@@ -1,6 +1,7 @@
 import React from 'react';
 import { type PendingChange } from '../../types/index';
 import styles from '../../styles/MainLayout.module.css';
+import gridStyles from '../../styles/DataGrid.module.css';
 import { GridCell } from './GridCell';
 
 interface GridRowProps {
@@ -53,38 +54,25 @@ export const GridRow: React.FC<GridRowProps> = ({
 }) => {
     const getCellId = (r: number, c: number) => `${r}:${c}`;
 
-    const rowBg = pendingDelete
-        ? 'rgba(255, 77, 77, 0.15)'
-        : isInsert
-          ? 'rgba(255, 230, 0, 0.15)'
-          : isSelected
-            ? 'rgba(74, 144, 226, 0.1)'
-            : undefined;
+    const rowBg = pendingDelete ? 'rgba(255, 77, 77, 0.15)' : isInsert ? 'rgba(255, 230, 0, 0.15)' : undefined;
 
     return (
         <tr
             style={{ backgroundColor: rowBg }}
             ref={rowRef}
-            className={`${styles.tableRow} ${isHighlighted ? styles.highlightRow : ''}`}
+            className={[
+                gridStyles.row,
+                isSelected ? gridStyles.rowSelected : '',
+                isHighlighted ? styles.highlightRow : '',
+            ].join(' ')}
         >
             {/* Row Checkbox */}
-            <td
-                style={{
-                    width: '40px',
-                    minWidth: '40px',
-                    maxWidth: '40px',
-                    textAlign: 'center',
-                    borderBottom: '1px solid var(--border-color)',
-                    borderRight: '1px solid var(--border-color)',
-                    padding: '0.5rem',
-                    backgroundColor: 'var(--bg-secondary)',
-                }}
-            >
+            <td className={gridStyles.checkCell}>
                 <input
                     type="checkbox"
+                    aria-label={`Select row ${rowIndex + 1}`}
                     checked={isSelected}
                     onChange={() => onSelectRow(rowIndex)}
-                    style={{ cursor: 'pointer' }}
                 />
             </td>
 

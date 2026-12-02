@@ -77,7 +77,7 @@ export const captureSchemaScreenshot = async (
 /**
  * Get the documents directory path for table exports.
  */
-export const getExportDirectory = async (): Promise<string> => {
+const getExportDirectory = async (): Promise<string> => {
     const documentsPath = await documentDir();
     const sqlUiDir = `${documentsPath}SQL-UI`;
 

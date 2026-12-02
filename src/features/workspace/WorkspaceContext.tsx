@@ -60,25 +60,21 @@ export type NavigationContextValue = Pick<
     | 'handleOpenSchema'
     | 'onRefresh'
     | 'onTableClick'
+    | 'onTableDoubleClick'
     | 'onGetTableSchema'
     | 'onEditTableSchema'
     | 'onDuplicateTable'
     | 'onTruncateTable'
     | 'onDropTable'
     | 'savedQueries'
-    | 'savedFunctions'
     | 'onQueryClick'
-    | 'onFunctionClick'
+    | 'onRunSavedQuery'
     | 'onDeleteQuery'
-    | 'onDeleteFunction'
-    | 'onEditFunction'
     | 'tabQueries'
     | 'setTabQueries'
     | 'handleAddQuery'
     | 'handleSaveQuery'
-    | 'handleSaveFunction'
     | 'handleUpdateQuery'
-    | 'handleUpdateFunction'
     | 'handleExportQuery'
 >;
 
@@ -90,8 +86,6 @@ export type DataContextValue = Pick<
     | 'paginationMap'
     | 'setPaginationMap'
     | 'tableSchemas'
-    | 'activeDropdown'
-    | 'setActiveDropdown'
     | 'logs'
     | 'clearLogs'
     | 'refreshLogs'
@@ -149,7 +143,6 @@ export type ChangesContextValue = Pick<
     | 'saveModal'
     | 'setSaveModal'
     | 'saveQuery'
-    | 'saveFunction'
 >;
 
 export interface WorkspaceContextValue {
@@ -171,11 +164,16 @@ const required = <T,>(value: T | null, name: string): T => {
     return value;
 };
 
-export const useWorkspaceShell = () => required(useContext(ShellContext), 'useWorkspaceShell');
+const useWorkspaceShell = () => required(useContext(ShellContext), 'useWorkspaceShell');
 export const useConnectionWorkspace = () => required(useContext(ConnectionContext), 'useConnectionWorkspace');
-export const useWorkspaceNavigation = () => required(useContext(NavigationContext), 'useWorkspaceNavigation');
+const useWorkspaceNavigation = () => required(useContext(NavigationContext), 'useWorkspaceNavigation');
+/** Name of the table open in the active tab, or undefined (also outside a workspace). */
+export const useActiveTableName = () => {
+    const activeTab = useContext(NavigationContext)?.activeTab;
+    return activeTab?.type === 'table' ? activeTab.title : undefined;
+};
 export const useWorkspaceData = () => required(useContext(DataContext), 'useWorkspaceData');
-export const useWorkspaceChanges = () => required(useContext(ChangesContext), 'useWorkspaceChanges');
+const useWorkspaceChanges = () => required(useContext(ChangesContext), 'useWorkspaceChanges');
 
 export const useWorkspaceLayout = (): MainLayoutProps => ({
     ...useWorkspaceShell(),

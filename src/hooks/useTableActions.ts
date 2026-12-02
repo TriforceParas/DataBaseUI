@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useRef } from 'react';
+import { alertDialog, confirmDialog } from '../components/common/dialogService';
 import {
     type Connection,
     type PendingChange,
@@ -161,7 +162,7 @@ export const useTableActions = ({
                     const errorMsg = String(e);
                     console.error('Immediate update failed:', e);
                     addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
-                    alert(`Update failed: ${errorMsg}`);
+                    void alertDialog({ title: 'Update failed', message: errorMsg, danger: true });
                 }
                 return;
             }
@@ -262,7 +263,13 @@ export const useTableActions = ({
 
                 if (!enableChangeLog) {
                     // Execute Immediately
-                    if (confirm(`Are you sure you want to delete this row directly from ${activeTab.title}?`)) {
+                    const confirmed = await confirmDialog({
+                        title: 'Delete row now?',
+                        message: `The change log is off, so this row will be deleted from ${activeTab.title} immediately.`,
+                        confirmLabel: 'Delete row',
+                        danger: true,
+                    });
+                    if (confirmed) {
                         try {
                             const connectionString = await getConnectionString();
                             await api.deleteRecord(connectionString, activeTab.title, identifier);
@@ -277,7 +284,7 @@ export const useTableActions = ({
                             const errorMsg = String(e);
                             console.error('Immediate delete failed:', e);
                             addLog(displaySql, 'Error', activeTab.title, errorMsg, 0);
-                            alert(`Delete failed: ${errorMsg}`);
+                            void alertDialog({ title: 'Delete failed', message: errorMsg, danger: true });
                         }
                     }
                     return;
@@ -352,9 +359,13 @@ export const useTableActions = ({
         });
 
         if (!enableChangeLog && batchDeletes.length > 0) {
-            if (
-                confirm(`Are you sure you want to delete ${batchDeletes.length} rows directly from ${activeTab.title}?`)
-            ) {
+            const confirmed = await confirmDialog({
+                title: `Delete ${batchDeletes.length} rows now?`,
+                message: `The change log is off, so these rows will be deleted from ${activeTab.title} immediately.`,
+                confirmLabel: `Delete ${batchDeletes.length} rows`,
+                danger: true,
+            });
+            if (confirmed) {
                 try {
                     const connectionString = await getConnectionString();
                     const affected = await api.applyBatchChanges(connectionString, batchDeletes);

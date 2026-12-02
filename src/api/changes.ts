@@ -11,9 +11,6 @@ export const updateRecord = (
 export const deleteRecord = (connectionString: string, tableName: string, identifier: RowIdentifier) =>
     invokeCommand<number>('delete_record', { connectionString, tableName, identifier });
 
-export const insertRecord = (connectionString: string, tableName: string, values: Record<string, string | null>) =>
-    invokeCommand<number>('insert_record', { connectionString, tableName, values });
-
 export const applyBatchChanges = (connectionString: string, changes: BatchChange[], operationId?: string) =>
     invokeCommand<number>('apply_batch_changes', {
         connectionString,

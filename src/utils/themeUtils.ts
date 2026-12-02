@@ -31,11 +31,13 @@ export const applyTheme = (themeId: string) => {
             root.style.setProperty(`--${key}`, String(value));
         });
         root.dataset.theme = themeId;
+        // Native controls (checkboxes, scrollbars, date pickers) follow the theme's brightness.
+        root.style.colorScheme = themeObj.type === 'light' ? 'light' : 'dark';
         localStorage.setItem('app-theme', themeId);
     }
 };
 
 export const getSavedTheme = (): string => {
     const saved = localStorage.getItem('app-theme');
-    return saved && THEMES[saved] ? saved : 'midnight-blues';
+    return saved && THEMES[saved] ? saved : 'midnight-blue';
 };

@@ -1,7 +1,8 @@
-import React from 'react';
-import { Icons } from '../../assets/icons';
+import React, { useRef } from 'react';
 import styles from '../../styles/MainLayout.module.css';
+import gridStyles from '../../styles/DataGrid.module.css';
 import { type PendingChange } from '../../types/index';
+import { CellEditor } from './CellEditor';
 
 interface GridCellProps {
     rowIndex: number;
@@ -51,72 +52,35 @@ export const GridCell: React.FC<GridCellProps> = ({
               ? JSON.stringify(displayValue)
               : String(displayValue);
 
-    const handleInputKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter') {
-            onSaveEdit();
-            e.stopPropagation();
-        } else if (e.key === 'Escape') {
-            onCancelEdit();
-            e.stopPropagation();
-        }
-    };
+    const cellRef = useRef<HTMLTableCellElement>(null);
 
     return (
         <td
+            ref={cellRef}
             onMouseDown={onMouseDown}
             onMouseEnter={onMouseEnter}
             onDoubleClick={onDoubleClick}
             onContextMenu={onContextMenu}
-            className={`${isSelected ? styles.cellSelected : ''} ${isActive ? styles.cellActive : ''}`}
-            style={{
-                padding: isEditing ? '0' : '0.5rem 1rem',
-                maxWidth: '300px',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-                borderBottom: '1px solid var(--border-color)',
-                borderRight: '1px solid var(--border-color)',
-                color: displayValue === null ? 'var(--text-muted)' : 'inherit',
-                fontStyle: displayValue === null ? 'italic' : 'normal',
-                backgroundColor: pendingUpdate ? 'rgba(255, 230, 0, 0.2)' : undefined,
-                position: 'relative',
-                cursor: 'cell',
-            }}
+            className={[
+                gridStyles.td,
+                isEditing ? gridStyles.tdEditing : '',
+                displayValue === null ? gridStyles.tdNull : '',
+                isSelected ? styles.cellSelected : '',
+                isActive ? styles.cellActive : '',
+            ].join(' ')}
+            style={pendingUpdate ? { backgroundColor: 'rgba(255, 230, 0, 0.2)' } : undefined}
             title={isEditing ? '' : content}
         >
             {isEditing ? (
                 <>
-                    <div className={styles.editGuide}>
-                        <div>
-                            <span className={styles.keyBadge}>
-                                <Icons.CornerDownLeft size={10} />
-                            </span>
-                            Confirm
-                        </div>
-                        <div>
-                            <span className={styles.keyBadge}>
-                                <Icons.X size={10} />
-                            </span>
-                            Cancel
-                        </div>
-                    </div>
-                    <input
-                        autoFocus
+                    {/* Keeps the cell's size while the floating editor is open. */}
+                    <span style={{ visibility: 'hidden' }}>{content}</span>
+                    <CellEditor
+                        anchor={cellRef}
                         value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        onKeyDown={handleInputKeyDown}
-                        onBlur={onSaveEdit}
-                        style={{
-                            width: '100%',
-                            height: '100%',
-                            border: 'none',
-                            outline: 'none',
-                            padding: '0.5rem 1rem',
-                            background: 'var(--bg-primary)',
-                            color: 'var(--text-primary)',
-                            fontFamily: 'inherit',
-                            fontSize: 'inherit',
-                        }}
+                        onChange={setEditValue}
+                        onSave={onSaveEdit}
+                        onCancel={onCancelEdit}
                     />
                 </>
             ) : (

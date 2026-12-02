@@ -93,49 +93,6 @@ pub async fn delete_credential(state: State<'_, AppState>, id: String) -> Result
     Ok(())
 }
 
-/// Update a credential (name, username, and optionally password)
-#[tauri::command]
-pub async fn update_credential(
-    state: State<'_, AppState>,
-    id: String,
-    name: String,
-    username: String,
-    password: Option<String>,
-) -> Result<(), String> {
-    Uuid::parse_str(&id).map_err(|_| "Invalid credential ID".to_string())?;
-    if name.trim().is_empty() || name.len() > 128 {
-        return Err("Credential name must be between 1 and 128 characters".to_string());
-    }
-    if username.trim().is_empty() || username.len() > 256 || username.chars().any(char::is_control)
-    {
-        return Err("Credential username is invalid".to_string());
-    }
-    // If password provided, update in keyring
-    if let Some(pwd) = password {
-        let pwd = Zeroizing::new(pwd);
-        if pwd.len() > MAX_SECRET_BYTES {
-            return Err("Credential password exceeds the 64 KiB safety limit".to_string());
-        }
-        let entry = Entry::new(SERVICE_NAME, &id)
-            .map_err(|e| format!("Failed to access keyring: {}", e))?;
-
-        entry
-            .set_password(pwd.as_str())
-            .map_err(|e| format!("Failed to update password: {}", e))?;
-    }
-
-    // Update metadata in database
-    sqlx::query("UPDATE credentials SET name = ?, username = ? WHERE id = ?")
-        .bind(&name)
-        .bind(&username)
-        .bind(&id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| format!("Failed to update credential: {}", e))?;
-
-    Ok(())
-}
-
 /// Get password from keyring (internal use only, not exposed to frontend directly)
 pub fn get_password_from_keyring(credential_id: &str) -> Result<String, String> {
     Uuid::parse_str(credential_id).map_err(|_| "Invalid credential ID".to_string())?;

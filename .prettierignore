@@ -3,3 +3,5 @@ dist/
 node_modules/
 src-tauri/
 bun.lock
+setup/dist/
+setup/src-tauri/

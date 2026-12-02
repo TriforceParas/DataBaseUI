@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { findSensitiveColumns } from './sensitiveData';
+import { describe, expect, it, vi } from 'vitest';
+import { findSensitiveColumns, writeProtectedClipboard } from './sensitiveData';
 
 describe('sensitive data detection', () => {
     it('finds credential, identity, payment, and contact columns', () => {
@@ -10,5 +10,27 @@ describe('sensitive data detection', () => {
 
     it('does not flag ordinary similarly named columns', () => {
         expect(findSensitiveColumns(['id', 'tokenizer_count', 'secretary_name', 'updated_at'])).toEqual([]);
+    });
+});
+
+describe('protected clipboard', () => {
+    it('waits for an asynchronous refusal and does not copy sensitive columns', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, { clipboard: { writeText, readText: vi.fn() } });
+
+        const copied = await writeProtectedClipboard('secret', ['password'], async () => false);
+
+        expect(copied).toBe(false);
+        expect(writeText).not.toHaveBeenCalled();
+    });
+
+    it('copies ordinary columns without asking', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.assign(navigator, { clipboard: { writeText, readText: vi.fn() } });
+        const ask = vi.fn();
+
+        expect(await writeProtectedClipboard('42', ['id'], ask)).toBe(true);
+        expect(ask).not.toHaveBeenCalled();
+        expect(writeText).toHaveBeenCalledWith('42');
     });
 });

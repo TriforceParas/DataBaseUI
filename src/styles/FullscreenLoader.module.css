@@ -1,0 +1,96 @@
+.backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    overflow: hidden;
+    background: rgb(0 0 0 / 0.52);
+    font-family: var(--font-sans);
+    /* A short delay keeps fast operations from flashing the overlay. */
+    animation: loader-fade 180ms ease-out 120ms both;
+}
+
+.card {
+    display: flex;
+    width: min(340px, 100%);
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    padding: 28px 28px 26px;
+    box-sizing: border-box;
+    background: var(--bg-secondary);
+    border: 1px solid color-mix(in srgb, var(--accent-primary) 18%, var(--border-color));
+    border-radius: 16px;
+    box-shadow:
+        0 24px 60px rgb(0 0 0 / 0.32),
+        inset 0 1px 0 rgb(255 255 255 / 0.05);
+    animation: loader-rise 260ms cubic-bezier(0.2, 0.8, 0.2, 1) 120ms both;
+}
+
+/* The cylinder's bands light up top to bottom, like rows streaming in. */
+.band {
+    opacity: 0.3;
+    animation: loader-band 1.5s ease-in-out infinite;
+}
+
+.copy {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+}
+
+.message {
+    margin: 0;
+    color: var(--text-primary);
+    font-size: 0.98rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    overflow-wrap: anywhere;
+}
+
+.detail {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    line-height: 1.45;
+}
+
+@keyframes loader-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes loader-rise {
+    from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.98);
+    }
+}
+
+@keyframes loader-band {
+    0%,
+    100% {
+        opacity: 0.3;
+    }
+
+    40% {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .backdrop,
+    .card,
+    .band {
+        animation: none;
+    }
+
+    .band {
+        opacity: 0.7;
+    }
+}

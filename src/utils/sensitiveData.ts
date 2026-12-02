@@ -1,3 +1,5 @@
+import { confirmDialog } from '../components/common/dialogService';
+
 const SENSITIVE_COLUMN_PATTERNS: ReadonlyArray<RegExp> = [
     /(^|_)(password|passwd|pwd|passphrase)($|_)/i,
     /(^|_)(secret|token|api_?key|access_?key|private_?key)($|_)/i,
@@ -12,14 +14,15 @@ export const findSensitiveColumns = (columns: readonly string[]): string[] =>
 export const writeProtectedClipboard = async (
     text: string,
     columns: readonly string[],
-    confirmCopy: (message: string) => boolean = window.confirm
+    confirmCopy: (message: string) => boolean | Promise<boolean> = (message) =>
+        confirmDialog({ title: 'Copy sensitive data?', message, confirmLabel: 'Copy anyway' })
 ): Promise<boolean> => {
     const sensitiveColumns = findSensitiveColumns(columns);
     if (
         sensitiveColumns.length > 0 &&
-        !confirmCopy(
+        !(await confirmCopy(
             `The selection includes likely sensitive fields: ${sensitiveColumns.join(', ')}.\n\nCopy them to the system clipboard? DB+ will clear this value after 60 seconds if it has not changed.`
-        )
+        ))
     ) {
         return false;
     }

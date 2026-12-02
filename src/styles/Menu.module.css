@@ -1,0 +1,87 @@
+/* Shared look for dropdown and context menus. Positioning is left to the caller. */
+.panel {
+    display: flex;
+    min-width: 180px;
+    flex-direction: column;
+    padding: 4px;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.84rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
+}
+
+.item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    outline: none;
+}
+
+.item:hover:not(:disabled),
+.item:focus-visible {
+    background: var(--bg-tertiary);
+}
+
+.item:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.icon {
+    display: inline-flex;
+    width: 16px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+}
+
+.label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.hint {
+    margin-left: 12px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+.check {
+    flex-shrink: 0;
+    color: var(--accent-primary);
+}
+
+.selected {
+    color: var(--accent-primary);
+}
+
+.danger,
+.danger .icon {
+    color: var(--error);
+}
+
+.danger:hover:not(:disabled),
+.danger:focus-visible {
+    background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+
+.separator {
+    height: 1px;
+    margin: 4px 2px;
+    background: var(--border-color);
+}

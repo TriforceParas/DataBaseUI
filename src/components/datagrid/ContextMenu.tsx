@@ -1,163 +1,77 @@
 import React from 'react';
 import { Icons } from '../../assets/icons';
 import { type PendingChange } from '../../types/index';
+import { ContextMenu as MenuPanel } from '../common/ContextMenu';
+import { MenuItem, MenuSeparator } from '../common/Menu';
 
-interface ContextMenuProps {
+interface GridContextMenuProps {
     x: number;
     y: number;
     rowIndex: number;
-    colIndex: number;
     selectedIndices: Set<number>;
     pendingChanges: PendingChange[];
     isInsertRow: boolean;
-    onEdit: () => void;
+    onCopy: () => void;
+    /** Present only when the grid is editable (table tabs, not query results). */
+    onEdit?: () => void;
     onToggleRowSelection: () => void;
     onDeleteRow?: () => void;
     onRecoverRow?: () => void;
     onClose: () => void;
 }
 
-export const ContextMenu: React.FC<ContextMenuProps> = ({
+/** Right-click menu for a data-grid cell. Only offers actions the grid actually supports. */
+export const ContextMenu: React.FC<GridContextMenuProps> = ({
     x,
     y,
     rowIndex,
     selectedIndices,
     pendingChanges,
     isInsertRow,
+    onCopy,
     onEdit,
     onToggleRowSelection,
     onDeleteRow,
     onRecoverRow,
     onClose,
 }) => {
-    // Adjust position to stay in viewport
-    const menuWidth = 150;
-    const menuHeight = 130;
-    const adjustedX = x + menuWidth > window.innerWidth ? window.innerWidth - menuWidth - 10 : x;
-    const adjustedY = y + menuHeight > window.innerHeight ? window.innerHeight - menuHeight - 10 : y;
-
+    const run = (action: () => void) => () => {
+        action();
+        onClose();
+    };
     const isPendingDelete = pendingChanges.some((c) => c.type === 'DELETE' && c.rowIndex === rowIndex);
+    const isMac = navigator.platform.toLowerCase().includes('mac');
 
     return (
-        <div
-            style={{
-                position: 'fixed',
-                top: adjustedY,
-                left: adjustedX,
-                backgroundColor: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '6px',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
-                zIndex: 9999,
-                minWidth: '150px',
-                overflow: 'hidden',
-                userSelect: 'none',
-            }}
-            onClick={(e) => e.stopPropagation()}
-        >
-            <div
-                onClick={() => {
-                    onEdit();
-                    onClose();
-                }}
-                style={{
-                    padding: '0.6rem 0.8rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    fontSize: '0.9rem',
-                    color: 'var(--text-primary)',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-            >
-                <Icons.Pencil size={14} /> Edit Cell
-            </div>
-            <div
-                onClick={() => {
-                    onToggleRowSelection();
-                    onClose();
-                }}
-                style={{
-                    padding: '0.6rem 0.8rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    fontSize: '0.9rem',
-                    color: 'var(--text-primary)',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-            >
-                <Icons.MousePointer size={14} /> {selectedIndices.has(rowIndex) ? 'Unselect Row' : 'Select Row'}
-            </div>
-
-            {isInsertRow ? (
-                <div
-                    onClick={() => {
-                        onDeleteRow?.();
-                        onClose();
-                    }}
-                    style={{
-                        padding: '0.6rem 0.8rem',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontSize: '0.9rem',
-                        color: '#ef4444',
-                        borderTop: '1px solid var(--border-color)',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                >
-                    <Icons.Trash2 size={14} /> Remove Row
-                </div>
-            ) : isPendingDelete ? (
-                <div
-                    onClick={() => {
-                        onRecoverRow?.();
-                        onClose();
-                    }}
-                    style={{
-                        padding: '0.6rem 0.8rem',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontSize: '0.9rem',
-                        color: '#22c55e',
-                        borderTop: '1px solid var(--border-color)',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                >
-                    <Icons.Trash2 size={14} /> Recover Row
-                </div>
-            ) : (
-                <div
-                    onClick={() => {
-                        onDeleteRow?.();
-                        onClose();
-                    }}
-                    style={{
-                        padding: '0.6rem 0.8rem',
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontSize: '0.9rem',
-                        color: '#ef4444',
-                        borderTop: '1px solid var(--border-color)',
-                    }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = 'var(--bg-tertiary)')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
-                >
-                    <Icons.Trash2 size={14} /> Delete Row
-                </div>
+        <MenuPanel x={x} y={y} onClose={onClose} aria-label="Cell actions">
+            <MenuItem icon={<Icons.Copy size={14} />} hint={isMac ? '⌘C' : 'Ctrl+C'} onSelect={run(onCopy)}>
+                Copy
+            </MenuItem>
+            {onEdit && (
+                <MenuItem icon={<Icons.Pencil size={14} />} hint="Enter" onSelect={run(onEdit)}>
+                    Edit cell
+                </MenuItem>
             )}
-        </div>
+            <MenuItem icon={<Icons.MousePointer size={14} />} onSelect={run(onToggleRowSelection)}>
+                {selectedIndices.has(rowIndex) ? 'Deselect row' : 'Select row'}
+            </MenuItem>
+            {isPendingDelete && onRecoverRow ? (
+                <>
+                    <MenuSeparator />
+                    <MenuItem icon={<Icons.RefreshCw size={14} />} onSelect={run(onRecoverRow)}>
+                        Restore row
+                    </MenuItem>
+                </>
+            ) : (
+                onDeleteRow && (
+                    <>
+                        <MenuSeparator />
+                        <MenuItem danger icon={<Icons.Trash2 size={14} />} onSelect={run(onDeleteRow)}>
+                            {isInsertRow ? 'Remove new row' : 'Delete row'}
+                        </MenuItem>
+                    </>
+                )
+            )}
+        </MenuPanel>
     );
 };

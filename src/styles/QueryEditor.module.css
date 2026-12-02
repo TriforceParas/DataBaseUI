@@ -1,0 +1,229 @@
+.editor {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    background: var(--bg-primary);
+}
+
+/* --- Toolbar --- */
+
+.toolbar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 42px;
+    padding: 0 10px;
+    overflow-x: auto;
+    background: var(--bg-tertiary);
+    border-bottom: 1px solid var(--border-color);
+    user-select: none;
+}
+
+.group {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
+}
+
+.button,
+.iconButton,
+.runButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    font-weight: 500;
+    white-space: nowrap;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    transition:
+        border-color 0.15s,
+        background 0.15s,
+        filter 0.15s;
+}
+
+.iconButton {
+    width: 28px;
+    justify-content: center;
+    padding: 0;
+}
+
+.button:hover:not(:disabled),
+.iconButton:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent-primary) 55%, var(--border-color));
+}
+
+.runButton {
+    padding: 0 8px 0 10px;
+    color: #fff;
+    font-weight: 600;
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+}
+
+.runButton:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+.runButton kbd {
+    padding: 1px 5px;
+    font-family: var(--font-sans);
+    font-size: 0.68rem;
+    font-weight: 500;
+    background: rgb(255 255 255 / 0.18);
+    border-radius: 4px;
+}
+
+.button:disabled,
+.runButton:disabled,
+.iconButton:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border-color);
+}
+
+.budget {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 9px;
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: transparent;
+    border: 1px dashed var(--border-color);
+    border-radius: 999px;
+}
+
+.budget:hover:not(:disabled) {
+    color: #b45309;
+    border-color: #d97706;
+}
+
+.context {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    white-space: nowrap;
+    background: var(--bg-tertiary);
+    border-radius: 999px;
+}
+
+.context svg {
+    color: var(--accent-primary);
+}
+
+.context strong {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.contextSep {
+    opacity: 0.5;
+}
+
+/* --- Editor surface --- */
+
+.surface {
+    position: relative;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.surface > section {
+    height: 100%;
+}
+
+/* Monaco decorations live outside the module scope. */
+.surface :global(.db-current-statement) {
+    background: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+}
+
+.surface :global(.db-current-statement-gutter) {
+    width: 3px !important;
+    margin-left: 4px;
+    background: var(--accent-primary);
+    border-radius: 2px;
+}
+
+.surface :global(.codelens-decoration a) {
+    font-family: var(--font-sans);
+    font-weight: 600;
+}
+
+/* --- Status bar --- */
+
+.statusBar {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 14px;
+    height: 24px;
+    padding: 0 10px;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+}
+
+.statusSpacer {
+    flex: 1;
+}
+
+.hints {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted);
+}
+
+.hints kbd {
+    margin-left: 6px;
+    padding: 0 4px;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 0.66rem;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 3px;
+}
+
+.hints kbd:first-child {
+    margin-left: 0;
+}
+
+.dialect {
+    padding: 0 8px;
+    color: var(--accent-primary);
+    font-weight: 600;
+    border-left: 1px solid var(--border-color);
+}
+
+@media (max-width: 900px) {
+    .hints {
+        display: none;
+    }
+}

@@ -60,3 +60,5 @@ Desktop.ini
 *.txt
 coverage/
 ideas/
+# DB+ Setup build output
+setup/dist

@@ -132,15 +132,15 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 ### 3c. Vault window (`windows/VaultWindow.tsx`)
 
-| ID   | Feature                                                        | Notes                          | Status      |
-| ---- | -------------------------------------------------------------- | ------------------------------ | ----------- |
-| V-01 | List credentials, SSH keys (encrypted marker), TLS profiles    |                                | Not started |
-| V-02 | Search vault metadata                                          |                                | Not started |
-| V-03 | Add credential (name, username, password)                      | Secret inputs masked, zeroized | Not started |
-| V-04 | Add SSH key (private key PEM, optional passphrase)             |                                | Not started |
-| V-05 | Add TLS profile (CA bundle, client cert + key pair validation) |                                | Not started |
-| V-06 | Delete item with confirm (warns dependent connections)         |                                | Not started |
-| V-07 | Errors shown inline                                            |                                | Not started |
+| ID   | Feature                                                        | Notes                                                                                                                                                                                                                               | Status      |
+| ---- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| V-01 | List credentials, SSH keys (encrypted marker), TLS profiles    | Cards for credentials, SSH keys (passphrase marker) and TLS profiles; subtitles tested; screenshot checked                                                                                                                          | In progress |
+| V-02 | Search vault metadata                                          | Search filters credentials by name+username, others by name; model tested                                                                                                                                                           | In progress |
+| V-03 | Add credential (name, username, password)                      | Add credential form with masked password; stored through core (mock-keyring headless test). Note: the typed text lives in the editor widget until the form closes, then is overwritten; Zeroizing applies only once it reaches core | In progress |
+| V-04 | Add SSH key (private key PEM, optional passphrase)             | Add SSH key (multi-line PEM, masked passphrase), validation text as React                                                                                                                                                           | In progress |
+| V-05 | Add TLS profile (CA bundle, client cert + key pair validation) | Add TLS profile (3 multi-line fields), CA-or-client-pair validation                                                                                                                                                                 | In progress |
+| V-06 | Delete item with confirm (warns dependent connections)         | Delete with danger confirm (message as React); headless tests for confirm and cancel                                                                                                                                                | In progress |
+| V-07 | Errors shown inline                                            | Inline error in the form, or above the list when no form is open                                                                                                                                                                    | In progress |
 
 ### 3d. Credential prompt, error and update windows
 

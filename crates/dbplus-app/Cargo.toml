@@ -25,5 +25,6 @@ uuid = { version = "1", features = ["v4"] }
 rust-embed = "8"
 
 [dev-dependencies]
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 # Headless GPUI windows with simulated keystrokes (`#[gpui::test]`).
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

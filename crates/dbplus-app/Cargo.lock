@@ -1531,6 +1531,7 @@ dependencies = [
  "dbplus-core",
  "gpui-kit",
  "gpui-pre",
+ "keyring",
  "log",
  "regex",
  "rust-embed",

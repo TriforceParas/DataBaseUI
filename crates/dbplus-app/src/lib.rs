@@ -3,6 +3,7 @@
 pub mod app;
 pub mod backend;
 pub mod chrome;
+pub mod connection_editor;
 pub mod dialogs;
 pub mod error_report;
 pub mod logging;

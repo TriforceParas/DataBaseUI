@@ -17,30 +17,32 @@ pub fn run() {
     crate::logging::init();
     let booted = dbplus_core::paths::app_data_dir().and_then(|dir| startup::boot(&dir));
 
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+    gpui_kit::application()
+        .with_assets(crate::ui::assets::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        match booted {
-            Err(message) => {
-                log::error!("Startup failed: {message}");
-                open_startup_error(message, cx);
+            match booted {
+                Err(message) => {
+                    log::error!("Startup failed: {message}");
+                    open_startup_error(message, cx);
+                }
+                Ok(booted) => {
+                    let theme = resolve(&booted.prefs.theme);
+                    cx.set_global(Services::new(booted));
+                    gpui_theme::apply(theme, cx);
+                    bind_global_keys(cx);
+                    open_main_window(cx);
+                }
             }
-            Ok(booted) => {
-                let theme = resolve(&booted.prefs.theme);
-                cx.set_global(Services::new(booted));
-                gpui_theme::apply(theme, cx);
-                bind_global_keys(cx);
-                open_main_window(cx);
-            }
-        }
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
 }
 
 fn bind_global_keys(cx: &mut App) {

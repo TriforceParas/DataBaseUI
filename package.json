@@ -15,12 +15,14 @@
         "tauri": "tauri",
         "version:sync": "bun scripts/sync-version.mjs",
         "typecheck": "tsc --noEmit",
+        "icons:export": "bun scripts/export-icons.mjs",
+        "icons:check": "bun scripts/export-icons.mjs --check",
         "lint": "eslint src scripts vite.config.ts vitest.setup.ts",
         "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\" \"scripts/**/*.{js,mjs}\" \".github/workflows/*.{yml,yaml}\" \"*.{ts,json,md}\"",
         "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\" \"scripts/**/*.{js,mjs}\" \".github/workflows/*.{yml,yaml}\" \"*.{ts,json,md}\"",
         "test": "vitest",
         "test:coverage": "vitest run --coverage",
-        "verify": "bun run format:check && bun run lint && bun run typecheck && bun run test --run && bun run build",
+        "verify": "bun run format:check && bun run lint && bun run typecheck && bun run icons:check && bun run test --run && bun run build",
         "security:audit": "bun audit && cd src-tauri && cargo audit --ignore RUSTSEC-2023-0071"
     },
     "dependencies": {

@@ -7,5 +7,6 @@ pub mod logging;
 pub mod services;
 pub mod startup;
 pub mod theme;
+pub mod toasts;
 pub mod ui;
 pub mod windows;

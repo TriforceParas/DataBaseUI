@@ -1,13 +1,28 @@
 //! Shared look-and-feel helpers used by every window.
 
+pub mod assets;
 pub mod easing;
+#[rustfmt::skip]
+pub mod icon_names;
 
-use gpui_kit::{rems, Rems};
+
+use gpui_kit::{rems, svg, Hsla, IntoElement, Rems, Styled as _};
+
+use icon_names::AppIcon;
 
 /// CSS pixels as rems. The React app is laid out in px against a 16 px root, and the window
 /// rem size is `16 * zoom`, so sizing in `r(px)` makes every view scale with Ctrl +/-.
 pub fn r(px: f32) -> Rems {
     rems(px / 16.0)
+}
+
+/// A glyph drawn at `size` CSS px in `color` (the React icons take their colour from `currentColor`).
+pub fn icon(icon: AppIcon, size: f32, color: Hsla) -> impl IntoElement {
+    svg()
+        .path(icon.path())
+        .size(r(size))
+        .flex_none()
+        .text_color(color)
 }
 
 #[cfg(test)]

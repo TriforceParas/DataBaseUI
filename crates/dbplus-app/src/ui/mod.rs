@@ -4,7 +4,8 @@ pub mod assets;
 pub mod easing;
 #[rustfmt::skip]
 pub mod icon_names;
-
+pub mod per_window;
+pub mod transition;
 
 use gpui_kit::{rems, svg, Hsla, IntoElement, Rems, Styled as _};
 

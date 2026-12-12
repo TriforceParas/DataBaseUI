@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use dbplus_app::chrome::{title_bar, CloseConfirm, WindowControls};
 use dbplus_app::dialogs::{self, DialogHost, DialogOptions};
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::toasts::{self, ToastHost, ToastSpec};
@@ -11,12 +12,18 @@ use gpui_kit::*;
 struct Root {
     dialogs: Entity<DialogHost>,
     toasts: Entity<ToastHost>,
+    close_confirm: Entity<CloseConfirm>,
+    controls: Entity<WindowControls>,
+    chrome: bool,
 }
 
 impl Root {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let toasts = cx.new(|cx| ToastHost::new(window, cx));
         let dialogs = cx.new(|cx| DialogHost::new(window, cx));
+        let close_confirm = cx.new(|cx| CloseConfirm::new(window, cx));
+        let controls = cx.new(|_| WindowControls::new());
+        let chrome = std::env::var("DEMO").is_ok_and(|d| d.starts_with("titlebar"));
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(600))
@@ -43,6 +50,9 @@ impl Root {
                         ToastSpec::info("Diagram saved", "Click to show the file")
                             .file("/tmp/diagram.png"),
                     );
+                }
+                "titlebar-close" => {
+                    dbplus_app::chrome::request_close(window, cx);
                 }
                 "alert" => {
                     let f = dialogs::alert(
@@ -102,21 +112,51 @@ impl Root {
             });
         })
         .detach();
-        Self { dialogs, toasts }
+        Self {
+            dialogs,
+            toasts,
+            close_confirm,
+            controls,
+            chrome,
+        }
     }
 }
 
 impl Render for Root {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tokens = *cx.global::<gpui_theme::AppTheme>().tokens();
-        div()
+        let bar = self.chrome.then(|| {
+            title_bar(
+                div()
+                    .text_size(px(14.4))
+                    .child("Workspace title bar (drag me, double-click to maximize)"),
+                self.controls.clone(),
+                window,
+                cx,
+            )
+        });
+        let frame = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(bar)
+            .child(div().flex_1().p_4().child("Page underneath the dialog"))
+            .child(self.close_confirm.clone());
+        let body = div()
             .size_full()
             .relative()
             .bg(gpui_theme::hsla(tokens.bg_primary))
             .text_color(gpui_theme::hsla(tokens.text_primary))
-            .child(div().p_4().child("Page underneath the dialog"))
+            .child(frame)
             .child(self.toasts.clone())
-            .child(self.dialogs.clone())
+            .child(self.dialogs.clone());
+        if self.chrome {
+            gpui_kit::component::window_border()
+                .child(body)
+                .into_any_element()
+        } else {
+            body.into_any_element()
+        }
     }
 }
 
@@ -128,7 +168,12 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_theme::apply(resolve(&theme), cx);
-            let options = dbplus_app::windows::WindowKind::Main.options(Some("Dialog demo"), cx);
+            let kind = if std::env::var("DEMO").is_ok_and(|d| d.starts_with("titlebar")) {
+                dbplus_app::windows::WindowKind::Workspace
+            } else {
+                dbplus_app::windows::WindowKind::Main
+            };
+            let options = kind.options(Some("Shell demo"), cx);
             gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(window, cx)))
                 .detach_and_log_err(cx);
             cx.activate(true);

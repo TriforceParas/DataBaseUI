@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod backend;
+pub mod chrome;
 pub mod dialogs;
 pub mod logging;
 pub mod services;

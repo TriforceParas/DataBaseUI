@@ -3,7 +3,6 @@
 //! Every window mounts one [`DialogHost`] as the last child of its root, then any code with
 //! access to that window can `await` [`alert`], [`confirm`] or [`typed_confirm`].
 
-use std::collections::HashMap;
 use std::future::Future;
 use std::time::Instant;
 
@@ -28,12 +27,6 @@ fn entrance(elapsed: f32) -> (f32, f32) {
     )
 }
 
-/// Which host belongs to which window.
-#[derive(Default)]
-struct Hosts(HashMap<WindowId, WeakEntity<DialogHost>>);
-
-impl Global for Hosts {}
-
 pub struct DialogHost {
     queue: DialogQueue,
     /// What had focus before the first dialog opened; restored when the queue empties.
@@ -52,19 +45,9 @@ pub struct DialogHost {
 impl DialogHost {
     /// Creates the host for `window` and registers it so the free functions can find it.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let window_id = window.window_handle().window_id();
-        let weak = cx.entity().downgrade();
-        if !cx.has_global::<Hosts>() {
-            cx.set_global(Hosts::default());
-        }
-        cx.global_mut::<Hosts>().0.insert(window_id, weak);
+        crate::ui::per_window::register::<Self>(window, cx);
         // A closed window cancels whatever was still waiting on it.
-        let release = cx.on_release(move |host, cx| {
-            host.queue.cancel_all();
-            if cx.has_global::<Hosts>() {
-                cx.global_mut::<Hosts>().0.remove(&window_id);
-            }
-        });
+        let release = cx.on_release(|host, _| host.queue.cancel_all());
         Self {
             queue: DialogQueue::default(),
             restore_focus: None,
@@ -483,8 +466,7 @@ fn focus_ring(focused: bool, accent: Color, content: impl IntoElement) -> impl I
 }
 
 fn host_for(window: &Window, cx: &App) -> Option<Entity<DialogHost>> {
-    let id = window.window_handle().window_id();
-    cx.try_global::<Hosts>()?.0.get(&id)?.upgrade()
+    crate::ui::per_window::lookup::<DialogHost>(window, cx)
 }
 
 fn enqueue(

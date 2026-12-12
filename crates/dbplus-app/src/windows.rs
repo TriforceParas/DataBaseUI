@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     px, size, App, Bounds, SharedString, TitlebarOptions, WindowBackgroundAppearance, WindowBounds,
-    WindowKind as GpuiWindowKind, WindowOptions,
+    WindowDecorations, WindowKind as GpuiWindowKind, WindowOptions,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +106,8 @@ impl WindowKind {
                 title: Some(title),
                 ..Default::default()
             }),
+            // No native frame: the workspace draws its own title bar, the processing card is a card.
+            window_decorations: (!spec.native_title_bar).then_some(WindowDecorations::Client),
             window_min_size: spec.min.map(|(w, h)| size(px(w), px(h))),
             is_resizable: spec.resizable,
             kind: if spec.always_on_top {

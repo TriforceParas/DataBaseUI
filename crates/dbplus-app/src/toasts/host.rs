@@ -1,7 +1,6 @@
 //! The on-screen part of the toasts (port of `Toast.tsx`): a column of cards centred at the top
 //! of the window, 16 px down, below dialogs.
 
-use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::component::{h_flex, v_flex};
@@ -16,11 +15,6 @@ use crate::ui::{icon, r};
 
 /// Rough height of a one-line toast, used for the slide-in offset (CSS slides by its own height).
 const SLIDE_DISTANCE: f32 = 70.0;
-
-#[derive(Default)]
-struct Hosts(HashMap<WindowId, WeakEntity<ToastHost>>);
-
-impl Global for Hosts {}
 
 fn accent(kind: ToastKind) -> Color {
     match kind {
@@ -59,18 +53,7 @@ pub struct ToastHost {
 
 impl ToastHost {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let window_id = window.window_handle().window_id();
-        let weak = cx.entity().downgrade();
-        if !cx.has_global::<Hosts>() {
-            cx.set_global(Hosts::default());
-        }
-        cx.global_mut::<Hosts>().0.insert(window_id, weak);
-        cx.on_release(move |_, cx| {
-            if cx.has_global::<Hosts>() {
-                cx.global_mut::<Hosts>().0.remove(&window_id);
-            }
-        })
-        .detach();
+        crate::ui::per_window::register::<Self>(window, cx);
         Self {
             queue: ToastQueue::default(),
         }
@@ -242,8 +225,7 @@ impl Render for ToastHost {
 }
 
 fn host_for(window: &Window, cx: &App) -> Option<Entity<ToastHost>> {
-    let id = window.window_handle().window_id();
-    cx.try_global::<Hosts>()?.0.get(&id)?.upgrade()
+    crate::ui::per_window::lookup::<ToastHost>(window, cx)
 }
 
 /// Shows a toast in `window`. Returns its id, or `None` if the window has no [`ToastHost`].

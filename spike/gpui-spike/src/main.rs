@@ -1,0 +1,315 @@
+//! Phase 0 spike: can GPUI + gpui-component carry DB+ at 1:1 parity?
+//!
+//! Tabs: (1) 200k x 20 data grid with pending-change tints, (2) SQL editor,
+//! (3) widgets + tokio bridge. A live FPS readout sits in the header.
+
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Editor, EditorState},
+    notification::Notification,
+    table::{Column, DataTable, TableDelegate, TableState},
+    v_flex, ActiveTheme as _, WindowExt as _,
+};
+use gpui_kit::*;
+
+actions!(spike, [RunStatement]);
+
+// ---------------------------------------------------------------- data grid
+
+const ROWS: usize = 200_000;
+const COLS: usize = 20;
+
+struct Grid {
+    /// (row, col) cells shown with the "pending update" tint, as DB+ does.
+    pending: HashSet<(usize, usize)>,
+}
+
+impl Grid {
+    fn text(row: usize, col: usize) -> Option<String> {
+        // Every 7th cell in column 3 is NULL so we can test the italic-muted style.
+        if col == 3 && row % 7 == 0 {
+            return None;
+        }
+        Some(match col {
+            0 => row.to_string(),
+            1 => format!("customer_{:06}", row % 9_973),
+            _ => format!("r{row}c{col} lorem ipsum dolor"),
+        })
+    }
+}
+
+impl TableDelegate for Grid {
+    fn columns_count(&self, _: &App) -> usize {
+        COLS
+    }
+    fn rows_count(&self, _: &App) -> usize {
+        ROWS
+    }
+    fn column(&self, col: usize, _: &App) -> Column {
+        Column::new(format!("c{col}"), format!("column_{col}")).width(px(if col == 0 { 90. } else { 170. }))
+    }
+    fn render_td(
+        &mut self,
+        row: usize,
+        col: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let tint = self.pending.contains(&(row, col));
+        let cell = div().size_full().px_3().py_1().text_sm().overflow_hidden().whitespace_nowrap();
+        let cell = if tint {
+            // rgba(255, 230, 0, 0.2): the React grid's pending-update colour.
+            cell.bg(rgba(0xffe60033))
+        } else {
+            cell
+        };
+        match Self::text(row, col) {
+            Some(text) => cell.child(text),
+            None => cell.italic().text_color(cx.theme().muted_foreground).child("NULL"),
+        }
+    }
+}
+
+// ------------------------------------------------------------------- editor
+
+const SQL_SAMPLE: &str = "-- DB+ editor spike\nSELECT id, name, email\nFROM users\nWHERE created_at > '2026-01-01'\nORDER BY id DESC\nLIMIT 100;\n\nUPDATE orders SET status = 'shipped' WHERE id = 42;\n\nSELECT COUNT(*) FROM orders;\n";
+
+fn big_sql(lines: usize) -> String {
+    let mut s = String::with_capacity(lines * 48);
+    for i in 0..lines {
+        s.push_str(&format!("SELECT {i}, 'row {i}' AS label FROM t{} WHERE x = {i};\n", i % 50));
+    }
+    s
+}
+
+// ------------------------------------------------------------------ the app
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Grid,
+    Editor,
+    Widgets,
+}
+
+struct Spike {
+    tab: Tab,
+    table: Entity<TableState<Grid>>,
+    editor: Entity<EditorState>,
+    focus: FocusHandle,
+    // FPS bookkeeping
+    frames: u32,
+    window_start: Instant,
+    fps: f32,
+    bridge_result: SharedString,
+    scroll_row: usize,
+    runtime: std::sync::Arc<tokio::runtime::Runtime>,
+}
+
+impl Spike {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut pending = HashSet::new();
+        for r in (0..ROWS).step_by(997) {
+            pending.insert((r, 2));
+        }
+        let table = cx.new(|cx| {
+            TableState::new(Grid { pending }, window, cx)
+                .cell_selectable(true)
+                .col_resizable(true)
+                .sortable(true)
+        });
+        let editor = cx.new(|cx| EditorState::new(window, cx).language("sql").default_value(SQL_SAMPLE));
+        let runtime = std::sync::Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("tokio runtime"),
+        );
+        Self {
+            tab: Tab::Grid,
+            table,
+            editor,
+            focus: cx.focus_handle(),
+            frames: 0,
+            window_start: Instant::now(),
+            fps: 0.0,
+            bridge_result: "not run yet".into(),
+            scroll_row: 0,
+            runtime,
+        }
+    }
+
+    fn tick_fps(&mut self) {
+        self.frames += 1;
+        let elapsed = self.window_start.elapsed();
+        if elapsed >= Duration::from_secs(1) {
+            self.fps = self.frames as f32 / elapsed.as_secs_f32();
+            eprintln!("[spike] tab={} fps={:.1}", match self.tab { Tab::Grid => "grid", Tab::Editor => "editor", Tab::Widgets => "widgets" }, self.fps);
+            self.frames = 0;
+            self.window_start = Instant::now();
+        }
+    }
+
+    fn tab_button(&self, id: &'static str, label: &'static str, tab: Tab, cx: &mut Context<Self>) -> Button {
+        let b = Button::new(id).label(label).on_click(cx.listener(move |this, _, _, cx| {
+            this.tab = tab;
+            cx.notify();
+        }));
+        if self.tab == tab { b.primary() } else { b }
+    }
+
+    /// S-04: run a real sqlx query on the tokio runtime and show the result in the UI.
+    fn run_bridge(&mut self, cx: &mut Context<Self>) {
+        self.bridge_result = "running…".into();
+        cx.notify();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.runtime.spawn(async move {
+            let started = Instant::now();
+            let result = async {
+                use sqlx::Connection;
+                let mut conn = sqlx::SqliteConnection::connect("sqlite::memory:").await?;
+                let n: i64 = sqlx::query_scalar(
+                    "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < 1000000) SELECT count(*) FROM c",
+                )
+                .fetch_one(&mut conn)
+                .await?;
+                Ok::<_, sqlx::Error>(n)
+            }
+            .await;
+            let _ = tx.send(match result {
+                Ok(n) => format!("sqlx on tokio: counted {n} rows in {:?}", started.elapsed()),
+                Err(e) => format!("error: {e}"),
+            });
+        });
+        cx.spawn(async move |this, cx| {
+            let text = rx.await.unwrap_or_else(|_| "bridge dropped".into());
+            this.update(cx, |this, cx| {
+                this.bridge_result = text.into();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+impl Render for Spike {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tick_fps();
+        // Keep frames coming so the FPS number reflects sustained rendering, not idle.
+        window.request_animation_frame();
+        if self.tab == Tab::Grid && std::env::var_os("SPIKE_AUTOSCROLL").is_some() {
+            self.scroll_row = (self.scroll_row + 37) % ROWS;
+            let row = self.scroll_row;
+            self.table.update(cx, |t, cx| t.scroll_to_row(row, cx));
+        }
+
+        let body: AnyElement = match self.tab {
+            Tab::Grid => div()
+                .size_full()
+                .child(DataTable::new(&self.table).stripe(false))
+                .into_any_element(),
+            Tab::Editor => v_flex()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(Editor::new(&self.editor).h_full()))
+                .child(
+                    h_flex().gap_2().p_2().child(
+                        Button::new("big").label("Load 50,000 lines").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                let started = Instant::now();
+                                let text = big_sql(50_000);
+                                this.editor.update(cx, |e, cx| e.set_value(text, window, cx));
+                                window.push_notification(
+                                    Notification::info(format!("set_value took {:?}", started.elapsed())),
+                                    cx,
+                                );
+                            },
+                        )),
+                    ),
+                )
+                .into_any_element(),
+            Tab::Widgets => v_flex()
+                .p_4()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(Button::new("dlg").label("Dialog").on_click(cx.listener(|_, _, window, cx| {
+                            window.open_dialog(cx, |dialog, _, _| {
+                                dialog.title("Delete connection?").child("“Production” will be removed from DB+.")
+                            });
+                        })))
+                        .child(Button::new("note").label("Notification").on_click(cx.listener(|_, _, window, cx| {
+                            window.push_notification(Notification::success("Export saved"), cx);
+                        })))
+                        .child(Button::new("pick").label("File picker").on_click(cx.listener(|_, _, window, cx| {
+                            let paths = cx.prompt_for_paths(PathPromptOptions {
+                                files: true,
+                                directories: true,
+                                multiple: false,
+                                prompt: None,
+                            });
+                            let _ = window;
+                            cx.spawn(async move |this, cx| {
+                                let picked = paths.await;
+                                this.update(cx, |this, cx| {
+                                    this.bridge_result = format!("picked: {picked:?}").into();
+                                    cx.notify();
+                                })
+                                .ok();
+                            })
+                            .detach();
+                        })))
+                        .child(Button::new("copy").label("Copy to clipboard").on_click(cx.listener(|_, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string("a\tb\nc\td".to_string()));
+                        })))
+                        .child(Button::new("bridge").primary().label("Run sqlx via tokio").on_click(
+                            cx.listener(|this, _, _, cx| this.run_bridge(cx)),
+                        )),
+                )
+                .child(div().text_sm().child(self.bridge_result.clone()))
+                .into_any_element(),
+        };
+
+        v_flex()
+            .id("spike-root")
+            .key_context("SpikeRoot")
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|_, _: &RunStatement, window, cx| {
+                window.push_notification(Notification::info("Ctrl+Enter: run statement"), cx);
+            }))
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .p_2()
+                    .items_center()
+                    .child(self.tab_button("t1", "Grid 200k×20", Tab::Grid, cx))
+                    .child(self.tab_button("t2", "Editor", Tab::Editor, cx))
+                    .child(self.tab_button("t3", "Widgets", Tab::Widgets, cx))
+                    .child(div().flex_1())
+                    .child(div().text_sm().child(format!("{:.0} fps", self.fps))),
+            )
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+fn main() {
+    gpui_kit::application().run(|cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([KeyBinding::new("ctrl-enter", RunStatement, Some("SpikeRoot"))]);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Spike::new(window, cx)))
+            .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}

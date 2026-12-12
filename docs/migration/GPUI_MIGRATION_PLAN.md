@@ -232,3 +232,9 @@ Known costs, accepted:
 5. `use gpui_kit::*` shadows `#[test]`; import explicitly in test modules.
 
 Spike rows stay "In progress" only where a human visual check or another OS is outstanding. Phase 1 starts now.
+
+### Findings from Phase 1 (existing behaviour, not yet changed)
+
+- **Two statement splitters disagree.** `utils::split_sql_statements` (execution, read-only policy) ignores Postgres `$$ … $$` bodies, so a function definition containing `;` is split mid-body when it reaches `execute_query`. The editor-side splitter handles it. Decide whether to switch the execution path to `services::sql_split` (fixes that, but changes what is policy-checked and executed).
+- **FK-bypass retry could silently not apply.** The React retry issues `SET FOREIGN_KEY_CHECKS=0` and the statements as separate pool calls. Fixed in core by using one connection.
+- **ALTER TABLE SQL from React used unescaped identifiers.** The core version escapes them.

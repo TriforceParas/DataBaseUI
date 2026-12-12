@@ -153,8 +153,11 @@ pub async fn cached_postgres_types<'c>(
     cache.get(table)
 }
 
+/// Most grid changes applied (or retried) in one batch.
+pub const MAX_BATCH_CHANGES: usize = 1_000;
+
 pub fn validate_batch(changes: &[BatchChange]) -> Result<(), String> {
-    if changes.is_empty() || changes.len() > 1_000 {
+    if changes.is_empty() || changes.len() > MAX_BATCH_CHANGES {
         return Err("A batch must contain between 1 and 1000 changes".to_string());
     }
     Ok(())
@@ -687,6 +690,76 @@ pub async fn apply_batch_changes(
     }
 }
 
+/// Result of one statement in [`retry_without_fk_checks`].
+#[derive(Debug, serde::Serialize)]
+pub struct RetryOutcome {
+    pub sql: String,
+    pub rows_affected: Option<u64>,
+    pub error: Option<String>,
+}
+
+/// Each retry statement must be exactly one statement, so a retry cannot smuggle in more SQL.
+pub fn validate_retry_statements(statements: &[String]) -> Result<(), String> {
+    use crate::services::sql_split::{split_statements, SplitOptions};
+    if statements.is_empty() {
+        return Err("There is nothing to retry".to_string());
+    }
+    if statements.len() > MAX_BATCH_CHANGES {
+        return Err(format!(
+            "Retry is limited to {MAX_BATCH_CHANGES} statements"
+        ));
+    }
+    for sql in statements {
+        if split_statements(sql, SplitOptions::for_engine("mysql")).len() != 1 {
+            return Err("Each retried change must be a single SQL statement".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Re-runs failed changes with `FOREIGN_KEY_CHECKS=0` on **one** MySQL connection and restores the
+/// setting afterwards, even when a statement fails. (Running the `SET` and the statements as separate
+/// pool calls would let them land on different connections, where the `SET` has no effect.)
+pub async fn retry_without_fk_checks(
+    state: &AppState,
+    connection_string: String,
+    statements: Vec<String>,
+) -> Result<Vec<RetryOutcome>, String> {
+    validate_retry_statements(&statements)?;
+    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let PoolWrapper::Mysql(database) = &pool else {
+        return Err("Foreign key bypass is only supported for MySQL databases.".to_string());
+    };
+    let mut connection = database.acquire().await.map_err(|e| e.to_string())?;
+    sqlx::query("SET FOREIGN_KEY_CHECKS=0")
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut outcomes = Vec::with_capacity(statements.len());
+    for sql in statements {
+        let result = sqlx::query(&sql).execute(&mut *connection).await;
+        outcomes.push(match result {
+            Ok(done) => RetryOutcome {
+                sql,
+                rows_affected: Some(done.rows_affected()),
+                error: None,
+            },
+            Err(error) => RetryOutcome {
+                sql,
+                rows_affected: None,
+                error: Some(error.to_string()),
+            },
+        });
+    }
+
+    sqlx::query("SET FOREIGN_KEY_CHECKS=1")
+        .execute(&mut *connection)
+        .await
+        .map_err(|e| format!("Changes ran, but foreign key checks could not be re-enabled: {e}"))?;
+    Ok(outcomes)
+}
+
 pub async fn get_postgres_column_types(
     pool: &sqlx::PgPool,
     table_name: &str,
@@ -736,4 +809,22 @@ pub fn get_postgres_cast(
         }
     }
     String::new()
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::validate_retry_statements;
+
+    #[test]
+    fn retry_accepts_single_statements_only() {
+        assert!(validate_retry_statements(&["DELETE FROM a WHERE id = 1".into()]).is_ok());
+        assert!(validate_retry_statements(&["DELETE FROM a; DROP TABLE b".into()]).is_err());
+        assert!(validate_retry_statements(&[]).is_err());
+        assert!(validate_retry_statements(&["-- only a comment".into()]).is_err());
+    }
+
+    #[test]
+    fn semicolons_inside_literals_do_not_count() {
+        assert!(validate_retry_statements(&["UPDATE a SET n = 'x;y'".into()]).is_ok());
+    }
 }

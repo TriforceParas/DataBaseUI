@@ -113,10 +113,7 @@ pub fn run() {
             // Failing closed avoids starting a partially initialized application
             // where state-backed commands could panic or behave unpredictably.
             let handle = app.handle().clone();
-            let app_data_dir = handle
-                .path()
-                .app_data_dir()
-                .map_err(std::io::Error::other)?;
+            let app_data_dir = dbplus_core::paths::app_data_dir().map_err(std::io::Error::other)?;
             let pool = tauri::async_runtime::block_on(db::init_db(&app_data_dir))
                 .map_err(std::io::Error::other)?;
             handle.manage(AppState::new(pool));

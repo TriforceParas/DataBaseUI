@@ -28,3 +28,4 @@ uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 base64 = "0.22"
 urlencoding = "2"
+dirs = "6"

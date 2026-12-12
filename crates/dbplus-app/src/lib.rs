@@ -1,4 +1,9 @@
 //! DB+ SQL Manager, GPUI front end. Everything below the UI lives in `dbplus-core`.
 
+pub mod app;
 pub mod backend;
+pub mod logging;
+pub mod services;
+pub mod startup;
 pub mod theme;
+pub mod windows;

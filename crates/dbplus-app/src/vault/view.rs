@@ -51,6 +51,8 @@ pub struct VaultWindow {
     lines: Vec<(Slot, Entity<InputState>)>,
     areas: Vec<(Slot, Entity<TextareaState>)>,
     scroll: ScrollHandle,
+    /// Counts reads so a slow, older read never overwrites a newer one.
+    reads: u64,
 }
 
 impl VaultWindow {
@@ -116,6 +118,7 @@ impl VaultWindow {
             lines,
             areas,
             scroll: ScrollHandle::new(),
+            reads: 0,
         };
         vault.refresh(window, cx);
         vault
@@ -181,9 +184,14 @@ impl VaultWindow {
         let keys = backend.call(|s| async move { dbplus_core::ops::ssh::list_ssh_keys(&s).await });
         let tls =
             backend.call(|s| async move { dbplus_core::ops::tls::list_tls_certificates(&s).await });
+        self.reads += 1;
+        let read = self.reads;
         cx.spawn_in(window, async move |this, cx| {
             let (credentials, keys, tls) = (credentials.await, keys.await, tls.await);
             let _ = this.update(cx, |this, cx| {
+                if this.reads != read {
+                    return;
+                }
                 match (credentials, keys, tls) {
                     (Ok(c), Ok(k), Ok(t)) => {
                         this.credentials = c;

@@ -65,6 +65,8 @@ pub struct WelcomeScreen {
     row_menus: HashMap<i64, Entity<MenuButton>>,
     header_menu: Entity<MenuButton>,
     scroll: ScrollHandle,
+    /// Counts reads so a slow, older read never overwrites a newer one.
+    reads: u64,
 }
 
 /// Look of a "more" (⋮ / …) icon button.
@@ -158,6 +160,7 @@ impl WelcomeScreen {
             row_menus: HashMap::new(),
             header_menu,
             scroll: ScrollHandle::new(),
+            reads: 0,
         };
         screen.rebuild_header_menu(cx);
         screen.reload(window, cx);
@@ -171,11 +174,18 @@ impl WelcomeScreen {
         let task = backend.call(|state| async move {
             dbplus_core::ops::connection::list_connections(&state).await
         });
+        self.reads += 1;
+        let read = self.reads;
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(connections) => this.set_connections(connections, cx),
-                Err(error) => log::error!("Could not list connections: {error}"),
+            let _ = this.update(cx, |this, cx| {
+                if this.reads != read {
+                    return;
+                }
+                match result {
+                    Ok(connections) => this.set_connections(connections, cx),
+                    Err(error) => log::error!("Could not list connections: {error}"),
+                }
             });
         })
         .detach();

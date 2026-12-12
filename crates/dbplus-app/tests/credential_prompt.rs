@@ -33,7 +33,12 @@ fn setup(
 ) {
     sqlx::any::install_default_drivers();
     cx.executor().allow_parking();
-    let dir = std::env::temp_dir().join(format!("dbplus-prompt-test-{}", std::process::id()));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "dbplus-prompt-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
     let booted = boot(&dir).expect("boot");
     let state = booted.backend.state().clone();
     // A Postgres profile on a closed local port: verification fails fast.

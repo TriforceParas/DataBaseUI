@@ -117,6 +117,8 @@ pub struct ConnectionEditor {
     test_success: Option<bool>,
     saving: bool,
     scroll: ScrollHandle,
+    /// Counts vault reads so a slow, older read never overwrites a newer one.
+    vault_reads: u64,
 }
 
 impl ConnectionEditor {
@@ -232,6 +234,7 @@ impl ConnectionEditor {
             test_success: None,
             saving: false,
             scroll: ScrollHandle::new(),
+            vault_reads: 0,
         };
         editor.bind_inputs(window, cx);
         editor.after_bulk_change(window, cx);
@@ -493,9 +496,12 @@ impl ConnectionEditor {
         let keys = backend.call(|s| async move { dbplus_core::ops::ssh::list_ssh_keys(&s).await });
         let certs =
             backend.call(|s| async move { dbplus_core::ops::tls::list_tls_certificates(&s).await });
+        self.vault_reads += 1;
+        let read = self.vault_reads;
         cx.spawn_in(window, async move |this, cx| {
             let (credentials, keys, certs) = (credentials.await, keys.await, certs.await);
             let _ = this.update_in(cx, |this, window, cx| match (credentials, keys, certs) {
+                _ if this.vault_reads != read => {}
                 (Ok(c), Ok(k), Ok(t)) => {
                     this.credentials = c;
                     this.ssh_keys = k;

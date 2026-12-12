@@ -1,0 +1,8 @@
+//! DB+ core: everything below the UI. Shared by the Tauri app (until it is removed) and the GPUI app.
+
+pub mod catalog;
+pub mod db;
+pub mod filter;
+pub mod models;
+pub mod services;
+pub mod utils;

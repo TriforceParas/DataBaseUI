@@ -44,16 +44,27 @@ jobs:
             - name: Cache Rust build artifacts
               uses: Swatinem/rust-cache@v2
               with:
-                  workspaces: src-tauri
+                  workspaces: |
+                      src-tauri
+                      crates/dbplus-core
             - name: Create placeholder frontend dist
               # tauri::generate_context!() requires frontendDist (../dist) to exist at compile time.
               run: mkdir -p dist
             - name: Check formatting
               working-directory: src-tauri
               run: cargo fmt --check
+            - name: Check formatting (core)
+              working-directory: crates/dbplus-core
+              run: cargo fmt --check
             - name: Run tests
               working-directory: src-tauri
               run: cargo test --locked
+            - name: Run tests (core)
+              working-directory: crates/dbplus-core
+              run: cargo test --locked
             - name: Deny Clippy warnings
               working-directory: src-tauri
+              run: cargo clippy --locked --all-targets -- -D warnings
+            - name: Deny Clippy warnings (core)
+              working-directory: crates/dbplus-core
               run: cargo clippy --locked --all-targets -- -D warnings

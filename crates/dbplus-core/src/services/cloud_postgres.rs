@@ -5,7 +5,7 @@
 
 /// Which Supabase endpoint a host/port pair points at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SupabaseEndpoint {
+pub enum SupabaseEndpoint {
     /// `db.<project-ref>.supabase.co:5432` — IPv6-only unless the IPv4 add-on is enabled.
     Direct,
     /// `<region>.pooler.supabase.com:5432` — Supavisor session mode; behaves like a normal server.
@@ -18,7 +18,7 @@ fn normalized(host: &str) -> String {
     host.trim().trim_end_matches('.').to_ascii_lowercase()
 }
 
-pub(crate) fn supabase_endpoint(host: &str, port: i32) -> Option<SupabaseEndpoint> {
+pub fn supabase_endpoint(host: &str, port: i32) -> Option<SupabaseEndpoint> {
     let host = normalized(host);
     if host.ends_with(".pooler.supabase.com") {
         Some(if port == 6543 {
@@ -36,7 +36,7 @@ pub(crate) fn supabase_endpoint(host: &str, port: i32) -> Option<SupabaseEndpoin
 /// True when the endpoint hands each transaction to a different server connection
 /// (PgBouncer/Supavisor transaction mode). Prepared-statement caches and session `SET`s are not
 /// kept between transactions there.
-pub(crate) fn is_transaction_pooler(host: &str, port: i32) -> bool {
+pub fn is_transaction_pooler(host: &str, port: i32) -> bool {
     let host = normalized(host);
     supabase_endpoint(&host, port) == Some(SupabaseEndpoint::TransactionPooler)
         || (host.ends_with(".neon.tech")
@@ -46,10 +46,10 @@ pub(crate) fn is_transaction_pooler(host: &str, port: i32) -> bool {
                 .is_some_and(|label| label.ends_with("-pooler")))
 }
 
-pub(crate) const TRANSACTION_POOLER_READ_ONLY_ERROR: &str = "Read-only profiles cannot use a transaction-mode pooler (Supabase port 6543 or a Neon -pooler host): the database's read-only session setting is not kept between transactions there. Use the session pooler (Supabase port 5432) or a direct connection.";
+pub const TRANSACTION_POOLER_READ_ONLY_ERROR: &str = "Read-only profiles cannot use a transaction-mode pooler (Supabase port 6543 or a Neon -pooler host): the database's read-only session setting is not kept between transactions there. Use the session pooler (Supabase port 5432) or a direct connection.";
 
 /// Guidance shown in diagnostics for a Supabase endpoint before connecting.
-pub(crate) fn supabase_guidance(endpoint: SupabaseEndpoint) -> &'static str {
+pub fn supabase_guidance(endpoint: SupabaseEndpoint) -> &'static str {
     match endpoint {
         SupabaseEndpoint::Direct => "Direct connection. Supabase serves these over IPv6 only unless the project has the IPv4 add-on; if your network has no IPv6, use the Session pooler host instead.",
         SupabaseEndpoint::SessionPooler => "Session pooler (IPv4). Use the username postgres.<project-ref> shown in Supabase's connection settings.",
@@ -59,7 +59,7 @@ pub(crate) fn supabase_guidance(endpoint: SupabaseEndpoint) -> &'static str {
 
 /// A specific recovery hint for a failed Supabase connection, chosen from the driver error text.
 /// Only the returned fixed string is shown; the error itself stays private.
-pub(crate) fn supabase_failure_hint(endpoint: SupabaseEndpoint, error: &str) -> &'static str {
+pub fn supabase_failure_hint(endpoint: SupabaseEndpoint, error: &str) -> &'static str {
     let error = error.to_ascii_lowercase();
     if error.contains("unknownissuer")
         || error.contains("unknown issuer")

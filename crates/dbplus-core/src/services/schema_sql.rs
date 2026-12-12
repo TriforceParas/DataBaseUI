@@ -12,7 +12,7 @@ pub struct ForeignKeyInput {
     pub on_update: String,
 }
 
-pub(crate) fn validate_type_name(type_name: &str) -> Result<(), String> {
+pub fn validate_type_name(type_name: &str) -> Result<(), String> {
     let value = type_name.trim();
     if value.is_empty()
         || value.len() > 128
@@ -26,7 +26,7 @@ pub(crate) fn validate_type_name(type_name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
+pub fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
     match action.trim().to_ascii_uppercase().as_str() {
         "NO ACTION" => Ok("NO ACTION"),
         "RESTRICT" => Ok("RESTRICT"),
@@ -37,7 +37,7 @@ pub(crate) fn normalize_referential_action(action: &str) -> Result<&'static str,
     }
 }
 
-pub(crate) fn format_default_value(default_value: &str) -> String {
+pub fn format_default_value(default_value: &str) -> String {
     let is_sql_keyword_or_function = matches!(
         default_value,
         "CURRENT_DATE"
@@ -61,7 +61,7 @@ pub(crate) fn format_default_value(default_value: &str) -> String {
     }
 }
 
-pub(crate) fn generate_create_table_sql(
+pub fn generate_create_table_sql(
     table_name: &str,
     columns: &[ColumnSchema],
     foreign_keys: &[ForeignKeyInput],

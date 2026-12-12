@@ -3,7 +3,7 @@
 
 use crate::utils::escape_identifier;
 
-pub(crate) fn truncate_table(engine: &str, table: &str) -> Option<String> {
+pub fn truncate_table(engine: &str, table: &str) -> Option<String> {
     let name = escape_identifier(table, engine);
     match engine {
         "mysql" | "postgres" => Some(format!("TRUNCATE TABLE {name}")),
@@ -13,7 +13,7 @@ pub(crate) fn truncate_table(engine: &str, table: &str) -> Option<String> {
     }
 }
 
-pub(crate) fn drop_table(engine: &str, table: &str) -> Option<String> {
+pub fn drop_table(engine: &str, table: &str) -> Option<String> {
     matches!(engine, "mysql" | "postgres" | "sqlite")
         .then(|| format!("DROP TABLE {}", escape_identifier(table, engine)))
 }
@@ -21,7 +21,7 @@ pub(crate) fn drop_table(engine: &str, table: &str) -> Option<String> {
 /// Statements that copy `source` to `target`. MySQL and Postgres copy the structure first so
 /// primary keys, indexes, defaults, and auto-increment columns survive (a plain
 /// `CREATE TABLE … AS SELECT` drops them); data is then copied when requested.
-pub(crate) fn duplicate_table(
+pub fn duplicate_table(
     engine: &str,
     source: &str,
     target: &str,
@@ -52,7 +52,7 @@ pub(crate) fn duplicate_table(
 }
 
 /// Copies one MySQL table, with its keys and data, into another database.
-pub(crate) fn mysql_copy_table_between_databases(
+pub fn mysql_copy_table_between_databases(
     source_db: &str,
     target_db: &str,
     table: &str,
@@ -73,12 +73,12 @@ pub(crate) fn mysql_copy_table_between_databases(
     ]
 }
 
-pub(crate) fn create_database(engine: &str, name: &str) -> Option<String> {
+pub fn create_database(engine: &str, name: &str) -> Option<String> {
     matches!(engine, "mysql" | "postgres")
         .then(|| format!("CREATE DATABASE {}", escape_identifier(name, engine)))
 }
 
-pub(crate) fn drop_database(engine: &str, name: &str) -> Option<String> {
+pub fn drop_database(engine: &str, name: &str) -> Option<String> {
     matches!(engine, "mysql" | "postgres")
         .then(|| format!("DROP DATABASE {}", escape_identifier(name, engine)))
 }

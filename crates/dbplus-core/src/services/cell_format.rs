@@ -9,10 +9,10 @@ use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use sqlx::{Row, TypeInfo, ValueRef};
 use std::fmt::Write;
 
-pub(crate) const NULL_TEXT: &str = "NULL";
+pub const NULL_TEXT: &str = "NULL";
 
 /// Display text for one cell of a result row.
-pub(crate) trait CellText {
+pub trait CellText {
     fn cell_text(&self, index: usize) -> String;
 }
 
@@ -36,7 +36,7 @@ fn readable_text(bytes: &[u8]) -> Option<&str> {
 }
 
 /// Text when readable, otherwise hex with the engine's literal prefix (e.g. `\x` or `0x`).
-pub(crate) fn text_or_hex(bytes: &[u8], hex_prefix: &str) -> String {
+pub fn text_or_hex(bytes: &[u8], hex_prefix: &str) -> String {
     match readable_text(bytes) {
         Some(text) => text.to_string(),
         None => format!("{hex_prefix}{}", hex(bytes)),
@@ -589,7 +589,7 @@ fn decode_pg(type_oid: u32, type_name: &str, bytes: &[u8]) -> Option<String> {
 
 /// Display text for a Postgres binary-format value. Enums, domains of text, extension types
 /// and anything unrecognised fall back to readable text, then to `\x`-prefixed hex.
-pub(crate) fn pg_value_text(type_oid: u32, type_name: &str, bytes: &[u8]) -> String {
+pub fn pg_value_text(type_oid: u32, type_name: &str, bytes: &[u8]) -> String {
     decode_pg(type_oid, type_name, bytes).unwrap_or_else(|| text_or_hex(bytes, "\\x"))
 }
 
@@ -720,12 +720,12 @@ fn days_after(year: i32, days: i64) -> Option<NaiveDate> {
 }
 
 /// `date`: days since 0001-01-01.
-pub(crate) fn mssql_date(days: u32) -> Option<NaiveDate> {
+pub fn mssql_date(days: u32) -> Option<NaiveDate> {
     days_after(1, days.into())
 }
 
 /// `time` / the time part of `datetime2`: increments of 10^-scale seconds since midnight.
-pub(crate) fn mssql_time(increments: u64, scale: u8) -> Option<NaiveTime> {
+pub fn mssql_time(increments: u64, scale: u8) -> Option<NaiveTime> {
     let nanos = increments.checked_mul(10u64.checked_pow(9u32.checked_sub(scale.into())?)?)?;
     NaiveTime::from_num_seconds_from_midnight_opt(
         u32::try_from(nanos / 1_000_000_000).ok()?,
@@ -734,18 +734,18 @@ pub(crate) fn mssql_time(increments: u64, scale: u8) -> Option<NaiveTime> {
 }
 
 /// Legacy `datetime`: days since 1900-01-01 plus 1/300-second ticks.
-pub(crate) fn mssql_datetime(days: i32, ticks: u32) -> Option<NaiveDateTime> {
+pub fn mssql_datetime(days: i32, ticks: u32) -> Option<NaiveDateTime> {
     let nanos = u64::from(ticks) * 1_000_000_000 / 300;
     Some(days_after(1900, days.into())?.and_hms_opt(0, 0, 0)? + Duration::nanoseconds(nanos as i64))
 }
 
 /// `smalldatetime`: days since 1900-01-01 plus minutes.
-pub(crate) fn mssql_smalldatetime(days: u16, minutes: u16) -> Option<NaiveDateTime> {
+pub fn mssql_smalldatetime(days: u16, minutes: u16) -> Option<NaiveDateTime> {
     Some(days_after(1900, days.into())?.and_hms_opt(0, 0, 0)? + Duration::minutes(minutes.into()))
 }
 
 /// `datetimeoffset`: a UTC instant shown in its original offset, e.g. `2026-01-01 10:00:00 +05:30`.
-pub(crate) fn mssql_datetimeoffset(utc: NaiveDateTime, offset_minutes: i16) -> String {
+pub fn mssql_datetimeoffset(utc: NaiveDateTime, offset_minutes: i16) -> String {
     let local = utc + Duration::minutes(offset_minutes.into());
     format!("{local} {}", utc_offset(i32::from(offset_minutes) * 60))
 }

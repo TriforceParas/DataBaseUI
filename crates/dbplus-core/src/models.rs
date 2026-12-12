@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use zeroize::Zeroizing;
 
 /// New Connection model - stores metadata only, credentials are in OS keyring
 #[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
@@ -113,4 +114,11 @@ pub struct SavedQuery {
     pub connection_id: i64,
     pub database_name: Option<String>,
     pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct TlsMaterial {
+    pub ca_certificate: Option<Zeroizing<String>>,
+    pub client_certificate: Option<Zeroizing<String>>,
+    pub client_key: Option<Zeroizing<String>>,
 }

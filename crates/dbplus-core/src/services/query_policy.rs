@@ -1,17 +1,17 @@
 use crate::models::QueryResult;
 use crate::utils::split_sql_statements;
 
-pub(crate) const MAX_QUERY_BYTES: usize = 5 * 1024 * 1024;
-pub(crate) const MAX_QUERY_STATEMENTS: usize = 100;
-pub(crate) const RELAXED_QUERY_TIMEOUT_SECONDS: u64 = 15 * 60;
-pub(crate) const RELAXED_QUERY_RESULT_ROWS: usize = 100_000;
-pub(crate) const RELAXED_QUERY_RESULT_BYTES: usize = 100 * 1024 * 1024;
-pub(crate) const QUERY_BUDGET_OVERRIDE_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
-pub(crate) const DESTRUCTIVE_QUERY_CONFIRMATION: &str = "EXECUTE DESTRUCTIVE QUERY";
-pub(crate) const PRODUCTION_QUERY_CONFIRMATION: &str = "RUN WRITE ON PRODUCTION";
+pub const MAX_QUERY_BYTES: usize = 5 * 1024 * 1024;
+pub const MAX_QUERY_STATEMENTS: usize = 100;
+pub const RELAXED_QUERY_TIMEOUT_SECONDS: u64 = 15 * 60;
+pub const RELAXED_QUERY_RESULT_ROWS: usize = 100_000;
+pub const RELAXED_QUERY_RESULT_BYTES: usize = 100 * 1024 * 1024;
+pub const QUERY_BUDGET_OVERRIDE_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
+pub const DESTRUCTIVE_QUERY_CONFIRMATION: &str = "EXECUTE DESTRUCTIVE QUERY";
+pub const PRODUCTION_QUERY_CONFIRMATION: &str = "RUN WRITE ON PRODUCTION";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QuerySafetyConfirmation {
+pub struct QuerySafetyConfirmation {
     pub phrase: &'static str,
     pub reason: String,
 }
@@ -25,7 +25,7 @@ fn result_size_bytes(result: &QueryResult) -> usize {
         .fold(0usize, usize::saturating_add)
 }
 
-pub(crate) fn account_query_result(
+pub fn account_query_result(
     result: &QueryResult,
     total_rows: &mut usize,
     total_bytes: &mut usize,
@@ -128,7 +128,7 @@ fn statement_words(statement: &str) -> Vec<String> {
 /// Conservative lexical gate for read-only sessions. Database-level read-only
 /// settings provide the second enforcement layer, including writes hidden in
 /// functions or engine-specific syntax.
-pub(crate) fn is_read_only_statement(statement: &str) -> bool {
+pub fn is_read_only_statement(statement: &str) -> bool {
     let words = statement_words(statement);
     let Some(first) = words.first().map(String::as_str) else {
         return false;
@@ -202,7 +202,7 @@ fn destructive_statement_reason(statement: &str) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn query_safety_confirmation(
+pub fn query_safety_confirmation(
     query: &str,
     mysql: bool,
     environment: &str,
@@ -229,7 +229,7 @@ pub(crate) fn query_safety_confirmation(
     None
 }
 
-pub(crate) fn is_read_only_query(query: &str, mysql: bool) -> bool {
+pub fn is_read_only_query(query: &str, mysql: bool) -> bool {
     split_sql_statements(query, mysql)
         .iter()
         .filter(|statement| !statement.trim().is_empty())

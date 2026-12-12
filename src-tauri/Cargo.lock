@@ -87,6 +87,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "dbplus-core",
  "futures-util",
  "keyring",
  "log",
@@ -902,6 +903,28 @@ dependencies = [
  "darling_core 0.23.0",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "dbplus-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "keyring",
+ "log",
+ "oracle",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tiberius",
+ "tokio",
+ "tokio-util",
+ "urlencoding",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

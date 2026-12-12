@@ -2,18 +2,15 @@
 
 use sqlx::{migrate::MigrateDatabase, sqlite::SqlitePoolOptions, Pool, Sqlite};
 use std::fs;
-use tauri::{AppHandle, Manager, Runtime};
 
-pub async fn init_db<R: Runtime>(app: &AppHandle<R>) -> Result<Pool<Sqlite>, String> {
-    let app_data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-
+pub async fn init_db(app_data_dir: &std::path::Path) -> Result<Pool<Sqlite>, String> {
     if !app_data_dir.exists() {
-        fs::create_dir_all(&app_data_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&app_data_dir, fs::Permissions::from_mode(0o700))
+        fs::set_permissions(app_data_dir, fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("Failed to secure application data directory: {}", e))?;
     }
 

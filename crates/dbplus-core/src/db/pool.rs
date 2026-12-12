@@ -1,6 +1,6 @@
 //! `PoolWrapper`: one connection handle per database engine, plus the shared execute helpers.
 
-use crate::commands::tls::TlsMaterial;
+use crate::models::TlsMaterial;
 use sqlx::{
     mysql::{MySqlConnectOptions, MySqlPoolOptions},
     postgres::{PgConnectOptions, PgPoolOptions},

@@ -1,4 +1,4 @@
-use crate::commands::filter::{validate_filter_group, FilterCondition, FilterGroup, FilterNode};
+use crate::filter::{validate_filter_group, FilterCondition, FilterGroup, FilterNode};
 use crate::utils::escape_identifier;
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ pub struct SortState {
 
 /// Build a parameterized filter. Identifiers are quoted and values are always
 /// bound separately, so renderer input can never alter query structure.
-pub(crate) fn build_where_clause(
+pub fn build_where_clause(
     filters: &FilterGroup,
     db_type: &str,
 ) -> Result<(String, Vec<String>), String> {
@@ -155,7 +155,7 @@ pub(crate) fn build_where_clause(
     ))
 }
 
-pub(crate) fn build_order_by(sort: &Option<SortState>, db_type: &str) -> Result<String, String> {
+pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> Result<String, String> {
     let Some(sort) = sort else {
         return Ok(String::new());
     };
@@ -177,7 +177,7 @@ pub(crate) fn build_order_by(sort: &Option<SortState>, db_type: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::{build_order_by, build_where_clause, SortState};
-    use crate::commands::filter::{FilterCondition, FilterGroup, FilterNode};
+    use crate::filter::{FilterCondition, FilterGroup, FilterNode};
 
     #[test]
     fn filter_values_are_kept_out_of_query_structure() {

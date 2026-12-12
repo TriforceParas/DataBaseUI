@@ -8,12 +8,7 @@ use zeroize::Zeroizing;
 const TLS_SERVICE: &str = "com.dbplus.sqlclient.tls";
 const MAX_TLS_SECRET_BYTES: usize = 2 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default)]
-pub struct TlsMaterial {
-    pub ca_certificate: Option<Zeroizing<String>>,
-    pub client_certificate: Option<Zeroizing<String>>,
-    pub client_key: Option<Zeroizing<String>>,
-}
+pub use dbplus_core::models::TlsMaterial;
 
 fn entry(id: &str, kind: &str) -> Result<Entry, String> {
     Uuid::parse_str(id).map_err(|_| "Invalid TLS certificate ID".to_string())?;

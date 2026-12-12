@@ -37,11 +37,17 @@ pub struct NewSession {
     pub environment: String,
 }
 
-impl SessionManager {
-    pub fn new() -> Self {
+impl Default for SessionManager {
+    fn default() -> Self {
         Self {
             sessions: RwLock::new(HashMap::new()),
         }
+    }
+}
+
+impl SessionManager {
+    pub fn new() -> Self {
+        Self::default()
     }
 
     pub fn create_session(&self, config: NewSession) -> String {

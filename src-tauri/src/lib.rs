@@ -1,9 +1,7 @@
-mod catalog;
 mod commands;
-mod db;
-mod models;
-mod services;
-mod utils;
+
+// The data layer lives in `dbplus-core`; re-export so `crate::db::…` paths keep working.
+pub use dbplus_core::{catalog, db, models, services, utils};
 
 use db::AppState;
 use tauri::Manager;
@@ -115,7 +113,11 @@ pub fn run() {
             // Failing closed avoids starting a partially initialized application
             // where state-backed commands could panic or behave unpredictably.
             let handle = app.handle().clone();
-            let pool = tauri::async_runtime::block_on(db::init_db(&handle))
+            let app_data_dir = handle
+                .path()
+                .app_data_dir()
+                .map_err(std::io::Error::other)?;
+            let pool = tauri::async_runtime::block_on(db::init_db(&app_data_dir))
                 .map_err(std::io::Error::other)?;
             handle.manage(AppState::new(pool));
 

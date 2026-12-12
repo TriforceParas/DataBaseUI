@@ -3,6 +3,8 @@
 //! Tabs: (1) 200k x 20 data grid with pending-change tints, (2) SQL editor,
 //! (3) widgets + tokio bridge. A live FPS readout sits in the header.
 
+mod completion;
+mod completion_data;
 mod visuals;
 
 use std::collections::HashSet;
@@ -13,12 +15,14 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, EditorState},
     notification::Notification,
+    menu::PopupMenu,
+    select::{Select, SelectState},
     table::{Column, DataTable, TableDelegate, TableState},
-    v_flex, ActiveTheme as _, WindowExt as _,
+    v_flex, ActiveTheme as _, IndexPath, WindowExt as _,
 };
 use gpui_kit::*;
 
-actions!(spike, [RunStatement]);
+actions!(spike, [RunStatement, CopyCell, EditCell, RestoreRow]);
 
 // ---------------------------------------------------------------- data grid
 
@@ -54,6 +58,20 @@ impl TableDelegate for Grid {
     fn column(&self, col: usize, _: &App) -> Column {
         Column::new(format!("c{col}"), format!("column_{col}")).width(px(if col == 0 { 90. } else { 170. }))
     }
+    /// Right-click menu, as in `datagrid/ContextMenu.tsx`: Copy, Edit cell, Restore row.
+    fn context_menu(
+        &mut self,
+        _row: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        menu.menu("Copy", Box::new(CopyCell))
+            .menu("Edit cell", Box::new(EditCell))
+            .separator()
+            .menu("Restore row", Box::new(RestoreRow))
+    }
+
     fn render_td(
         &mut self,
         row: usize,
@@ -102,6 +120,7 @@ struct Spike {
     tab: Tab,
     table: Entity<TableState<Grid>>,
     editor: Entity<EditorState>,
+    engine: Entity<SelectState<Vec<String>>>,
     focus: FocusHandle,
     // FPS bookkeeping
     frames: u32,
@@ -124,7 +143,30 @@ impl Spike {
                 .col_resizable(true)
                 .sortable(true)
         });
-        let editor = cx.new(|cx| EditorState::new(window, cx).language("sql").default_value(SQL_SAMPLE));
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx).language("sql").default_value(SQL_SAMPLE);
+            let schema: std::collections::HashMap<&str, Vec<String>> = [
+                ("users", vec!["id", "name", "email", "created_at"]),
+                ("orders", vec!["id", "user_id", "status", "total"]),
+            ]
+            .into_iter()
+            .map(|(t, c)| (t, c.into_iter().map(String::from).collect()))
+            .collect();
+            state.lsp_mut().completion_provider = Some(std::rc::Rc::new(completion::SqlProvider {
+                dialect: completion::Dialect::Postgres,
+                tables: vec!["users".into(), "orders".into()],
+                columns: std::rc::Rc::new(move |t: &str| schema.get(t).cloned().unwrap_or_default()),
+            }));
+            state
+        });
+        let engine = cx.new(|cx| {
+            SelectState::new(
+                vec!["MySQL".to_string(), "PostgreSQL".into(), "SQLite".into(), "SQL Server".into(), "Oracle".into()],
+                Some(IndexPath::default()),
+                window,
+                cx,
+            )
+        });
         let runtime = std::sync::Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -136,6 +178,7 @@ impl Spike {
             tab: match std::env::var("SPIKE_TAB").as_deref() { Ok("visuals") => Tab::Visuals, Ok("editor") => Tab::Editor, Ok("widgets") => Tab::Widgets, _ => Tab::Grid },
             table,
             editor,
+            engine,
             focus: cx.focus_handle(),
             frames: 0,
             window_start: Instant::now(),
@@ -280,6 +323,7 @@ impl Render for Spike {
                             cx.listener(|this, _, _, cx| this.run_bridge(cx)),
                         )),
                 )
+                .child(div().w(px(220.)).child(Select::new(&self.engine).placeholder("Engine")))
                 .child(div().text_sm().child(self.bridge_result.clone()))
                 .into_any_element(),
         };
@@ -327,4 +371,23 @@ fn main() {
         }
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod highlight_tests {
+    use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
+    use gpui_kit::component::input::Rope;
+
+    /// ED-01: the bundled tree-sitter SQL grammar parses real SQL and colours it.
+    #[test]
+    fn sql_is_parsed_and_coloured() {
+        let text = "SELECT id, name FROM users WHERE id = 1; -- note\n";
+        let mut highlighter = SyntaxHighlighter::new("sql");
+        highlighter.update(None, &Rope::from(text), None);
+        assert!(highlighter.tree().is_some(), "SQL grammar must produce a syntax tree");
+        let theme = HighlightTheme::default_dark();
+        let styles = highlighter.styles(&(0..text.len()), &*theme);
+        let coloured = styles.iter().filter(|(_, s)| s.color.is_some()).count();
+        assert!(coloured >= 3, "expected keyword/number/comment colours, got {coloured} of {}", styles.len());
+    }
 }

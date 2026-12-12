@@ -3053,7 +3053,10 @@ dependencies = [
 name = "gpui-spike"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "gpui-kit",
+ "lsp-types",
+ "regex",
  "sqlx",
  "tokio",
 ]

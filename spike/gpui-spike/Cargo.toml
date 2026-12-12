@@ -11,3 +11,6 @@ publish = false
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+regex = "1"
+lsp-types = "=0.97.0"
+anyhow = "1"

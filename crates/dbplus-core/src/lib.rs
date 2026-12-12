@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod db;
+pub mod features;
 pub mod filter;
 pub mod models;
 pub mod ops;

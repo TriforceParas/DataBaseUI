@@ -1,0 +1,14 @@
+//! Pure product logic that used to live in the React renderer (`src/features`, `src/utils`).
+//! No UI toolkit, no I/O: everything here is unit tested.
+
+pub mod completion;
+pub mod completion_data;
+pub mod connection_url;
+pub mod data_export;
+pub mod defaults;
+pub mod engines;
+pub mod filter_model;
+pub mod relationship_colors;
+pub mod relative_time;
+pub mod row_identifier;
+pub mod sensitive;

@@ -156,3 +156,32 @@ async fn a_writable_production_connection_needs_its_name_typed(cx: &mut TestAppC
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn profiles_export_without_secrets_and_import_back(cx: &mut TestAppContext) {
+    let (welcome, cx, dir) = open(cx, "development", false);
+    let file = dir.join("profiles.json");
+
+    cx.update(|window, cx| welcome.update(cx, |w, cx| w.export_to(file.clone(), window, cx)));
+    wait_for(cx, &welcome, |w| w.notice().is_some());
+    assert!(welcome
+        .read_with(cx, |w, _| w.notice().map(str::to_string))
+        .unwrap()
+        .starts_with("Exported 1 sanitized connection profile(s)"));
+    let exported = std::fs::read_to_string(&file).expect("file written");
+    assert!(exported.contains("Orders"));
+    assert!(!exported.contains("credential_id\":\"") || exported.contains("credential_id\":null"));
+
+    // Import it again; decline re-linking in the dialog (Escape cancels).
+    cx.update(|window, cx| welcome.update(cx, |w, cx| w.import_from(file.clone(), window, cx)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    wait_for(cx, &welcome, |w| {
+        w.notice().is_some_and(|n| n.starts_with("Imported"))
+    });
+    let notice = welcome
+        .read_with(cx, |w, _| w.notice().map(str::to_string))
+        .unwrap();
+    assert!(notice.starts_with("Imported 1 profile(s)."), "{notice}");
+    let _ = std::fs::remove_dir_all(dir);
+}

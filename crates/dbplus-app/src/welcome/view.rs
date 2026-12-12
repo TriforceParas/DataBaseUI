@@ -44,8 +44,6 @@ pub enum WelcomeEvent {
         id: i64,
         name: String,
     },
-    ImportProfiles,
-    ExportProfiles,
     CheckForUpdates,
 }
 
@@ -276,6 +274,12 @@ impl WelcomeScreen {
 
     fn rebuild_header_menu(&mut self, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
+        let direct = |run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let this = this.clone();
+            action(move |window, cx| {
+                let _ = this.update(cx, |this, cx| run(this, window, cx));
+            })
+        };
         let emit = |event: fn() -> WelcomeEvent| {
             let this = this.clone();
             action(move |_, cx| {
@@ -284,13 +288,19 @@ impl WelcomeScreen {
         };
         let entries = vec![
             Entry::Item(
-                ItemSpec::new("Import profiles", emit(|| WelcomeEvent::ImportProfiles))
-                    .icon(AppIcon::RiUpload2Line),
+                ItemSpec::new(
+                    "Import profiles",
+                    direct(|this, window, cx| this.import_profiles(window, cx)),
+                )
+                .icon(AppIcon::RiUpload2Line),
             ),
             Entry::Item(
-                ItemSpec::new("Export profiles", emit(|| WelcomeEvent::ExportProfiles))
-                    .icon(AppIcon::RiDownload2Line)
-                    .disabled(self.connections.is_empty()),
+                ItemSpec::new(
+                    "Export profiles",
+                    direct(|this, window, cx| this.export_profiles(window, cx)),
+                )
+                .icon(AppIcon::RiDownload2Line)
+                .disabled(self.connections.is_empty()),
             ),
             Entry::Item(
                 ItemSpec::new("Credential vault", emit(|| WelcomeEvent::OpenVault))
@@ -333,6 +343,143 @@ impl WelcomeScreen {
 
     pub fn is_connecting(&self) -> bool {
         self.connecting
+    }
+
+    // ----- profiles -----
+
+    fn start_directory(&self, cx: &App) -> std::path::PathBuf {
+        let saved = cx.global::<Services>().prefs.default_export_path.clone();
+        if !saved.is_empty() {
+            return saved.into();
+        }
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| ".".into())
+    }
+
+    /// Asks where to save, then writes the sanitized profiles there.
+    pub fn export_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
+        self.notice = None;
+        let picked = cx.prompt_for_new_path(
+            &self.start_directory(cx),
+            Some("dbplus-connection-profiles.json"),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = picked.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.export_to(path, window, cx));
+        })
+        .detach();
+    }
+
+    /// Writes the sanitized connection profiles (no secrets, no vault IDs) to `path`.
+    pub fn export_to(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = cx.global::<Services>().backend.clone();
+        let count = self.connections.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend
+                .call(|state| async move {
+                    dbplus_core::ops::connection::export_connection_profiles(&state, None).await
+                })
+                .await
+                .and_then(|content| {
+                    std::fs::write(&path, content).map_err(|_| "Connection profile export failed.".to_string())
+                });
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.notice = Some(format!(
+                            "Exported {count} sanitized connection profile(s). No secrets or vault IDs were included."
+                        ));
+                    }
+                    Err(message) => this.error = Some(message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a profiles file, then imports it.
+    pub fn import_profiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
+        self.notice = None;
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.import_from(path, window, cx));
+        })
+        .detach();
+    }
+
+    /// Imports the profiles in `path`, after asking whether to re-link vault items by name.
+    pub fn import_from(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = cx.global::<Services>().backend.clone();
+        let relink = dialogs::confirm(
+            window,
+            cx,
+            DialogOptions::new(
+                "Re-link vault items?",
+                "Link imported profiles to local credentials, SSH keys, and TLS profiles whose display names match exactly. No secret material is imported.",
+            )
+            .confirm_label("Re-link matches")
+            .cancel_label("Import without linking"),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let content = std::fs::read_to_string(&path).map_err(|_| "Connection profile import failed.".to_string());
+            let relink = relink.await;
+            let result = match content {
+                Ok(content) => {
+                    backend
+                        .call(move |state| async move {
+                            dbplus_core::ops::connection::import_connection_profiles(&state, content, relink).await
+                        })
+                        .await
+                }
+                Err(message) => Err(message),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(result) => {
+                        this.notice = Some(format!(
+                            "Imported {} profile(s). {} profile(s) still need a local credential, TLS profile, or SSH key link.",
+                            result.imported, result.needs_secret_relink
+                        ));
+                        this.reload(window, cx);
+                    }
+                    Err(message) => this.error = Some(message),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     // ----- actions -----
@@ -666,9 +813,11 @@ impl Render for WelcomeScreen {
                                 .gap(r(10.0))
                                 .mt(r(26.0))
                                 .child(new_button)
-                                .child(secondary_button("Import profiles", cx, |_, _, cx| {
-                                    cx.emit(WelcomeEvent::ImportProfiles)
-                                })),
+                                .child(secondary_button(
+                                    "Import profiles",
+                                    cx,
+                                    |this, window, cx| this.import_profiles(window, cx),
+                                )),
                         ),
                 ),
             )

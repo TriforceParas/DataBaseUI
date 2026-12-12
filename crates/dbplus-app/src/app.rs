@@ -1,6 +1,6 @@
 //! Application bootstrap: startup, globals, keymap, the first window.
 
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme as _};
+use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::services::Services;
@@ -133,45 +133,5 @@ impl Render for MainPlaceholder {
 
 /// Fail-closed startup: the app store could not be opened, so only this window exists.
 fn open_startup_error(message: String, cx: &mut App) {
-    let options = WindowKind::Error.options(None, cx);
-    gpui_kit::open_window(options, cx, move |_, cx| {
-        cx.new(|_| StartupError { message })
-    })
-    .detach_and_log_err(cx);
-}
-
-struct StartupError {
-    message: String,
-}
-
-impl Render for StartupError {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        v_flex()
-            .size_full()
-            .p_5()
-            .gap_3()
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("DB+ could not start"),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(self.message.clone()),
-            )
-            .child(
-                h_flex().justify_end().child(
-                    gpui_kit::component::button::Button::new("quit")
-                        .label("Close")
-                        .on_click(|_, _, cx| cx.quit()),
-                ),
-            )
-    }
+    crate::aux_windows::open_error_window(cx, "DB+ could not start", message);
 }

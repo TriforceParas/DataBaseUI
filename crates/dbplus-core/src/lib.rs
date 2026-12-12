@@ -4,5 +4,6 @@ pub mod catalog;
 pub mod db;
 pub mod filter;
 pub mod models;
+pub mod ops;
 pub mod services;
 pub mod utils;

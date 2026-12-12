@@ -2,8 +2,22 @@ use crate::commands::connection::{
     connect_pool, connection_by_id, credentials_for_connection, validate_connection_config_fields,
 };
 use crate::db::{AppState, NewSession};
-use serde::Serialize;
+use dbplus_core::ops;
+pub use dbplus_core::ops::session::*;
 use tauri::{command, State, WebviewWindow};
+
+#[tauri::command]
+pub async fn close_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    ops::session::close_session(&state, session_id).await
+}
+
+#[tauri::command]
+pub async fn check_session_health(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<SessionHealth, String> {
+    ops::session::check_session_health(&state, session_id).await
+}
 
 #[command]
 pub async fn create_session(
@@ -55,69 +69,4 @@ pub async fn create_session(
         query_result_limit_bytes: connection.query_result_limit_bytes as usize,
         environment: connection.environment,
     }))
-}
-
-#[command]
-pub async fn close_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
-    if !session_id.starts_with("session:") {
-        return Err("Invalid session handle".to_string());
-    }
-    state.sessions.remove_session(&session_id);
-    Ok(())
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct SessionHealth {
-    pub healthy: bool,
-    pub latency_ms: Option<u128>,
-    pub read_only: bool,
-    pub environment: String,
-    pub message: String,
-}
-
-/// Probe an existing pool. SQLx transparently replaces broken idle connections;
-/// no user write is replayed as part of this health check.
-#[command]
-pub async fn check_session_health(
-    state: State<'_, AppState>,
-    session_id: String,
-) -> Result<SessionHealth, String> {
-    let session = state
-        .sessions
-        .get_session(&session_id)
-        .ok_or_else(|| "Session expired or invalid".to_string())?;
-
-    if let Some(tunnel) = &session.tunnel {
-        let mut child = tunnel.lock().await;
-        if child
-            .try_wait()
-            .map_err(|_| "Failed to inspect the SSH tunnel".to_string())?
-            .is_some()
-        {
-            return Ok(SessionHealth {
-                healthy: false,
-                latency_ms: None,
-                read_only: session.read_only,
-                environment: session.environment,
-                message: "SSH tunnel disconnected".into(),
-            });
-        }
-    }
-
-    match session.pool.ping(5).await {
-        Ok(latency_ms) => Ok(SessionHealth {
-            healthy: true,
-            latency_ms: Some(latency_ms),
-            read_only: session.read_only,
-            environment: session.environment,
-            message: "Connected".into(),
-        }),
-        Err(message) => Ok(SessionHealth {
-            healthy: false,
-            latency_ms: None,
-            read_only: session.read_only,
-            environment: session.environment,
-            message,
-        }),
-    }
 }

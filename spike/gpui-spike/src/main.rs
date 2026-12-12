@@ -121,6 +121,7 @@ struct Spike {
     table: Entity<TableState<Grid>>,
     editor: Entity<EditorState>,
     engine: Entity<SelectState<Vec<String>>>,
+    bridge_autorun_done: bool,
     focus: FocusHandle,
     // FPS bookkeeping
     frames: u32,
@@ -179,6 +180,7 @@ impl Spike {
             table,
             editor,
             engine,
+            bridge_autorun_done: false,
             focus: cx.focus_handle(),
             frames: 0,
             window_start: Instant::now(),
@@ -238,6 +240,7 @@ impl Spike {
         });
         cx.spawn(async move |this, cx| {
             let text = rx.await.unwrap_or_else(|_| "bridge dropped".into());
+            eprintln!("[spike] bridge result received on UI thread: {text}");
             this.update(cx, |this, cx| {
                 this.bridge_result = text.into();
                 cx.notify();
@@ -251,6 +254,10 @@ impl Spike {
 impl Render for Spike {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick_fps();
+        if !self.bridge_autorun_done && std::env::var_os("SPIKE_BRIDGE").is_some() {
+            self.bridge_autorun_done = true;
+            self.run_bridge(cx);
+        }
         // Keep frames coming so the FPS number reflects sustained rendering, not idle.
         window.request_animation_frame();
         if self.tab == Tab::Grid && std::env::var_os("SPIKE_AUTOSCROLL").is_some() {

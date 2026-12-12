@@ -238,3 +238,33 @@ Spike rows stay "In progress" only where a human visual check or another OS is o
 - **Two statement splitters disagree.** `utils::split_sql_statements` (execution, read-only policy) ignores Postgres `$$ … $$` bodies, so a function definition containing `;` is split mid-body when it reaches `execute_query`. The editor-side splitter handles it. Decide whether to switch the execution path to `services::sql_split` (fixes that, but changes what is policy-checked and executed).
 - **FK-bypass retry could silently not apply.** The React retry issues `SET FOREIGN_KEY_CHECKS=0` and the statements as separate pool calls. Fixed in core by using one connection.
 - **ALTER TABLE SQL from React used unescaped identifiers.** The core version escapes them.
+
+### S-08: Monaco parity matrix against gpui-base 0.13 editor
+
+Checked by searching the editor source (`gpui-base-0.13.0/src/input`). **Have** = present in the base editor, still needs styling and wiring. **Build** = does not exist; we write it in Phase 5 on top of the editor's decoration and overlay hooks. This corrects an earlier note: multi-cursor and indent guides do exist.
+
+| ID    | Feature                      | Base editor                                                 | Work                                                                 |
+| ----- | ---------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------- |
+| ED-01 | Syntax colours per theme     | Have: tree-sitter SQL, `HighlightTheme` (test passes)       | Map the 7 token classes per theme                                    |
+| ED-02 | Chrome colours               | Have: theme colours                                         | Derive from the 13 tokens                                            |
+| ED-03 | Font, line height, tab, pad  | Have: font size, tab size, line numbers                     | Set values; ligatures only via font features (check Inter/JetBrains) |
+| ED-04 | Whole-line current highlight | Have: active-line highlight                                 | Match colour and full-width extent                                   |
+| ED-05 | Current-statement tint + bar | Have: line decorations                                      | Build the statement range from `services::sql_split`                 |
+| ED-06 | Code lens "Run"              | Missing                                                     | Build: overlay element above the statement's first line              |
+| ED-07 | Completion list and preview  | Have: provider API, popup                                   | Adapter written in spike; match ordering, icons, preview pane        |
+| ED-08 | Snippet tab stops            | Missing: text is inserted verbatim                          | Build: expansion plus tab-stop navigation                            |
+| ED-09 | Minimap                      | Missing                                                     | Build: downscaled block renderer, hover slider                       |
+| ED-10 | Sticky scroll                | Missing                                                     | Build: pinned header of enclosing statement                          |
+| ED-11 | Bracket pairs, guides        | Partial: indent guides and auto-closing pairs exist         | Build bracket-pair colouring and active-pair guide                   |
+| ED-12 | Folding                      | Have: `FoldRange`                                           | Provide ranges, style the gutter                                     |
+| ED-13 | Find / replace               | Have: search panel with replace                             | Restyle to match Monaco's widget                                     |
+| ED-14 | Command palette (F1)         | Missing                                                     | Build: list of editor actions with fuzzy filter                      |
+| ED-15 | Editor context menu          | Have: context menu hooks                                    | Add Run / Run All entries                                            |
+| ED-16 | Multi-cursor, undo/redo      | Have: add cursor above/below, undo manager; column select ? | Verify column selection, Alt+click; fill gaps                        |
+| ED-17 | Smooth caret and blink       | Partial: blink exists, no smooth caret animation            | Build caret glide and smooth blink                                   |
+| ED-18 | 10 px themed scrollbars      | Have: scrollbar                                             | Restyle                                                              |
+| ED-19 | Format document              | Missing: no formatter                                       | `sqlformat` crate plus Shift+Alt+F action                            |
+| ED-20 | Run keybindings              | Have: actions and keymap                                    | Bind Ctrl/Cmd+Enter, +Shift+Enter, +S                                |
+| ED-21 | Auto-focus                   | Have: focus handle                                          | Focus on tab open                                                    |
+
+Net: 8 items to build from nothing (ED-06, 08, 09, 10, 14, 17, plus the bracket and format parts of ED-11 and ED-19), the rest are configuration and restyling. Capped by the crate's own "about 50K lines" guidance; the SQL editor tab is typically far smaller, but a large-file guard is needed.

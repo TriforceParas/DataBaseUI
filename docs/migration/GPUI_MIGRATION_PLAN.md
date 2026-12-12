@@ -210,3 +210,25 @@ All four original questions were answered on 2026-12-13 (see §7). Open now:
 | Editor gap (S-08)                   | Present: completion, hover, diagnostics, folding, search/replace, line decorations, overview ruler. Absent from the crate source: minimap, code lens, bracket-pair colours, smooth caret, multi-cursor, snippets, command palette. Crate docs state ~50K-line capacity and "not a full-featured code editor". 1:1 Monaco parity means building these as extensions |
 | Go/no-go                            | Not yet decided: S-03, S-05, S-06 and S-09 outstanding                                                                                                                                                                                                                                                                                                             |
 | Gotcha: `#[test]`                   | `use gpui_kit::*` imports GPUI's own `test` macro and breaks `#[test]` in the same scope ("recursion limit reached"). Import explicitly in `#[cfg(test)]` modules                                                                                                                                                                                                  |
+
+### S-07 Go / no-go (2026-12-13)
+
+**Decision: GO**, with the pinned stack `gpui-kit =0.13.0` (gpui-pre 0.3.16, gpui-component 0.13.0), Rust 1.100.
+
+Evidence:
+
+- Window, dialogs, notifications, select, context menu, file picker, clipboard all work on Wayland.
+- Grid: 200k rows × 20 cols holds 70-100 fps under forced scrolling in a release build at a flat ~113 MiB. Debug builds are unusable (~8 fps), so all visual work is verified in release.
+- Backend bridge: sqlx on a tokio runtime returns to the UI over a oneshot channel.
+- Hard visuals (spinner, rotating border, delayed rise, link draw, transparent popup) are all paintable; no conic gradient exists, so it is built from wedges.
+- SQL grammar parses and colours; completion logic ports cleanly.
+
+Known costs, accepted:
+
+1. **Editor parity is the long pole.** Minimap, code lens, bracket-pair colouring, smooth caret, multi-cursor, snippet tab stops and the command palette do not exist in gpui-component and must be built (ED-xx rows). Budget Phase 5 accordingly.
+2. Rounded clipping of the rotating border is rectangular only (~2 px of wedge at corners); needs a mask quad or custom path clip.
+3. Linux cannot render a window to an image, so visual parity needs a human side-by-side check on every UI row.
+4. Not yet verified: X11 (needs `libxkbcommon-x11-devel`), Windows, macOS. The Windows and macOS builds have to be checked on those machines before Phase 9.
+5. `use gpui_kit::*` shadows `#[test]`; import explicitly in test modules.
+
+Spike rows stay "In progress" only where a human visual check or another OS is outstanding. Phase 1 starts now.

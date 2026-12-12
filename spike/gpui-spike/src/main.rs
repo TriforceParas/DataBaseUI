@@ -15,9 +15,10 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, EditorState},
     notification::Notification,
+    input::{Input, InputEvent, InputState},
     menu::PopupMenu,
     select::{Select, SelectState},
-    table::{Column, DataTable, TableDelegate, TableState},
+    table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex, ActiveTheme as _, IndexPath, WindowExt as _,
 };
 use gpui_kit::*;
@@ -30,8 +31,14 @@ const ROWS: usize = 200_000;
 const COLS: usize = 20;
 
 struct Grid {
+    /// Real cell data held in memory (None is SQL NULL), as the DB+ result set is.
+    data: Vec<Vec<Option<String>>>,
     /// (row, col) cells shown with the "pending update" tint, as DB+ does.
     pending: HashSet<(usize, usize)>,
+    /// Rows tinted as a whole (pending delete / inserted rows in DB+).
+    tinted_rows: HashSet<usize>,
+    /// The cell currently being edited inline.
+    editing: Option<(usize, usize, Entity<InputState>)>,
 }
 
 impl Grid {
@@ -79,17 +86,25 @@ impl TableDelegate for Grid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        if let Some((er, ec, input)) = &self.editing {
+            if *er == row && *ec == col {
+                return div().size_full().child(Input::new(input)).into_any_element();
+            }
+        }
         let tint = self.pending.contains(&(row, col));
         let cell = div().size_full().px_3().py_1().text_sm().overflow_hidden().whitespace_nowrap();
         let cell = if tint {
             // rgba(255, 230, 0, 0.2): the React grid's pending-update colour.
             cell.bg(rgba(0xffe60033))
+        } else if self.tinted_rows.contains(&row) {
+            // rgba(239, 68, 68, 0.12): whole-row tint, as for rows pending deletion.
+            cell.bg(rgba(0xef44441f))
         } else {
             cell
         };
-        match Self::text(row, col) {
-            Some(text) => cell.child(text),
-            None => cell.italic().text_color(cx.theme().muted_foreground).child("NULL"),
+        match &self.data[row][col] {
+            Some(text) => cell.child(text.clone()).into_any_element(),
+            None => cell.italic().text_color(cx.theme().muted_foreground).child("NULL").into_any_element(),
         }
     }
 }
@@ -122,6 +137,7 @@ struct Spike {
     editor: Entity<EditorState>,
     engine: Entity<SelectState<Vec<String>>>,
     bridge_autorun_done: bool,
+    edit_autorun_done: bool,
     focus: FocusHandle,
     // FPS bookkeeping
     frames: u32,
@@ -138,12 +154,21 @@ impl Spike {
         for r in (0..ROWS).step_by(997) {
             pending.insert((r, 2));
         }
+        let data: Vec<Vec<Option<String>>> =
+            (0..ROWS).map(|r| (0..COLS).map(|c| Grid::text(r, c)).collect()).collect();
+        let tinted_rows: HashSet<usize> = (0..ROWS).step_by(1009).collect();
         let table = cx.new(|cx| {
-            TableState::new(Grid { pending }, window, cx)
+            TableState::new(Grid { data, pending, tinted_rows, editing: None }, window, cx)
                 .cell_selectable(true)
                 .col_resizable(true)
                 .sortable(true)
         });
+        cx.subscribe_in(&table, window, |this: &mut Spike, _, event: &TableEvent, window, cx| {
+            if let TableEvent::DoubleClickedCell(row, col) = event {
+                this.begin_edit(*row, *col, window, cx);
+            }
+        })
+        .detach();
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).language("sql").default_value(SQL_SAMPLE);
             let schema: std::collections::HashMap<&str, Vec<String>> = [
@@ -181,6 +206,7 @@ impl Spike {
             editor,
             engine,
             bridge_autorun_done: false,
+            edit_autorun_done: false,
             focus: cx.focus_handle(),
             frames: 0,
             window_start: Instant::now(),
@@ -213,6 +239,39 @@ impl Spike {
             cx.notify();
         }));
         if self.tab == tab { b.primary() } else { b }
+    }
+
+    /// S-02: inline cell editor. Double-click opens an input in the cell; Enter commits and marks
+    /// the cell as a pending update, Escape-less blur also commits (as the React editor does).
+    fn begin_edit(&mut self, row: usize, col: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.table.read(cx).delegate().data[row][col].clone().unwrap_or_default();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
+        cx.subscribe_in(&input, window, move |this: &mut Spike, input, event: &InputEvent, _window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                let text = input.read(cx).value().to_string();
+                this.commit_edit(row, col, text, cx);
+            }
+        })
+        .detach();
+        input.update(cx, |state, cx| state.focus(window, cx));
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().editing = Some((row, col, input));
+            cx.notify();
+        });
+        eprintln!("[spike] editing started at ({row}, {col})");
+    }
+
+    fn commit_edit(&mut self, row: usize, col: usize, text: String, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let grid = table.delegate_mut();
+            if grid.editing.take().is_none() {
+                return; // Enter then Blur both fire; the second is a no-op.
+            }
+            grid.data[row][col] = Some(text.clone());
+            grid.pending.insert((row, col));
+            eprintln!("[spike] edit committed at ({row}, {col}): {text:?}");
+            cx.notify();
+        });
     }
 
     /// S-04: run a real sqlx query on the tokio runtime and show the result in the UI.
@@ -254,6 +313,15 @@ impl Spike {
 impl Render for Spike {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.tick_fps();
+        if !self.edit_autorun_done && std::env::var_os("SPIKE_EDIT").is_some() {
+            self.edit_autorun_done = true;
+            self.begin_edit(3, 4, window, cx);
+            let input = self.table.read(cx).delegate().editing.as_ref().map(|e| e.2.clone());
+            if let Some(input) = input {
+                input.update(cx, |state, cx| state.set_value("edited in place", window, cx));
+                self.commit_edit(3, 4, "edited in place".into(), cx);
+            }
+        }
         if !self.bridge_autorun_done && std::env::var_os("SPIKE_BRIDGE").is_some() {
             self.bridge_autorun_done = true;
             self.run_bridge(cx);

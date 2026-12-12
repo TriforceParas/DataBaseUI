@@ -1,10 +1,14 @@
 //! Shared look-and-feel helpers used by every window.
 
 pub mod assets;
+pub mod db_icon;
 pub mod easing;
 #[rustfmt::skip]
 pub mod icon_names;
+pub mod loader;
 pub mod per_window;
+pub mod refresh_spin;
+pub mod spinner;
 pub mod transition;
 
 use gpui_kit::{rems, svg, Hsla, IntoElement, Rems, Styled as _};

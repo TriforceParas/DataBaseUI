@@ -7,6 +7,7 @@ use gpui_kit::{AssetSource, Result, SharedString};
 #[derive(rust_embed::RustEmbed)]
 #[folder = "assets"]
 #[include = "app-icons/**/*.svg"]
+#[include = "app-art/**/*.svg"]
 struct AppAssets;
 
 /// The asset source for every window.
@@ -48,6 +49,14 @@ mod tests {
                 text.starts_with("<svg") && text.contains("<path"),
                 "{icon:?} is not a path svg"
             );
+        }
+    }
+
+    #[test]
+    fn the_loader_art_is_embedded() {
+        for name in ["base", "band-1", "band-2", "band-3"] {
+            let path = format!("app-art/loader-db-{name}.svg");
+            assert!(Assets.load(&path).unwrap().is_some(), "{path}");
         }
     }
 

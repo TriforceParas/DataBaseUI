@@ -48,6 +48,12 @@ pub fn rise(x: f32) -> f32 {
     bezier(0.2, 0.8, 0.2, 1.0, x)
 }
 
+/// Progress of a one-shot CSS animation with `delay` and `duration` (seconds), fill mode `both`:
+/// the first frame is held during the delay and the last frame after the end.
+pub fn delayed(elapsed: f32, delay: f32, duration: f32, ease: fn(f32) -> f32) -> f32 {
+    ease(((elapsed - delay) / duration).clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +84,15 @@ mod tests {
                 previous = value;
             }
         }
+    }
+
+    #[test]
+    fn delayed_holds_both_ends() {
+        assert_eq!(delayed(0.0, 0.12, 0.26, rise), 0.0);
+        assert_eq!(delayed(0.12, 0.12, 0.26, rise), 0.0);
+        assert_eq!(delayed(10.0, 0.12, 0.26, rise), 1.0);
+        let mid = delayed(0.25, 0.12, 0.26, rise);
+        assert!(mid > 0.5 && mid < 1.0);
     }
 
     #[test]

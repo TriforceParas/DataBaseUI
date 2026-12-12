@@ -7,6 +7,7 @@ use dbplus_app::chrome::{title_bar, CloseConfirm, WindowControls};
 use dbplus_app::dialogs::{self, DialogHost, DialogOptions};
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::toasts::{self, ToastHost, ToastSpec};
+use dbplus_app::ui::loader::{self, LoaderHost, LoaderSpec};
 use gpui_kit::*;
 
 struct Root {
@@ -15,6 +16,7 @@ struct Root {
     close_confirm: Entity<CloseConfirm>,
     controls: Entity<WindowControls>,
     chrome: bool,
+    loader: Entity<LoaderHost>,
 }
 
 impl Root {
@@ -22,6 +24,7 @@ impl Root {
         let toasts = cx.new(|cx| ToastHost::new(window, cx));
         let dialogs = cx.new(|cx| DialogHost::new(window, cx));
         let close_confirm = cx.new(|cx| CloseConfirm::new(window, cx));
+        let loader = cx.new(|cx| LoaderHost::new(window, cx));
         let controls = cx.new(|_| WindowControls::new());
         let chrome = std::env::var("DEMO").is_ok_and(|d| d.starts_with("titlebar"));
         cx.spawn_in(window, async move |_, cx| {
@@ -53,6 +56,16 @@ impl Root {
                 }
                 "titlebar-close" => {
                     dbplus_app::chrome::request_close(window, cx);
+                }
+                "loader" => {
+                    loader::set(
+                        window,
+                        cx,
+                        Some(
+                            LoaderSpec::new("Exporting schema...")
+                                .detail("Large databases can take a minute."),
+                        ),
+                    );
                 }
                 "alert" => {
                     let f = dialogs::alert(
@@ -118,6 +131,7 @@ impl Root {
             close_confirm,
             controls,
             chrome,
+            loader,
         }
     }
 }
@@ -140,7 +154,25 @@ impl Render for Root {
             .flex()
             .flex_col()
             .children(bar)
-            .child(div().flex_1().p_4().child("Page underneath the dialog"))
+            .child(
+                div()
+                    .flex_1()
+                    .p_4()
+                    .flex()
+                    .items_start()
+                    .gap_4()
+                    .child("Page underneath the dialog")
+                    .children(
+                        dbplus_core::features::engines::Engine::ALL
+                            .iter()
+                            .map(|e| dbplus_app::ui::db_icon::db_icon(*e, 24.0, None)),
+                    )
+                    .child(dbplus_app::ui::spinner::spinner(
+                        32.0,
+                        None,
+                        gpui_theme::hsla(tokens.accent_primary),
+                    )),
+            )
             .child(self.close_confirm.clone());
         let body = div()
             .size_full()
@@ -148,6 +180,7 @@ impl Render for Root {
             .bg(gpui_theme::hsla(tokens.bg_primary))
             .text_color(gpui_theme::hsla(tokens.text_primary))
             .child(frame)
+            .child(self.loader.clone())
             .child(self.toasts.clone())
             .child(self.dialogs.clone());
         if self.chrome {

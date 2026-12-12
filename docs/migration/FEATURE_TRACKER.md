@@ -1,0 +1,703 @@
+# GPUI Migration: Feature Tracker
+
+Plan and architecture: [`GPUI_MIGRATION_PLAN.md`](./GPUI_MIGRATION_PLAN.md).
+Inventory taken from the React renderer (`src/`) and the Tauri backend (`src-tauri/`) at `c348887`, 2026-12-13.
+
+**Status values:** `Not started` · `In progress` · `Done` (works in the GPUI app and is checked against the React behaviour) · `Blocked` (say why in Notes) · `Dropped` (obsolete or deliberately not ported; say why)
+
+Update the Status cell (and Notes, if useful) in the same commit as the work. A phase is done when every row in it is `Done` or `Dropped`.
+
+**1:1 parity rule (owner decision, 2026-12-13):** every feature, element and animation of the React app is reproduced exactly. A UI row is `Done` only after a side-by-side check against the React build as defined in [`UI_PARITY_SPEC.md`](./UI_PARITY_SPEC.md) §0. Nothing is optional; `Dropped` is only for internals with no user-visible effect (for example IPC plumbing).
+
+## Summary
+
+| Area                               | Rows | Done |
+| ---------------------------------- | ---: | ---: |
+| 0. Spike                           |    9 |    0 |
+| 1. Core extraction                 |   20 |    0 |
+| 2. App shell and foundations       |   18 |    0 |
+| 3. Connections                     |   38 |    0 |
+| 4. Workspace browsing              |   45 |    0 |
+| 5. SQL editor and results          |   47 |    0 |
+| 6. Editing workflow                |   33 |    0 |
+| 7. Schema and database management  |   49 |    0 |
+| 8. Logs, preferences, export       |   21 |    0 |
+| 9. Ship and remove Tauri           |   18 |    0 |
+| V. Visual and motion parity        |   99 |    0 |
+| Backend command mapping (appendix) |   67 |    0 |
+
+---
+
+## 0. Spike (go/no-go)
+
+| ID   | Item                                                                                                                  | Notes                                                   | Status      |
+| ---- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------- |
+| S-01 | Hello window with gpui 0.3 + gpui-kit 0.13 builds with pinned versions                                                | Target dir in `/tmp` (mounted drive)                    | Not started |
+| S-02 | DataTable with 200k rows × 20 cols: scroll FPS, memory, cell selection, custom cell render                            | Must support per-cell highlight + inline editor overlay | Not started |
+| S-03 | Code editor: SQL highlighting, custom completion provider, keybindings (Ctrl+Enter)                                   |                                                         | Not started |
+| S-04 | tokio runtime bridge: run a sqlx query from a view and update UI                                                      | `BackendHandle` prototype                               | Not started |
+| S-05 | Dialog, context menu, select, notification, file picker, clipboard                                                    |                                                         | Not started |
+| S-06 | Runs on Fedora Wayland + X11, Windows, macOS                                                                          |                                                         | Not started |
+| S-07 | Go/no-go written into the plan with exact versions                                                                    |                                                         | Not started |
+| S-08 | Check gpui-component's editor against ED-01 … ED-21: list what exists and what we build                               | Biggest 1:1 risk                                        | Not started |
+| S-09 | Transparent undecorated window (WIN-08), canvas-painted conic gradient (AN-11), keyframe animation with delay (AN-03) | Proves the hardest visuals                              | Not started |
+
+## 1. Core extraction (`crates/dbplus-core`)
+
+| ID   | Item                                                                                                                                               | Source                                                                              | Notes                                           | Status      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- | ----------- |
+| C-01 | Root Cargo workspace (`crates/*`, `src-tauri`)                                                                                                     | —                                                                                   | Keep `Cargo.lock` at root                       | Not started |
+| C-02 | Move `db/` (pool, session, state, app_store) into core                                                                                             | `src-tauri/src/db/`                                                                 |                                                 | Not started |
+| C-03 | Move `services/`, `catalog.rs`, `models.rs`, `utils.rs` into core                                                                                  | `src-tauri/src/`                                                                    | Includes all inline tests                       | Not started |
+| C-04 | App data dir without `AppHandle` (`directories` crate), same path as today                                                                         | `db/app_store.rs`                                                                   | Existing installs must keep their data          | Not started |
+| C-05 | Command bodies → `ops::*` async fns on `&AppState` (connection, credential, ssh, tls, crud, db_ops, filter, logging, saved, session, sidebar, tag) | `commands/*.rs`                                                                     | Tauri commands become one-line wrappers         | Not started |
+| C-06 | Replace `fs_scope` checks in schema import/export with canonical-path validation                                                                   | `commands/db_ops.rs`                                                                |                                                 | Not started |
+| C-07 | Typed `SessionId` (keep string form for Tauri wrappers)                                                                                            | `db/session.rs`                                                                     |                                                 | Not started |
+| C-08 | ALTER TABLE add/drop column SQL generation moved from frontend into `ddl_sql`                                                                      | `TableCreator.tsx:460-480`                                                          | Proper identifier escaping per engine           | Not started |
+| C-09 | Engine-aware "retry with FK checks disabled" in core                                                                                               | `useChangeManager.ts:342`                                                           | Today sends MySQL-only `SET FOREIGN_KEY_CHECKS` | Not started |
+| C-10 | Single statement splitter (drop TS duplicate)                                                                                                      | `features/sql/statements.ts`, `utils::split_sql_statements`                         | Needs `statementAt(offset)` too                 | Not started |
+| C-11 | Port engine capability matrix                                                                                                                      | `features/connections/engineCapabilities.ts`                                        | + tests                                         | Not started |
+| C-12 | Port connection URL parser + Supabase/Neon endpoint detection                                                                                      | `features/connections/connectionUrl.ts`                                             | Overlaps `services/cloud_postgres.rs`; merge    | Not started |
+| C-13 | Port filter model (empty group, count enabled, predicate preview)                                                                                  | `features/filters/filterModel.ts`                                                   | + tests                                         | Not started |
+| C-14 | Port default-value options and generated-column rules                                                                                              | `features/schema/defaultValueOptions.ts`                                            | + tests                                         | Not started |
+| C-15 | Port relationship colour hashing                                                                                                                   | `features/schema/relationshipColors.ts`                                             | Colours must stay stable                        | Not started |
+| C-16 | Port SQL completion data (keywords, dialect functions, referenced tables)                                                                          | `features/sql/completion.ts`                                                        |                                                 | Not started |
+| C-17 | Port row identifiers, sensitive-column detection, relative time, CSV/JSON generation                                                               | `utils/rowIdentifiers.ts`, `sensitiveData.ts`, `relativeTime.ts`, `dataHandlers.ts` | + tests                                         | Not started |
+| C-18 | Prefs store (`settings.json`, 0600): theme, zoom, change-log toggle, export dir, skipped update version, remembered tabs                           | `useAppSystem.ts`, `themeUtils.ts`, `updateManager.ts`, `workspaceMemory.ts`        | Replaces localStorage                           | Not started |
+| C-19 | Tauri app still passes full test suite on top of core                                                                                              | —                                                                                   | Gate for merging Phase 1                        | Not started |
+| C-20 | Fix local Vitest failure on Node 26 (`localStorage` shadowing)                                                                                     | `vitest.setup.ts` / `vite.config.ts`                                                | Only needed while Tauri app lives               | Not started |
+
+## 2. App shell and foundations (`crates/dbplus-app`)
+
+| ID   | Feature                                                                             | React source                                                                                     | GPUI approach / notes                    | Status      |
+| ---- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------- | ----------- |
+| A-01 | Binary entry: SSH askpass short-circuit before UI starts                            | `src-tauri/src/main.rs`                                                                          | Same env var `DBPLUS_SSH_ASKPASS_KEY_ID` | Not started |
+| A-02 | Fail-closed startup if app store init fails (error dialog, exit)                    | `lib.rs` setup                                                                                   |                                          | Not started |
+| A-03 | `BackendHandle` (tokio runtime, spawn/await from views, cancellation)               | `api/client.ts`                                                                                  | Replaces all IPC                         | Not started |
+| A-04 | Theme engine: convert 28 theme JSONs (13 colour keys) into gpui-component themes    | `src/themes/*.json`, `utils/themeUtils.ts`                                                       | Build-time conversion or runtime loader  | Not started |
+| A-05 | Light/dark pairs and mode switch                                                    | `ThemePicker.tsx`                                                                                |                                          | Not started |
+| A-06 | Interface zoom with Ctrl+= / Ctrl+− / Ctrl+0, persisted                             | `useAppSystem.ts`                                                                                | Scale rem size                           | Not started |
+| A-07 | Dialog service: alert, confirm, typed confirm (phrase must match)                   | `common/dialogService.ts`, `Dialogs.tsx`                                                         | Enter/Escape handling                    | Not started |
+| A-08 | Toasts (success/error/info, click action such as "open folder", dismiss, auto-hide) | `common/Toast.tsx`, `useToast.ts`                                                                | gpui-component notifications             | Not started |
+| A-09 | Menu button and context menu helpers (keyboard nav, outside-click close)            | `MenuButton.tsx`, `Menu.tsx`, `ContextMenu.tsx`, `menuKeyboard.ts`                               |                                          | Not started |
+| A-10 | Themed select (keyboard, anchored popup, disabled state)                            | `ThemedSelect.tsx`                                                                               |                                          | Not started |
+| A-11 | Custom title bar: minimize/maximize/close, drag region                              | `WindowControls.tsx`                                                                             | Client-side decorations                  | Not started |
+| A-12 | Confirm-on-close for a connection window ("Close Window?")                          | `WindowControls.tsx`                                                                             | `on_window_should_close`                 | Not started |
+| A-13 | Loading states: fullscreen loader, spinner, loading badge, refresh icon spin        | `FullscreenLoader.tsx`, `Spinner.tsx`, `LoadingBadge.tsx`, `RefreshIcon.tsx`, `useBusyAction.ts` |                                          | Not started |
+| A-14 | Database engine icons (MySQL, Postgres, SQLite, MSSQL, Oracle)                      | `common/DatabaseIcon.tsx`, `assets/icons.tsx`                                                    | Embed SVG assets                         | Not started |
+| A-15 | Icon set (react-icons Remix + custom)                                               | `assets/icons.tsx`                                                                               | Bundle Remix SVGs used                   | Not started |
+| A-16 | Debug-only logging (`tracing`)                                                      | `tauri-plugin-log`                                                                               |                                          | Not started |
+| A-17 | Frontend error reporting → app events                                               | `report_frontend_error`                                                                          | Becomes panic hook + `record_app_event`  | Not started |
+| A-18 | GPUI test harness (`TestAppContext`) wired into `cargo test`                        | Vitest + Testing Library                                                                         |                                          | Not started |
+
+## 3. Connections
+
+### 3a. Welcome screen (`components/WelcomeScreen.tsx`)
+
+| ID   | Feature                                                                                                        | Notes                                        | Status      |
+| ---- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ----------- |
+| W-01 | List saved connections with engine icon, name, environment, "production" badge, last opened                    | `relativeTime`                               | Not started |
+| W-02 | Filter connections by text                                                                                     |                                              | Not started |
+| W-03 | "Continue" (restore remembered tabs) vs "Start fresh"; Enter shortcut                                          | `workspaceMemory` restore request            | Not started |
+| W-04 | Empty state "Add your first connection", "Works with" engine strip                                             |                                              | Not started |
+| W-05 | Row menu: Edit connection, Delete (confirm; vault items kept)                                                  | Deleting forgets remembered tabs             | Not started |
+| W-06 | Header menu: Import profiles, Export profiles, Credential vault                                                |                                              | Not started |
+| W-07 | Import profiles: pick file, optional "re-link vault items" confirm, result notice                              | `import_connection_profiles`                 | Not started |
+| W-08 | Export profiles to file (no secrets)                                                                           | `export_connection_profiles`                 | Not started |
+| W-09 | Connect flow: production writable typed-confirm → credential prompt if no credential → verify → open workspace | `MainApplication.tsx`, `connectionSafety.ts` | Not started |
+| W-10 | Error banner and dismissible notices                                                                           |                                              | Not started |
+| W-11 | Update check indicator on launch ("Checking for updates")                                                      | Wired in Phase 9                             | Not started |
+
+### 3b. Connection editor window (`windows/ConnectionWindow.tsx`)
+
+| ID    | Feature                                                                                                  | Notes                                                         | Status      |
+| ----- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------- |
+| CE-01 | Engine picker (MySQL, PostgreSQL, SQLite, SQL Server, Oracle) with default ports and labels              | From capability matrix                                        | Not started |
+| CE-02 | Cloud presets (AWS RDS ×4, Cloud SQL ×2, Azure ×3, Neon, Supabase, PlanetScale, Oracle Cloud) with hints | 13 presets                                                    | Not started |
+| CE-03 | Name, environment (dev/test/staging/production), read-only toggle                                        |                                                               | Not started |
+| CE-04 | SQLite file picker                                                                                       |                                                               | Not started |
+| CE-05 | Paste connection string → "Fill fields" (with error/notice)                                              | URL parser (C-12)                                             | Not started |
+| CE-06 | Host, port, database fields per engine                                                                   | Oracle service name label etc.                                | Not started |
+| CE-07 | Supabase guide panel (endpoint type, CA certificate steps, open vault)                                   | `SupabaseGuide.tsx`                                           | Not started |
+| CE-08 | Warning: read-only profile cannot use transaction-mode pooler                                            |                                                               | Not started |
+| CE-09 | Credential select (vaulted or "Prompt when connecting")                                                  |                                                               | Not started |
+| CE-10 | TLS mode per engine + TLS certificate profile (mTLS marker); disabled for MSSQL/Oracle                   |                                                               | Not started |
+| CE-11 | "Manage vault" opens vault; vault lists refresh when window regains focus                                |                                                               | Not started |
+| CE-12 | SSH tunnel: host, port, user, auth (vaulted key / agent), key select, host-key policy                    |                                                               | Not started |
+| CE-13 | Budgets: connect, query, max rows, max MiB, idle pool, SSH timeouts                                      |                                                               | Not started |
+| CE-14 | Staged diagnostics ("Test connection") with per-stage results and cancel                                 | `diagnose_connection_config`, `cancel_connection_diagnostics` | Not started |
+| CE-15 | Save / update profile; typed confirm for writable production profile                                     |                                                               | Not started |
+| CE-16 | Edit existing connection (prefill all fields)                                                            |                                                               | Not started |
+| CE-17 | Field validation and keyboard (Enter to submit)                                                          |                                                               | Not started |
+
+### 3c. Vault window (`windows/VaultWindow.tsx`)
+
+| ID   | Feature                                                        | Notes                          | Status      |
+| ---- | -------------------------------------------------------------- | ------------------------------ | ----------- |
+| V-01 | List credentials, SSH keys (encrypted marker), TLS profiles    |                                | Not started |
+| V-02 | Search vault metadata                                          |                                | Not started |
+| V-03 | Add credential (name, username, password)                      | Secret inputs masked, zeroized | Not started |
+| V-04 | Add SSH key (private key PEM, optional passphrase)             |                                | Not started |
+| V-05 | Add TLS profile (CA bundle, client cert + key pair validation) |                                | Not started |
+| V-06 | Delete item with confirm (warns dependent connections)         |                                | Not started |
+| V-07 | Errors shown inline                                            |                                | Not started |
+
+### 3d. Credential prompt, error and update windows
+
+| ID    | Feature                                                                                    | Notes                                     | Status      |
+| ----- | ------------------------------------------------------------------------------------------ | ----------------------------------------- | ----------- |
+| CP-01 | Credential prompt window (WIN-05): username/password, not stored → verify → open workspace | Separate window, as today                 | Not started |
+| CP-02 | Error window (WIN-06): title + message, always on top                                      | Separate window, as today                 | Not started |
+| CP-03 | Update-available window (WIN-07)                                                           | Separate window, as today (logic in D-05) | Not started |
+
+## 4. Workspace browsing
+
+### 4a. Workspace window and session
+
+| ID    | Feature                                                                            | Source                             | Status      |
+| ----- | ---------------------------------------------------------------------------------- | ---------------------------------- | ----------- |
+| WS-01 | One workspace window per connection; re-focus if already open                      | `open_connection_window`           | Not started |
+| WS-02 | Session lifecycle: create on open/db switch, close old, close on window close      | `useSession.ts`                    | Not started |
+| WS-03 | Health check polling with latency; reconnect with backoff; offline state           | `useSession.ts`                    | Not started |
+| WS-04 | Switch database within a connection (session recreated, tabs scoped by database)   | `MainInterface.tsx`                | Not started |
+| WS-05 | Switch connection from inside workspace (production confirm, credential prompt)    | `MainApplication.switchConnection` | Not started |
+| WS-06 | Write guard: read-only or capability-gated actions show "Action unavailable" toast | `MainInterface.guardWrite`         | Not started |
+| WS-07 | Remember open tabs per connection; restore on "Continue"                           | `useRememberedTabs.ts`             | Not started |
+
+### 4b. Navbar (`layout/Navbar.tsx`)
+
+| ID   | Feature                                                                                          | Status      |
+| ---- | ------------------------------------------------------------------------------------------------ | ----------- |
+| N-01 | "DB+" menu → Preferences                                                                         | Not started |
+| N-02 | Connection switcher dropdown (icon, PROD hint, selected marker)                                  | Not started |
+| N-03 | Refresh tables (spinning while busy)                                                             | Not started |
+| N-04 | Search toggle (filters sidebar tables and saved queries; Escape closes)                          | Not started |
+| N-05 | Sidebar show/hide toggle                                                                         | Not started |
+| N-06 | "SQL" new query tab, "+" new table tab                                                           | Not started |
+| N-07 | Centre status: environment badge (4 colours), engine icon, name, READ ONLY, health dot + latency | Not started |
+| N-08 | Changes button with pending count and dot (only when change log enabled)                         | Not started |
+| N-09 | Logs, Schema, Edit pane buttons (edit pane and changelog are mutually exclusive)                 | Not started |
+
+### 4c. Sidebar (`layout/Sidebar.tsx`, `SidebarItems.tsx`, `TagManager.tsx`)
+
+| ID    | Feature                                                                                | Status      |
+| ----- | -------------------------------------------------------------------------------------- | ----------- |
+| SB-01 | Database dropdown (list, selected, "No databases found", "Manage databases…")          | Not started |
+| SB-02 | A-Z view with collapsible Tables and Queries sections                                  | Not started |
+| SB-03 | Tags view: tag groups (colour), Untagged group, empty-group placeholder                | Not started |
+| SB-04 | New tag / edit tag (name + colour picker)                                              | Not started |
+| SB-05 | Delete tag with confirm (tables move to Untagged)                                      | Not started |
+| SB-06 | Drag a table between tags (vertical-only drag, optimistic update, rollback by refetch) | Not started |
+| SB-07 | Search results mode (flat Tables + Queries lists)                                      | Not started |
+| SB-08 | Single click = preview tab, double click = pin                                         | Not started |
+| SB-09 | Long table names: hover marquee (AN-14) and tooltip                                    | Not started |
+| SB-10 | Saved query item: click opens, hover ▶ runs                                            | Not started |
+| SB-11 | Table context menu: View schema, Edit schema, Duplicate, Truncate, Drop                | Not started |
+| SB-12 | Tag context menu: Edit, Delete                                                         | Not started |
+| SB-13 | Query context menu: Run, Open, Delete                                                  | Not started |
+| SB-14 | Debounced, sequence-guarded sidebar fetch (`get_sidebar_view`)                         | Not started |
+
+### 4d. Tabs (`layout/TabBar.tsx`, `useTabs.ts`)
+
+| ID   | Feature                                                                                              | Status      |
+| ---- | ---------------------------------------------------------------------------------------------------- | ----------- |
+| T-01 | Tab kinds: table, query, create-table (also used for edit schema), schema info, schema-diagram, logs | Not started |
+| T-02 | Preview tab (italic) replaced by next preview; pinned tabs stay                                      | Not started |
+| T-03 | Drag to reorder tabs                                                                                 | Not started |
+| T-04 | Close tab (close button); empty state "No tabs open" → Open New Query                                | Not started |
+| T-05 | Tabs scoped to database name                                                                         | Not started |
+| T-06 | Per-tab state kept when switching (grid data, editor text, creator state)                            | Not started |
+
+### 4e. Table view (`views/TableTabView.tsx`, `datagrid/*`, `useTableData.ts`)
+
+| ID    | Feature                                                                                  | Status      |
+| ----- | ---------------------------------------------------------------------------------------- | ----------- |
+| TV-01 | Grid render with server-side pagination                                                  | Not started |
+| TV-02 | Page size menu: 200 (default), 500, 1,000, 5,000, All (respects connection budget)       | Not started |
+| TV-03 | Column headers with PK and FK icons                                                      | Not started |
+| TV-04 | Sort by column (toggle direction)                                                        | Not started |
+| TV-05 | Row selection: checkbox column, select all (indeterminate), shift/drag ranges            | Not started |
+| TV-06 | Cell selection by click and drag; Ctrl+C copies selection                                | Not started |
+| TV-07 | Cell display formatting (from `cell_format` service: NULL, binary, JSON, dates, …)       | Not started |
+| TV-08 | Toolbar: Reload rows, Filter (with active count badge), Add row, Copy/Export as CSV/JSON | Not started |
+| TV-09 | Loading, "No data to display", "No data in Table" states                                 | Not started |
+
+## 5. SQL editor and results
+
+### 5a. Editor (`editors/QueryEditor.tsx`, `sqlLanguage.ts`, `features/sql/*`)
+
+| ID   | Feature                                                                                             | Notes                         | Status      |
+| ---- | --------------------------------------------------------------------------------------------------- | ----------------------------- | ----------- |
+| Q-01 | SQL syntax highlighting                                                                             | tree-sitter SQL               | Not started |
+| Q-02 | Run statement at cursor or selection (Ctrl/Cmd+Enter); highlight the statement that runs            | Uses splitter (C-10)          | Not started |
+| Q-03 | Run all statements (Ctrl/Cmd+Shift+Enter)                                                           |                               | Not started |
+| Q-04 | Save query (Ctrl/Cmd+S) → Save Query modal (name, Enter/Escape); update if already saved            | `SaveQueryModal.tsx`          | Not started |
+| Q-05 | Format SQL (Shift+Alt+F), dialect-aware                                                             | Open question in plan §8      | Not started |
+| Q-06 | Export query as `.sql` file                                                                         |                               | Not started |
+| Q-07 | Autocomplete: keywords, dialect functions, tables, columns of referenced tables (lazy column fetch) | C-16                          | Not started |
+| Q-08 | Budget indicator; "Relax limits once…" modal (15 min / 100k rows / 100 MiB, acknowledge checkbox)   | `RelaxedLimitsModal.tsx`      | Not started |
+| Q-09 | Context label (connection + database the query runs against)                                        |                               | Not started |
+| Q-10 | Status bar: line, column, selected chars, shortcut hints                                            |                               | Not started |
+| Q-11 | Running state (spinner on Run button)                                                               |                               | Not started |
+| Q-12 | Destructive/production write typed confirmation (backend-issued phrase) then re-run                 | `useTableData.handleRunQuery` | Not started |
+| Q-13 | Monaco-level editor features: see section 5d (ED-01 … ED-21)                                        | All required                  | Not started |
+| Q-14 | Editor text preserved per tab; saved-query tabs track `savedQueryId`                                |                               | Not started |
+
+### 5b. Results (`layout/QueryResults.tsx`, `useResultsPane.ts`, `views/QueryView.tsx`)
+
+| ID   | Feature                                                                        | Status      |
+| ---- | ------------------------------------------------------------------------------ | ----------- |
+| R-01 | Resizable results pane (drag splitter), show/hide toggle                       | Not started |
+| R-02 | Results / Messages tabs; error dot on Messages                                 | Not started |
+| R-03 | Result grid with row selection                                                 | Not started |
+| R-04 | Copy / Export selected or all as CSV/JSON (with count)                         | Not started |
+| R-05 | States: not run yet, running, "returned no rows", rows affected, error message | Not started |
+| R-06 | Multiple statements: results of the last statement, messages for all           | Not started |
+
+### 5c. Saved queries (`useSavedItems.ts`, `usePersistenceActions.ts`)
+
+| ID    | Feature                                                 | Status      |
+| ----- | ------------------------------------------------------- | ----------- |
+| SQ-01 | List per connection + database                          | Not started |
+| SQ-02 | Save new, update existing, delete                       | Not started |
+| SQ-03 | Open in tab; run immediately (sidebar ▶ / context menu) | Not started |
+| SQ-04 | Toasts for saved / failed                               | Not started |
+| SQ-05 | Search filter in sidebar                                | Not started |
+| SQ-06 | Logged as app events                                    | Not started |
+
+### 5d. Editor parity (`UI_PARITY_SPEC.md` §6)
+
+| ID    | Feature                                                                                                    | Status      |
+| ----- | ---------------------------------------------------------------------------------------------------------- | ----------- |
+| ED-01 | Syntax colours per theme (keyword, operator, predefined, string, number, comment, identifier)              | Not started |
+| ED-02 | Editor chrome colours (background, cursor, line highlight, line numbers, selection, guides, bracket match) | Not started |
+| ED-03 | Font 13.5 px / line height 21 / ligatures / tab 4 / padding 12 / line-number width                         | Not started |
+| ED-04 | Whole-line current-line highlight                                                                          | Not started |
+| ED-05 | Current-statement tint + 3 px accent gutter bar                                                            | Not started |
+| ED-06 | Code lens "▶ Run" above each statement                                                                     | Not started |
+| ED-07 | Completion: columns, qualified columns, tables, keywords, functions, snippets, ordering, preview           | Not started |
+| ED-08 | Snippet tab-stop navigation                                                                                | Not started |
+| ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | Not started |
+| ED-10 | Sticky scroll                                                                                              | Not started |
+| ED-11 | Bracket pair colourisation, active pair guide, indentation guides                                          | Not started |
+| ED-12 | Folding                                                                                                    | Not started |
+| ED-13 | Find / replace widget                                                                                      | Not started |
+| ED-14 | Command palette (F1)                                                                                       | Not started |
+| ED-15 | Editor context menu with Run / Run All                                                                     | Not started |
+| ED-16 | Multi-cursor, column selection, undo/redo, standard keybindings                                            | Not started |
+| ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | Not started |
+| ED-18 | Themed 10 px scrollbars                                                                                    | Not started |
+| ED-19 | Format document via sqlformat (Shift+Alt+F)                                                                | Not started |
+| ED-20 | Keybindings Ctrl/Cmd+Enter, +Shift+Enter, +S                                                               | Not started |
+| ED-21 | Auto-focus on open                                                                                         | Not started |
+
+## 6. Editing workflow
+
+### 6a. Change manager (`useChangeManager.ts`, `useTableActions.ts`, `useDataMutation.ts`)
+
+| ID    | Feature                                                                                                  | Status      |
+| ----- | -------------------------------------------------------------------------------------------------------- | ----------- |
+| CM-01 | Pending change model per tab: UPDATE (per cell), INSERT (new row), DELETE (row)                          | Not started |
+| CM-02 | Grid highlights: updated cell (yellow), inserted row (green), deleted row (red)                          | Not started |
+| CM-03 | Revert a single change; restore deleted row from context menu                                            | Not started |
+| CM-04 | Row identity via primary key (or full-row match), using row identifiers (C-17)                           | Not started |
+| CM-05 | Confirm all: impact preview (`preview_batch_changes`) then apply (`apply_batch_changes`) in batch        | Not started |
+| CM-06 | Confirm selected subset; unselected stay pending                                                         | Not started |
+| CM-07 | Cancel an active preview/apply operation                                                                 | Not started |
+| CM-08 | Discard all / discard selected                                                                           | Not started |
+| CM-09 | Error summary modal: per-change errors, successful changes kept, retry selection with FK checks disabled | Not started |
+| CM-10 | Flash affected rows after apply; refresh tab data                                                        | Not started |
+| CM-11 | Change log disabled mode: edits/deletes apply immediately with confirm dialogs                           | Not started |
+| CM-12 | Total pending count feeds navbar badge                                                                   | Not started |
+| CM-13 | Capability/read-only gate on every write path                                                            | Not started |
+
+### 6b. Changelog panel (`layout/ChangelogSidebar.tsx`)
+
+| ID    | Feature                                                                     | Status      |
+| ----- | --------------------------------------------------------------------------- | ----------- |
+| CL-01 | Visual view: grouped by table, "New Row" / "Deleted Row" / old → new values | Not started |
+| CL-02 | SQL view: generated SQL per change                                          | Not started |
+| CL-03 | Select entries (checkboxes); Confirm (N) / Discard                          | Not started |
+| CL-04 | Confirm Changes dialog with count; no typed phrase                          | Not started |
+| CL-05 | Undo per entry                                                              | Not started |
+| CL-06 | "Cancel active operation" while applying                                    | Not started |
+| CL-07 | Escape closes panel; "No pending changes" empty state                       | Not started |
+
+### 6c. Edit pane (`layout/EditPaneSidebar.tsx`)
+
+| ID    | Feature                                                                             | Status      |
+| ----- | ----------------------------------------------------------------------------------- | ----------- |
+| EP-01 | Form mode: one form per selected row (edit) or new rows (insert); per-column inputs | Not started |
+| EP-02 | JSON mode: edit rows as JSON array                                                  | Not started |
+| EP-03 | Add row / remove row                                                                | Not started |
+| EP-04 | Submit → queued as pending changes (or applied directly when change log off)        | Not started |
+| EP-05 | Empty states: no table open / no rows selected / no columns                         | Not started |
+| EP-06 | Escape closes                                                                       | Not started |
+
+### 6d. Grid editing (`datagrid/*`)
+
+| ID    | Feature                                                                                  | Status      |
+| ----- | ---------------------------------------------------------------------------------------- | ----------- |
+| GE-01 | Inline cell editor overlay anchored to cell; Enter save, Shift+Enter newline, Esc cancel | Not started |
+| GE-02 | Double-click or Enter starts edit; Escape clears selection                               | Not started |
+| GE-03 | Paste (Ctrl+V) tab/newline-separated block into selected cells as updates                | Not started |
+| GE-04 | Grid context menu: Copy (Ctrl+C), Edit cell (Enter), Delete row(s), Restore row          | Not started |
+| GE-05 | Delete selected rows (with confirm)                                                      | Not started |
+| GE-06 | Insert row (new empty pending row)                                                       | Not started |
+| GE-07 | Sensitive-column copy guard (warn, then clear clipboard after 60 s if unchanged)         | Not started |
+
+## 7. Schema and database management
+
+### 7a. Table creator / editor (`editors/TableCreator.tsx`, `views/TableCreatorView.tsx`)
+
+| ID    | Feature                                                                                              | Status      |
+| ----- | ---------------------------------------------------------------------------------------------------- | ----------- |
+| TC-01 | Table name                                                                                           | Not started |
+| TC-02 | Column rows: name, type (per-engine type list ×5), length, default, PK / Unique / Nullable           | Not started |
+| TC-03 | Engine-correct initial ID column and generated default                                               | Not started |
+| TC-04 | Default value menu by type (0/1, TRUE/FALSE, CURRENT_*, gen_random_uuid(), JSON {}/[], NULL, custom) | Not started |
+| TC-05 | Auto-clear incompatible defaults when type, nullable or PK changes                                   | Not started |
+| TC-06 | Add / delete / recover column                                                                        | Not started |
+| TC-07 | Foreign keys: column, ref table, ref column (lazy loaded), ON DELETE / ON UPDATE                     | Not started |
+| TC-08 | Create table (`create_table`)                                                                        | Not started |
+| TC-09 | Edit existing table: prefill from schema, add/drop columns via ALTER (core, C-08)                    | Not started |
+| TC-10 | Creator state persists while switching tabs                                                          | Not started |
+| TC-11 | Gated by `schemaWrite` capability                                                                    | Not started |
+
+### 7b. Schema info and diagram (`useSchemaOperations.ts`, `editors/SchemaVisualizer.tsx`, `views/SchemaDiagramView.tsx`)
+
+| ID    | Feature                                                                              | Status      |
+| ----- | ------------------------------------------------------------------------------------ | ----------- |
+| SD-01 | "View schema" tab listing columns (name, type, nullable, key, default)               | Not started |
+| SD-02 | Diagram: table nodes with columns, PK/FK markers                                     | Not started |
+| SD-03 | Automatic layered layout (dagre replacement)                                         | Not started |
+| SD-04 | Relationship edges with stable colour per referenced PK (C-15) and labels            | Not started |
+| SD-05 | Pan, zoom, zoom controls, fit view                                                   | Not started |
+| SD-06 | Minimap (DG-09)                                                                      | Not started |
+| SD-07 | Focus/highlight a node and its relationships                                         | Not started |
+| SD-08 | Drag nodes                                                                           | Not started |
+| SD-09 | Click table → open its data                                                          | Not started |
+| SD-10 | Save diagram as PNG to default directory; progress indicator; toast with open action | Not started |
+
+### 7c. Table operations (`useTableOperations.ts`, `DuplicateTableModal.tsx`, `TableConfirmModal.tsx`)
+
+| ID    | Feature                                                  | Status      |
+| ----- | -------------------------------------------------------- | ----------- |
+| TO-01 | Duplicate table: new name, "Only schema" or "Everything" | Not started |
+| TO-02 | Truncate table with confirm                              | Not started |
+| TO-03 | Drop table with confirm; close its tabs                  | Not started |
+| TO-04 | Sidebar and tabs refresh after operations                | Not started |
+
+### 7d. Database manager (`modals/DatabaseManagementModal.tsx`)
+
+| ID    | Feature                                        | Status      |
+| ----- | ---------------------------------------------- | ----------- |
+| DM-01 | Create database                                | Not started |
+| DM-02 | Import schema SQL files from a directory       | Not started |
+| DM-03 | Export all table schemas to a directory        | Not started |
+| DM-04 | Duplicate database (source + new name)         | Not started |
+| DM-05 | Delete database with typed-name confirmation   | Not started |
+| DM-06 | Operation log and error display, busy spinners | Not started |
+| DM-07 | Directory picker                               | Not started |
+| DM-08 | Gated by `databaseManagement` capability       | Not started |
+
+### 7e. Advanced filter (`modals/FilterModal.tsx`, `features/filters/*`)
+
+| ID   | Feature                                                                                  | Status      |
+| ---- | ---------------------------------------------------------------------------------------- | ----------- |
+| F-01 | Nested groups with ALL (AND) / ANY (OR); add/remove group                                | Not started |
+| F-02 | Conditions: column, operator (allowlisted), value(s), BETWEEN lower/upper, enable toggle | Not started |
+| F-03 | Parameterized predicate preview                                                          | Not started |
+| F-04 | Apply / Cancel; filters persisted per connection/database/table; cleared when empty      | Not started |
+
+### 7f. Diagram parity (`UI_PARITY_SPEC.md` §7)
+
+| ID    | Feature                                                             | Status      |
+| ----- | ------------------------------------------------------------------- | ----------- |
+| DG-01 | Left-to-right layered layout (dagre parameters)                     | Not started |
+| DG-02 | Table node visuals (240 px, 44 px header, 28 px rows, PK/FK, types) | Not started |
+| DG-03 | Orthogonal chamfered edges, PK colour, arrow heads, hit area        | Not started |
+| DG-04 | Edge labels                                                         | Not started |
+| DG-05 | Focus node / clear focus with fades (AN-23)                         | Not started |
+| DG-06 | Drag nodes, pan, scroll/pinch zoom 0.1–2                            | Not started |
+| DG-07 | Fit view on load, default zoom 0.8                                  | Not started |
+| DG-08 | Dot-grid background                                                 | Not started |
+| DG-09 | Minimap (pannable, zoomable)                                        | Not started |
+| DG-10 | Controls (zoom in/out, fit, lock, Save Image)                       | Not started |
+| DG-11 | Render only visible elements                                        | Not started |
+| DG-12 | Save Image flow: processing window → PNG → toast with reveal        | Not started |
+
+## 8. Logs, preferences, export
+
+### 8a. Logs tab (`views/LogTabView.tsx`, `useSystemLogs.ts`)
+
+| ID   | Feature                                                         | Status      |
+| ---- | --------------------------------------------------------------- | ----------- |
+| L-01 | Event list (time, status, action, message)                      | Not started |
+| L-02 | Hide-success toggle                                             | Not started |
+| L-03 | Pagination with page size                                       | Not started |
+| L-04 | Refresh                                                         | Not started |
+| L-05 | Clear logs (confirm)                                            | Not started |
+| L-06 | Select rows; copy/export as CSV/JSON                            | Not started |
+| L-07 | Actions across the app record events (queries, changes, errors) | Not started |
+
+### 8b. Preferences (`modals/PreferencesModal.tsx`, `ThemePicker.tsx`, `DisplaySettings.tsx`, `AppPreview.tsx`)
+
+| ID   | Feature                                                          | Status      |
+| ---- | ---------------------------------------------------------------- | ----------- |
+| P-01 | Sections: Theme, Display, Directories, Settings                  | Not started |
+| P-02 | Theme grid with swatches and light/dark mode switch; live apply  | Not started |
+| P-03 | Display scale: slider, +/−, presets, shortcut help               | Not started |
+| P-04 | Live app preview mock at the chosen scale                        | Not started |
+| P-05 | Default save directory (browse) and folder-structure explanation | Not started |
+| P-06 | Enable Change Log toggle; confirm before turning it off          | Not started |
+
+### 8c. Copy and export (`usePersistenceActions.ts`, `utils/screenshotHelper.ts`)
+
+| ID   | Feature                                                                                                                              | Status      |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
+| X-01 | Copy rows as CSV/JSON (selected or all)                                                                                              | Not started |
+| X-02 | Export rows as CSV/JSON to default directory structure; sanitized file names                                                         | Not started |
+| X-03 | "Click to open folder" on toasts                                                                                                     | Not started |
+| X-04 | Fallback "save as" when no default directory set                                                                                     | Not started |
+| X-05 | Processing window (WIN-08) shown while the diagram PNG renders: transparent, undecorated, always on top, link-draw animation (AN-09) | Not started |
+| X-06 | Restrict writes to user-chosen locations                                                                                             | Not started |
+| X-07 | Export query to .sql (see Q-06)                                                                                                      | Not started |
+| X-08 | Debounced, guarded export actions                                                                                                    | Not started |
+
+## V. Visual and motion parity (`UI_PARITY_SPEC.md`)
+
+One row per spec item. These are checked side by side with the React build; a feature row above is not `Done` until the visual rows it touches are.
+
+### Va. Windows
+
+| ID     | Item                                    | Status      |
+| ------ | --------------------------------------- | ----------- |
+| WIN-01 | Main / welcome                          | Not started |
+| WIN-02 | Connection workspace (custom title bar) | Not started |
+| WIN-03 | Connection editor                       | Not started |
+| WIN-04 | Credential vault                        | Not started |
+| WIN-05 | Credential prompt                       | Not started |
+| WIN-06 | Error                                   | Not started |
+| WIN-07 | Update available                        | Not started |
+| WIN-08 | Processing (transparent)                | Not started |
+
+### Vb. Design tokens
+
+| ID     | Item                               | Status      |
+| ------ | ---------------------------------- | ----------- |
+| TOK-01 | Theme colours (28 themes, 13 keys) | Not started |
+| TOK-02 | Fixed semantic colours             | Not started |
+| TOK-03 | Change colours                     | Not started |
+| TOK-04 | Tag palette                        | Not started |
+| TOK-05 | Fonts                              | Not started |
+| TOK-06 | Spacing, radii, shadows            | Not started |
+| TOK-07 | Interface zoom                     | Not started |
+| TOK-08 | Scrollbars                         | Not started |
+| TOK-09 | Focus ring                         | Not started |
+
+### Vc. Animations
+
+| ID    | Item                                | Status      |
+| ----- | ----------------------------------- | ----------- |
+| AN-01 | Dialog backdrop fade                | Not started |
+| AN-02 | Dialog card rise                    | Not started |
+| AN-03 | Loader backdrop fade (120 ms delay) | Not started |
+| AN-04 | Loader card rise                    | Not started |
+| AN-05 | Loader bands pulse                  | Not started |
+| AN-06 | Spinner rotate                      | Not started |
+| AN-07 | Spinner arc dash                    | Not started |
+| AN-08 | Refresh icon spin (CCW)             | Not started |
+| AN-09 | Diagram-export link draw            | Not started |
+| AN-10 | Cell editor pop-in                  | Not started |
+| AN-11 | Pending-changes rotating border     | Not started |
+| AN-12 | Row highlight after apply           | Not started |
+| AN-13 | Toast enter/exit + 3 s auto-dismiss | Not started |
+| AN-14 | Sidebar name marquee                | Not started |
+| AN-15 | Sidebar open/close                  | Not started |
+| AN-16 | Changelog / edit-pane slide         | Not started |
+| AN-17 | Results pane height                 | Not started |
+| AN-18 | Saved-query run button reveal       | Not started |
+| AN-19 | Select chevron rotate               | Not started |
+| AN-20 | Theme card hover lift               | Not started |
+| AN-21 | Change-log toggle switch            | Not started |
+| AN-22 | Update progress bar                 | Not started |
+| AN-23 | Diagram focus fades                 | Not started |
+| AN-24 | Tab drag reorder motion             | Not started |
+| AN-25 | Sidebar drag overlay                | Not started |
+| AN-26 | Tag swatch hover                    | Not started |
+| AN-27 | Editor caret and smooth scrolling   | Not started |
+
+### Vd. Transitions
+
+| ID    | Item                                      | Status      |
+| ----- | ----------------------------------------- | ----------- |
+| TR-01 | Navbar / outline / window-control buttons | Not started |
+| TR-02 | Tabs                                      | Not started |
+| TR-03 | Database selector, secondary buttons      | Not started |
+| TR-04 | Sidebar items                             | Not started |
+| TR-05 | Query editor toolbar buttons              | Not started |
+| TR-06 | Grid sort icon                            | Not started |
+| TR-07 | Welcome new button                        | Not started |
+| TR-08 | Welcome row menu button                   | Not started |
+| TR-09 | Theme mode switch                         | Not started |
+| TR-10 | Display settings controls                 | Not started |
+| TR-11 | Table creator inputs/rows                 | Not started |
+| TR-12 | Form, browse and modal buttons            | Not started |
+| TR-13 | Changelog entries                         | Not started |
+| TR-14 | Tab close button                          | Not started |
+
+### Ve. Element specs
+
+| ID    | Item                                    | Status      |
+| ----- | --------------------------------------- | ----------- |
+| EL-01 | Workspace navbar                        | Not started |
+| EL-02 | Window controls                         | Not started |
+| EL-03 | Sidebar                                 | Not started |
+| EL-04 | Tab bar                                 | Not started |
+| EL-05 | Table toolbar                           | Not started |
+| EL-06 | Data grid                               | Not started |
+| EL-07 | Cell editor                             | Not started |
+| EL-08 | Query editor chrome                     | Not started |
+| EL-09 | Results pane                            | Not started |
+| EL-10 | Dialogs                                 | Not started |
+| EL-11 | BaseModal                               | Not started |
+| EL-12 | Menus                                   | Not started |
+| EL-13 | Themed select                           | Not started |
+| EL-14 | Toast                                   | Not started |
+| EL-15 | Welcome screen                          | Not started |
+| EL-16 | Connection editor                       | Not started |
+| EL-17 | Vault / prompt / error / update windows | Not started |
+| EL-18 | Preferences modal                       | Not started |
+| EL-19 | Changelog and edit pane                 | Not started |
+| EL-20 | Table creator                           | Not started |
+| EL-21 | Loaders and processing window           | Not started |
+| EL-22 | Empty states and kbd chips              | Not started |
+
+### Vf. Browser-native controls
+
+| ID     | Item                                     | Status      |
+| ------ | ---------------------------------------- | ----------- |
+| NAT-01 | Checkboxes (incl. indeterminate)         | Not started |
+| NAT-02 | Range slider                             | Not started |
+| NAT-03 | Plain select with chevron                | Not started |
+| NAT-04 | Text inputs, textareas, caret, selection | Not started |
+| NAT-05 | Native title bars                        | Not started |
+| NAT-06 | Tooltips                                 | Not started |
+
+### Vg. GPUI gaps to build
+
+| ID     | Item                                           | Status      |
+| ------ | ---------------------------------------------- | ----------- |
+| GAP-01 | Conic-gradient border                          | Not started |
+| GAP-02 | Inset shadows                                  | Not started |
+| GAP-03 | color-mix / brightness helpers                 | Not started |
+| GAP-04 | Keyframe helper with delay, fill, cubic-bezier | Not started |
+| GAP-05 | SVG stroke-dash animations                     | Not started |
+| GAP-06 | OS reduced-motion detection                    | Not started |
+| GAP-07 | Whole-UI zoom via rem                          | Not started |
+| GAP-08 | Bundle Inter + JetBrains Mono                  | Not started |
+| GAP-09 | Icon SVG export from react-icons               | Not started |
+| GAP-10 | Transparent undecorated window                 | Not started |
+| GAP-11 | Marquee scroll                                 | Not started |
+| GAP-12 | Monaco-level editor features                   | Not started |
+| GAP-13 | Diagram canvas                                 | Not started |
+
+## 9. Ship and remove Tauri
+
+| ID   | Item                                                                                                              | Status      |
+| ---- | ----------------------------------------------------------------------------------------------------------------- | ----------- |
+| D-01 | Windows installer (x64)                                                                                           | Not started |
+| D-02 | macOS universal build, signing and notarization                                                                   | Not started |
+| D-03 | Linux AppImage, DEB, RPM                                                                                          | Not started |
+| D-04 | App icons and metadata (identifier, version sync script in Rust/shell)                                            | Not started |
+| D-05 | Updater: check at launch and on demand, skip version, release notes, download/verify/install/relaunch             | Not started |
+| D-06 | Same signing key as Tauri (`TAURI_SIGNING_PRIVATE_KEY` pubkey); manifest compatible or migrated                   | Not started |
+| D-07 | Upgrade path tested: last Tauri release → GPUI release                                                            | Not started |
+| D-08 | Pre-release versions for `-suffix` tags                                                                           | Not started |
+| D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | Not started |
+| D-10 | New `release.yml`                                                                                                 | Not started |
+| D-11 | Oracle Instant Client runtime note retained                                                                       | Not started |
+| D-12 | Manual parity pass (port `ideas/test.md` checklist)                                                               | Not started |
+| D-13 | Security re-audit; update `ideas/SECURITY_AUDIT.md`                                                               | Not started |
+| D-14 | Delete `src/`, `src-tauri/`, `index.html`, `public/`, JS toolchain files                                          | Not started |
+| D-15 | Rewrite README.md and CLAUDE.md                                                                                   | Not started |
+| D-16 | Rewrite `.claude/skills/*` (add-tauri-command → obsolete; verify, engine-support, app-db-migration updated)       | Not started |
+| D-17 | Existing users' `app_data.db`, keyring entries and settings carry over (localStorage prefs migration best-effort) | Not started |
+| D-18 | Merge `gpui-migration` → `main` in one go (owner decision); release `1.0.0-Snapshot-1`                            | Not started |
+
+---
+
+## Appendix: backend command mapping
+
+Every Tauri command and where it goes. "Core op" means a plain function in `dbplus-core::ops` that the GPUI views call through `BackendHandle`.
+
+| Command                       | Destination                        | Status      |
+| ----------------------------- | ---------------------------------- | ----------- |
+| save_connection               | Core op                            | Not started |
+| list_connections              | Core op                            | Not started |
+| export_connection_profiles    | Core op                            | Not started |
+| import_connection_profiles    | Core op                            | Not started |
+| diagnose_connection_config    | Core op                            | Not started |
+| cancel_connection_diagnostics | Core op                            | Not started |
+| verify_connection_by_id       | Core op                            | Not started |
+| verify_connection_manual      | Core op                            | Not started |
+| delete_connection             | Core op                            | Not started |
+| update_connection             | Core op                            | Not started |
+| get_connection_string         | Core op (returns `SessionId`)      | Not started |
+| save_credential               | Core op                            | Not started |
+| list_credentials              | Core op                            | Not started |
+| delete_credential             | Core op                            | Not started |
+| save_ssh_key                  | Core op                            | Not started |
+| list_ssh_keys                 | Core op                            | Not started |
+| delete_ssh_key                | Core op                            | Not started |
+| save_tls_certificate          | Core op                            | Not started |
+| list_tls_certificates         | Core op                            | Not started |
+| delete_tls_certificate        | Core op                            | Not started |
+| get_tables                    | Core op                            | Not started |
+| execute_query                 | Core op                            | Not started |
+| get_columns                   | Core op                            | Not started |
+| get_table_schema              | Core op                            | Not started |
+| truncate_table                | Core op                            | Not started |
+| drop_table                    | Core op                            | Not started |
+| duplicate_table               | Core op                            | Not started |
+| get_databases                 | Core op                            | Not started |
+| export_schema                 | Core op (path check, C-06)         | Not started |
+| import_schema                 | Core op (path check, C-06)         | Not started |
+| create_database               | Core op                            | Not started |
+| duplicate_database            | Core op                            | Not started |
+| delete_database               | Core op                            | Not started |
+| get_table_data                | Core op                            | Not started |
+| create_table                  | Core op                            | Not started |
+| update_record                 | Core op                            | Not started |
+| delete_record                 | Core op                            | Not started |
+| preview_batch_changes         | Core op                            | Not started |
+| cancel_change_operation       | Core op                            | Not started |
+| apply_batch_changes           | Core op                            | Not started |
+| create_tag                    | Core op                            | Not started |
+| update_tag                    | Core op                            | Not started |
+| delete_tag                    | Core op                            | Not started |
+| get_tags                      | Core op                            | Not started |
+| assign_tag                    | Core op                            | Not started |
+| remove_tag_from_table         | Core op                            | Not started |
+| get_table_tags                | Core op                            | Not started |
+| get_sidebar_view              | Core op                            | Not started |
+| save_query                    | Core op                            | Not started |
+| list_queries                  | Core op                            | Not started |
+| delete_query                  | Core op                            | Not started |
+| update_query                  | Core op                            | Not started |
+| save_table_filters            | Core op                            | Not started |
+| get_table_filters             | Core op                            | Not started |
+| delete_table_filters          | Core op                            | Not started |
+| record_app_event              | Core op                            | Not started |
+| list_app_events               | Core op                            | Not started |
+| clear_app_events              | Core op                            | Not started |
+| create_session                | Core op                            | Not started |
+| close_session                 | Core op                            | Not started |
+| check_session_health          | Core op                            | Not started |
+| open_connection_window        | GPUI window opener (WIN-02)        | Not started |
+| open_error_window             | GPUI window opener (WIN-06)        | Not started |
+| take_window_error             | Dropped: payload passed in-process | Dropped     |
+| open_loading_window           | GPUI window opener (WIN-08)        | Not started |
+| close_loading_window          | GPUI window close (WIN-08)         | Not started |
+| report_frontend_error         | Panic hook + app event             | Not started |

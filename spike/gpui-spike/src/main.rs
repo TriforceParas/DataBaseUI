@@ -3,6 +3,8 @@
 //! Tabs: (1) 200k x 20 data grid with pending-change tints, (2) SQL editor,
 //! (3) widgets + tokio bridge. A live FPS readout sits in the header.
 
+mod visuals;
+
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -93,6 +95,7 @@ enum Tab {
     Grid,
     Editor,
     Widgets,
+    Visuals,
 }
 
 struct Spike {
@@ -130,7 +133,7 @@ impl Spike {
                 .expect("tokio runtime"),
         );
         Self {
-            tab: Tab::Grid,
+            tab: match std::env::var("SPIKE_TAB").as_deref() { Ok("visuals") => Tab::Visuals, Ok("editor") => Tab::Editor, Ok("widgets") => Tab::Widgets, _ => Tab::Grid },
             table,
             editor,
             focus: cx.focus_handle(),
@@ -143,12 +146,17 @@ impl Spike {
         }
     }
 
+    /// Seconds since the Visuals tab was opened, for the delayed-rise demo (loops every 2 s).
+    fn visuals_t(&self) -> f32 {
+        visuals::elapsed() % 2.0
+    }
+
     fn tick_fps(&mut self) {
         self.frames += 1;
         let elapsed = self.window_start.elapsed();
         if elapsed >= Duration::from_secs(1) {
             self.fps = self.frames as f32 / elapsed.as_secs_f32();
-            eprintln!("[spike] tab={} fps={:.1}", match self.tab { Tab::Grid => "grid", Tab::Editor => "editor", Tab::Widgets => "widgets" }, self.fps);
+            eprintln!("[spike] tab={} fps={:.1}", match self.tab { Tab::Grid => "grid", Tab::Editor => "editor", Tab::Widgets => "widgets", Tab::Visuals => "visuals" }, self.fps);
             self.frames = 0;
             self.window_start = Instant::now();
         }
@@ -232,6 +240,7 @@ impl Render for Spike {
                     ),
                 )
                 .into_any_element(),
+            Tab::Visuals => visuals::gallery(cx, self.visuals_t()).into_any_element(),
             Tab::Widgets => v_flex()
                 .p_4()
                 .gap_3()
@@ -293,6 +302,8 @@ impl Render for Spike {
                     .child(self.tab_button("t1", "Grid 200k×20", Tab::Grid, cx))
                     .child(self.tab_button("t2", "Editor", Tab::Editor, cx))
                     .child(self.tab_button("t3", "Widgets", Tab::Widgets, cx))
+                    .child(self.tab_button("t4", "Visuals", Tab::Visuals, cx))
+                    .child(Button::new("proc").label("Processing window").on_click(cx.listener(|_, _, _, cx| visuals::open_processing_window(cx))))
                     .child(div().flex_1())
                     .child(div().text_sm().child(format!("{:.0} fps", self.fps))),
             )
@@ -308,8 +319,12 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1200.), px(800.)), cx))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Spike::new(window, cx)))
-            .detach_and_log_err(cx);
+        if std::env::var_os("SPIKE_PROCESSING").is_some() {
+            visuals::open_processing_window(cx);
+        } else {
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Spike::new(window, cx)))
+                .detach_and_log_err(cx);
+        }
         cx.activate(true);
     });
 }

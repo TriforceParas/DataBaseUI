@@ -13,8 +13,8 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | Area                               | Rows | Done |
 | ---------------------------------- | ---: | ---: |
-| 0. Spike                           |    9 |    0 |
-| 1. Core extraction                 |   20 |    0 |
+| 0. Spike                           |    9 |    2 |
+| 1. Core extraction                 |   20 |   19 |
 | 2. App shell and foundations       |   18 |    0 |
 | 3. Connections                     |   38 |    0 |
 | 4. Workspace browsing              |   45 |    0 |
@@ -24,7 +24,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | 8. Logs, preferences, export       |   21 |    0 |
 | 9. Ship and remove Tauri           |   18 |    0 |
 | V. Visual and motion parity        |   99 |    0 |
-| Backend command mapping (appendix) |   67 |    0 |
+| Backend command mapping (appendix) |   67 |   58 |
 
 ---
 
@@ -44,28 +44,28 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 ## 1. Core extraction (`crates/dbplus-core`)
 
-| ID   | Item                                                                                                                                               | Source                                                                              | Notes                                                                                                                                                                                                                                                                                                                         | Status      |
-| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| C-01 | Root Cargo workspace (`crates/*`, `src-tauri`)                                                                                                     | —                                                                                   | Deviation: `crates/dbplus-core` is a standalone crate (own lockfile) that `src-tauri` depends on by path. A shared root workspace would force one lockfile across Tauri and the GPUI stack; consolidate in Phase 9 when `src-tauri` is deleted                                                                                | Done        |
-| C-02 | Move `db/` (pool, session, state, app_store) into core                                                                                             | `src-tauri/src/db/`                                                                 | `db/` moved with `git mv`; `src-tauri` re-exports it so `crate::db::…` paths are unchanged                                                                                                                                                                                                                                    | Done        |
-| C-03 | Move `services/`, `catalog.rs`, `models.rs`, `utils.rs` into core                                                                                  | `src-tauri/src/`                                                                    | Also moved: filter types (`filter.rs`) and `TlsMaterial`, which the data layer needed. `pub(crate)` items are now `pub`. 30 tests run in core                                                                                                                                                                                 | Done        |
-| C-04 | App data dir without `AppHandle` (`directories` crate), same path as today                                                                         | `db/app_store.rs`                                                                   | `dbplus_core::paths::app_data_dir()` = `dirs::data_dir()/com.dbplus.sqlmanager`, identical to Tauri's; Tauri now calls it too. Test guards the identifier against `tauri.conf.json`                                                                                                                                           | Done        |
-| C-05 | Command bodies → `ops::*` async fns on `&AppState` (connection, credential, ssh, tls, crud, db_ops, filter, logging, saved, session, sidebar, tag) | `commands/*.rs`                                                                     | All 67 commands except the window-management ones (dropped by design) are `ops::*` fns in `crates/dbplus-core/src/ops/`; Tauri keeps one-line wrappers, so its surface is unchanged. `create_session` takes a `credential_handoff_key` instead of a window label                                                              | Done        |
-| C-06 | Replace `fs_scope` checks in schema import/export with canonical-path validation                                                                   | `commands/db_ops.rs`                                                                | Core takes an injected `PathAuthorizer` (`&dyn Fn(&Path)->bool`) in `export_schema`/`import_schema`; Tauri passes its fs scope. The GPUI app supplies a check against the folder chosen in the native picker (done with X-xx rows)                                                                                            | Done        |
-| C-07 | Typed `SessionId` (keep string form for Tauri wrappers)                                                                                            | `db/session.rs`                                                                     |                                                                                                                                                                                                                                                                                                                               | Not started |
-| C-08 | ALTER TABLE add/drop column SQL generation moved from frontend into `ddl_sql`                                                                      | `TableCreator.tsx:460-480`                                                          | `ddl_sql::add_column` / `drop_column` (mysql, postgres, sqlite): escaped identifiers, validated type, quoted defaults, no PK/auto-increment on ADD; 4 tests. The old React code interpolated names unescaped                                                                                                                  | Done        |
-| C-09 | Engine-aware "retry with FK checks disabled" in core                                                                                               | `useChangeManager.ts:342`                                                           | `ops::crud::retry_without_fk_checks`: MySQL only, one acquired connection (the TS version's separate pool calls could miss the `SET`), single-statement validation, always re-enables checks                                                                                                                                  | Done        |
-| C-10 | Single statement splitter (drop TS duplicate)                                                                                                      | `features/sql/statements.ts`, `utils::split_sql_statements`                         | `services::sql_split` ports statements.ts with byte offsets and `statement_at`, dialect options (backslash escapes, `$$` bodies, `[ident]`); 9 tests. `utils::split_sql_statements` is still used by execution and the read-only policy: unifying them changes what gets executed (see plan §9), so it is a separate decision | In progress |
-| C-11 | Port engine capability matrix                                                                                                                      | `features/connections/engineCapabilities.ts`                                        | `features::engines`: `Engine` + `Capability` matrix, ports, TLS modes, runtime requirement; 4 tests                                                                                                                                                                                                                           | Done        |
-| C-12 | Port connection URL parser + Supabase/Neon endpoint detection                                                                                      | `features/connections/connectionUrl.ts`                                             | `features::connection_url::parse_connection_url` (WHATWG parsing via `url`, same messages, never returns the password); Supabase/Neon rules already in `services::cloud_postgres`; 6 tests                                                                                                                                    | Done        |
-| C-13 | Port filter model (empty group, count enabled, predicate preview)                                                                                  | `features/filters/filterModel.ts`                                                   | `features::filter_model`: empty group, enabled count, predicate preview with numbered placeholders; 3 tests                                                                                                                                                                                                                   | Done        |
-| C-14 | Port default-value options and generated-column rules                                                                                              | `features/schema/defaultValueOptions.ts`                                            | `features::defaults`: default-value options, generated-column and auto-increment rules; 5 tests                                                                                                                                                                                                                               | Done        |
-| C-15 | Port relationship colour hashing                                                                                                                   | `features/schema/relationshipColors.ts`                                             | `features::relationship_colors`: FNV hash over UTF-16 units, palette collision walk, HSL overflow, and an ICU-style `locale_compare` (JS `localeCompare` sorts `_` before `.`); 5 tests                                                                                                                                       | Done        |
-| C-16 | Port SQL completion data (keywords, dialect functions, referenced tables)                                                                          | `features/sql/completion.ts`                                                        | `features::completion` (+ generated keyword/function tables): referenced tables and aliases, alias-dot columns, group order, dialect functions, snippets; 6 tests. The editor popup adapter is built in Phase 5                                                                                                               | Done        |
-| C-17 | Port row identifiers, sensitive-column detection, relative time, CSV/JSON generation                                                               | `utils/rowIdentifiers.ts`, `sensitiveData.ts`, `relativeTime.ts`, `dataHandlers.ts` | `features::{row_identifier, sensitive, relative_time, data_export}`: PK-or-all-columns identifier, sensitive-column rules + 60 s clear constant, relative labels, CSV/JSON text byte-compatible with the React output; 18 tests                                                                                               | Done        |
-| C-18 | Prefs store (`settings.json`, 0600): theme, zoom, change-log toggle, export dir, skipped update version, remembered tabs                           | `useAppSystem.ts`, `themeUtils.ts`, `updateManager.ts`, `workspaceMemory.ts`        | Replaces localStorage                                                                                                                                                                                                                                                                                                         | Not started |
-| C-19 | Tauri app still passes full test suite on top of core                                                                                              | —                                                                                   | Tauri crate builds on core: 14 + 30 = 44 tests, fmt and clippy `-D warnings` clean on both crates; CI runs both                                                                                                                                                                                                               | Done        |
-| C-20 | Fix local Vitest failure on Node 26 (`localStorage` shadowing)                                                                                     | `vitest.setup.ts` / `vite.config.ts`                                                | `vitest.setup.ts` installs an in-memory Storage when Node's own is unusable. 82/82 frontend tests pass on Node 26 (was 5 failing); lint, typecheck, prettier clean                                                                                                                                                            | Done        |
+| ID   | Item                                                                                                                                               | Source                                                                              | Notes                                                                                                                                                                                                                                                                                                                                  | Status      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| C-01 | Root Cargo workspace (`crates/*`, `src-tauri`)                                                                                                     | —                                                                                   | Deviation: `crates/dbplus-core` is a standalone crate (own lockfile) that `src-tauri` depends on by path. A shared root workspace would force one lockfile across Tauri and the GPUI stack; consolidate in Phase 9 when `src-tauri` is deleted                                                                                         | Done        |
+| C-02 | Move `db/` (pool, session, state, app_store) into core                                                                                             | `src-tauri/src/db/`                                                                 | `db/` moved with `git mv`; `src-tauri` re-exports it so `crate::db::…` paths are unchanged                                                                                                                                                                                                                                             | Done        |
+| C-03 | Move `services/`, `catalog.rs`, `models.rs`, `utils.rs` into core                                                                                  | `src-tauri/src/`                                                                    | Also moved: filter types (`filter.rs`) and `TlsMaterial`, which the data layer needed. `pub(crate)` items are now `pub`. 30 tests run in core                                                                                                                                                                                          | Done        |
+| C-04 | App data dir without `AppHandle` (`directories` crate), same path as today                                                                         | `db/app_store.rs`                                                                   | `dbplus_core::paths::app_data_dir()` = `dirs::data_dir()/com.dbplus.sqlmanager`, identical to Tauri's; Tauri now calls it too. Test guards the identifier against `tauri.conf.json`                                                                                                                                                    | Done        |
+| C-05 | Command bodies → `ops::*` async fns on `&AppState` (connection, credential, ssh, tls, crud, db_ops, filter, logging, saved, session, sidebar, tag) | `commands/*.rs`                                                                     | All 67 commands except the window-management ones (dropped by design) are `ops::*` fns in `crates/dbplus-core/src/ops/`; Tauri keeps one-line wrappers, so its surface is unchanged. `create_session` takes a `credential_handoff_key` instead of a window label                                                                       | Done        |
+| C-06 | Replace `fs_scope` checks in schema import/export with canonical-path validation                                                                   | `commands/db_ops.rs`                                                                | Core takes an injected `PathAuthorizer` (`&dyn Fn(&Path)->bool`) in `export_schema`/`import_schema`; Tauri passes its fs scope. The GPUI app supplies a check against the folder chosen in the native picker (done with X-xx rows)                                                                                                     | Done        |
+| C-07 | Typed `SessionId` (keep string form for Tauri wrappers)                                                                                            | `db/session.rs`                                                                     | `db::SessionId` (`session:<uuid>`, strict `parse`, `generate`, `Display`); replaces three ad-hoc prefix checks; string form unchanged for Tauri. 2 tests                                                                                                                                                                               | Done        |
+| C-08 | ALTER TABLE add/drop column SQL generation moved from frontend into `ddl_sql`                                                                      | `TableCreator.tsx:460-480`                                                          | `ddl_sql::add_column` / `drop_column` (mysql, postgres, sqlite): escaped identifiers, validated type, quoted defaults, no PK/auto-increment on ADD; 4 tests. The old React code interpolated names unescaped                                                                                                                           | Done        |
+| C-09 | Engine-aware "retry with FK checks disabled" in core                                                                                               | `useChangeManager.ts:342`                                                           | `ops::crud::retry_without_fk_checks`: MySQL only, one acquired connection (the TS version's separate pool calls could miss the `SET`), single-statement validation, always re-enables checks                                                                                                                                           | Done        |
+| C-10 | Single statement splitter (drop TS duplicate)                                                                                                      | `features/sql/statements.ts`, `utils::split_sql_statements`                         | `services::sql_split` ports statements.ts with byte offsets and `statement_at`, dialect options (backslash escapes, `$$` bodies, `[ident]`); 9 tests. `utils::split_sql_statements` is still used by execution and the read-only policy: unifying them changes what gets executed (see plan §9), so it is a separate decision          | In progress |
+| C-11 | Port engine capability matrix                                                                                                                      | `features/connections/engineCapabilities.ts`                                        | `features::engines`: `Engine` + `Capability` matrix, ports, TLS modes, runtime requirement; 4 tests                                                                                                                                                                                                                                    | Done        |
+| C-12 | Port connection URL parser + Supabase/Neon endpoint detection                                                                                      | `features/connections/connectionUrl.ts`                                             | `features::connection_url::parse_connection_url` (WHATWG parsing via `url`, same messages, never returns the password); Supabase/Neon rules already in `services::cloud_postgres`; 6 tests                                                                                                                                             | Done        |
+| C-13 | Port filter model (empty group, count enabled, predicate preview)                                                                                  | `features/filters/filterModel.ts`                                                   | `features::filter_model`: empty group, enabled count, predicate preview with numbered placeholders; 3 tests                                                                                                                                                                                                                            | Done        |
+| C-14 | Port default-value options and generated-column rules                                                                                              | `features/schema/defaultValueOptions.ts`                                            | `features::defaults`: default-value options, generated-column and auto-increment rules; 5 tests                                                                                                                                                                                                                                        | Done        |
+| C-15 | Port relationship colour hashing                                                                                                                   | `features/schema/relationshipColors.ts`                                             | `features::relationship_colors`: FNV hash over UTF-16 units, palette collision walk, HSL overflow, and an ICU-style `locale_compare` (JS `localeCompare` sorts `_` before `.`); 5 tests                                                                                                                                                | Done        |
+| C-16 | Port SQL completion data (keywords, dialect functions, referenced tables)                                                                          | `features/sql/completion.ts`                                                        | `features::completion` (+ generated keyword/function tables): referenced tables and aliases, alias-dot columns, group order, dialect functions, snippets; 6 tests. The editor popup adapter is built in Phase 5                                                                                                                        | Done        |
+| C-17 | Port row identifiers, sensitive-column detection, relative time, CSV/JSON generation                                                               | `utils/rowIdentifiers.ts`, `sensitiveData.ts`, `relativeTime.ts`, `dataHandlers.ts` | `features::{row_identifier, sensitive, relative_time, data_export}`: PK-or-all-columns identifier, sensitive-column rules + 60 s clear constant, relative labels, CSV/JSON text byte-compatible with the React output; 18 tests                                                                                                        | Done        |
+| C-18 | Prefs store (`settings.json`, 0600): theme, zoom, change-log toggle, export dir, skipped update version, remembered tabs                           | `useAppSystem.ts`, `themeUtils.ts`, `updateManager.ts`, `workspaceMemory.ts`        | `prefs::Prefs` in `settings.json` (atomic write, 0600, corrupt file set aside, fails open): theme, zoom (0.5–2.0, step 0.1, no float drift), change-log toggle, default export path, skipped update version, per-connection remembered tabs and one-shot restore request. Old webview `localStorage` values are not migrated. 10 tests | Done        |
+| C-19 | Tauri app still passes full test suite on top of core                                                                                              | —                                                                                   | Tauri crate builds on core: 14 + 30 = 44 tests, fmt and clippy `-D warnings` clean on both crates; CI runs both                                                                                                                                                                                                                        | Done        |
+| C-20 | Fix local Vitest failure on Node 26 (`localStorage` shadowing)                                                                                     | `vitest.setup.ts` / `vite.config.ts`                                                | `vitest.setup.ts` installs an in-memory Storage when Node's own is unusable. 82/82 frontend tests pass on Node 26 (was 5 failing); lint, typecheck, prettier clean                                                                                                                                                                     | Done        |
 
 ## 2. App shell and foundations (`crates/dbplus-app`)
 
@@ -630,71 +630,71 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 ## Appendix: backend command mapping
 
-Every Tauri command and where it goes. "Core op" means a plain function in `dbplus-core::ops` that the GPUI views call through `BackendHandle`.
+Every Tauri command and where it goes. "Core op" means a plain function in `dbplus-core::ops` that the GPUI views call through `BackendHandle`. For those rows, `Done` means the function exists in `ops/` (checked by script); wiring each one into a GPUI view is tracked by the feature rows.
 
 | Command                       | Destination                        | Status      |
 | ----------------------------- | ---------------------------------- | ----------- |
-| save_connection               | Core op                            | Not started |
-| list_connections              | Core op                            | Not started |
-| export_connection_profiles    | Core op                            | Not started |
-| import_connection_profiles    | Core op                            | Not started |
-| diagnose_connection_config    | Core op                            | Not started |
-| cancel_connection_diagnostics | Core op                            | Not started |
-| verify_connection_by_id       | Core op                            | Not started |
-| verify_connection_manual      | Core op                            | Not started |
-| delete_connection             | Core op                            | Not started |
-| update_connection             | Core op                            | Not started |
+| save_connection               | Core op                            | Done        |
+| list_connections              | Core op                            | Done        |
+| export_connection_profiles    | Core op                            | Done        |
+| import_connection_profiles    | Core op                            | Done        |
+| diagnose_connection_config    | Core op                            | Done        |
+| cancel_connection_diagnostics | Core op                            | Done        |
+| verify_connection_by_id       | Core op                            | Done        |
+| verify_connection_manual      | Core op                            | Done        |
+| delete_connection             | Core op                            | Done        |
+| update_connection             | Core op                            | Done        |
 | get_connection_string         | Core op (returns `SessionId`)      | Not started |
-| save_credential               | Core op                            | Not started |
-| list_credentials              | Core op                            | Not started |
-| delete_credential             | Core op                            | Not started |
-| save_ssh_key                  | Core op                            | Not started |
-| list_ssh_keys                 | Core op                            | Not started |
-| delete_ssh_key                | Core op                            | Not started |
-| save_tls_certificate          | Core op                            | Not started |
-| list_tls_certificates         | Core op                            | Not started |
-| delete_tls_certificate        | Core op                            | Not started |
-| get_tables                    | Core op                            | Not started |
-| execute_query                 | Core op                            | Not started |
-| get_columns                   | Core op                            | Not started |
-| get_table_schema              | Core op                            | Not started |
-| truncate_table                | Core op                            | Not started |
-| drop_table                    | Core op                            | Not started |
-| duplicate_table               | Core op                            | Not started |
-| get_databases                 | Core op                            | Not started |
+| save_credential               | Core op                            | Done        |
+| list_credentials              | Core op                            | Done        |
+| delete_credential             | Core op                            | Done        |
+| save_ssh_key                  | Core op                            | Done        |
+| list_ssh_keys                 | Core op                            | Done        |
+| delete_ssh_key                | Core op                            | Done        |
+| save_tls_certificate          | Core op                            | Done        |
+| list_tls_certificates         | Core op                            | Done        |
+| delete_tls_certificate        | Core op                            | Done        |
+| get_tables                    | Core op                            | Done        |
+| execute_query                 | Core op                            | Done        |
+| get_columns                   | Core op                            | Done        |
+| get_table_schema              | Core op                            | Done        |
+| truncate_table                | Core op                            | Done        |
+| drop_table                    | Core op                            | Done        |
+| duplicate_table               | Core op                            | Done        |
+| get_databases                 | Core op                            | Done        |
 | export_schema                 | Core op (path check, C-06)         | Not started |
 | import_schema                 | Core op (path check, C-06)         | Not started |
-| create_database               | Core op                            | Not started |
-| duplicate_database            | Core op                            | Not started |
-| delete_database               | Core op                            | Not started |
-| get_table_data                | Core op                            | Not started |
-| create_table                  | Core op                            | Not started |
-| update_record                 | Core op                            | Not started |
-| delete_record                 | Core op                            | Not started |
-| preview_batch_changes         | Core op                            | Not started |
-| cancel_change_operation       | Core op                            | Not started |
-| apply_batch_changes           | Core op                            | Not started |
-| create_tag                    | Core op                            | Not started |
-| update_tag                    | Core op                            | Not started |
-| delete_tag                    | Core op                            | Not started |
-| get_tags                      | Core op                            | Not started |
-| assign_tag                    | Core op                            | Not started |
-| remove_tag_from_table         | Core op                            | Not started |
-| get_table_tags                | Core op                            | Not started |
-| get_sidebar_view              | Core op                            | Not started |
-| save_query                    | Core op                            | Not started |
-| list_queries                  | Core op                            | Not started |
-| delete_query                  | Core op                            | Not started |
-| update_query                  | Core op                            | Not started |
-| save_table_filters            | Core op                            | Not started |
-| get_table_filters             | Core op                            | Not started |
-| delete_table_filters          | Core op                            | Not started |
-| record_app_event              | Core op                            | Not started |
-| list_app_events               | Core op                            | Not started |
-| clear_app_events              | Core op                            | Not started |
-| create_session                | Core op                            | Not started |
-| close_session                 | Core op                            | Not started |
-| check_session_health          | Core op                            | Not started |
+| create_database               | Core op                            | Done        |
+| duplicate_database            | Core op                            | Done        |
+| delete_database               | Core op                            | Done        |
+| get_table_data                | Core op                            | Done        |
+| create_table                  | Core op                            | Done        |
+| update_record                 | Core op                            | Done        |
+| delete_record                 | Core op                            | Done        |
+| preview_batch_changes         | Core op                            | Done        |
+| cancel_change_operation       | Core op                            | Done        |
+| apply_batch_changes           | Core op                            | Done        |
+| create_tag                    | Core op                            | Done        |
+| update_tag                    | Core op                            | Done        |
+| delete_tag                    | Core op                            | Done        |
+| get_tags                      | Core op                            | Done        |
+| assign_tag                    | Core op                            | Done        |
+| remove_tag_from_table         | Core op                            | Done        |
+| get_table_tags                | Core op                            | Done        |
+| get_sidebar_view              | Core op                            | Done        |
+| save_query                    | Core op                            | Done        |
+| list_queries                  | Core op                            | Done        |
+| delete_query                  | Core op                            | Done        |
+| update_query                  | Core op                            | Done        |
+| save_table_filters            | Core op                            | Done        |
+| get_table_filters             | Core op                            | Done        |
+| delete_table_filters          | Core op                            | Done        |
+| record_app_event              | Core op                            | Done        |
+| list_app_events               | Core op                            | Done        |
+| clear_app_events              | Core op                            | Done        |
+| create_session                | Core op                            | Done        |
+| close_session                 | Core op                            | Done        |
+| check_session_health          | Core op                            | Done        |
 | open_connection_window        | GPUI window opener (WIN-02)        | Not started |
 | open_error_window             | GPUI window opener (WIN-06)        | Not started |
 | take_window_error             | Dropped: payload passed in-process | Dropped     |

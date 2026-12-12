@@ -5,9 +5,7 @@ use crate::ops::connection::{
 use serde::Serialize;
 
 pub async fn close_session(state: &AppState, session_id: String) -> Result<(), String> {
-    if !session_id.starts_with("session:") {
-        return Err("Invalid session handle".to_string());
-    }
+    crate::db::SessionId::parse(&session_id)?;
     state.sessions.remove_session(&session_id);
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! Opaque backend sessions: the renderer only ever holds a `session:<uuid>` handle.
+//! Opaque backend sessions: the UI only ever holds a `session:<uuid>` handle.
 
 use super::*;
 use std::collections::HashMap;
@@ -19,6 +19,37 @@ pub struct Session {
     pub query_row_limit: usize,
     pub query_result_limit_bytes: usize,
     pub environment: String,
+}
+
+/// A session handle: `session:` followed by a UUID. Parsing is strict, so a malformed or tampered
+/// handle is rejected before any lookup. The string form is what crosses into the UI layer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SessionId(String);
+
+impl SessionId {
+    const PREFIX: &'static str = "session:";
+
+    pub fn generate() -> Self {
+        Self(format!("{}{}", Self::PREFIX, uuid::Uuid::new_v4()))
+    }
+
+    pub fn parse(value: &str) -> Result<Self, String> {
+        value
+            .strip_prefix(Self::PREFIX)
+            .filter(|rest| uuid::Uuid::parse_str(rest).is_ok())
+            .map(|_| Self(value.to_string()))
+            .ok_or_else(|| "Invalid session handle".to_string())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SessionId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 pub struct SessionManager {
@@ -62,7 +93,7 @@ impl SessionManager {
             query_result_limit_bytes,
             environment,
         } = config;
-        let id = format!("session:{}", uuid::Uuid::new_v4());
+        let id = SessionId::generate().to_string();
         let session = Session {
             connection_id,
             database_name,
@@ -113,7 +144,7 @@ pub async fn get_connection(
     state: &AppState,
     connection_string: &str,
 ) -> Result<PoolWrapper, String> {
-    if connection_string.starts_with("session:") {
+    if SessionId::parse(connection_string).is_ok() {
         if let Some(session) = state.sessions.get_session(connection_string) {
             return Ok(session.pool);
         }
@@ -162,4 +193,30 @@ pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionP
         query_row_limit: session.query_row_limit,
         query_result_limit_bytes: session.query_result_limit_bytes,
     })
+}
+
+#[cfg(test)]
+mod session_id_tests {
+    use super::SessionId;
+
+    #[test]
+    fn generated_ids_parse_and_round_trip() {
+        let id = SessionId::generate();
+        assert_eq!(SessionId::parse(id.as_str()).unwrap(), id);
+        assert!(id.to_string().starts_with("session:"));
+    }
+
+    #[test]
+    fn malformed_handles_are_rejected() {
+        for bad in [
+            "",
+            "session:",
+            "session:not-a-uuid",
+            "Session:8f14e45f-ceea-467a-9575-1d3ad1b9b1de",
+            "postgres://user@host/db",
+            " session:8f14e45f-ceea-467a-9575-1d3ad1b9b1de",
+        ] {
+            assert!(SessionId::parse(bad).is_err(), "{bad:?}");
+        }
+    }
 }

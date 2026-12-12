@@ -29,7 +29,7 @@ pub async fn get_sidebar_view(
     // vault credentials never cross the IPC boundary.
     let session_id = connection_string
         .as_deref()
-        .filter(|value| value.starts_with("session:"))
+        .filter(|value| crate::db::SessionId::parse(value).is_ok())
         .ok_or("An active database session is required")?;
     let session = state
         .sessions

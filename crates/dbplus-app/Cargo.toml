@@ -12,8 +12,7 @@ publish = false
 
 [dependencies]
 dbplus-core = { path = "../dbplus-core" }
-# Wayland only for now; add the `x11` feature once `libxkbcommon-x11` is available to build against.
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages", "x11"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 sqlx = { version = "0.8.6", features = ["any", "sqlite"] }
 serde = { version = "1.0", features = ["derive"] }

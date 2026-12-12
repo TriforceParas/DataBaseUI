@@ -3,6 +3,7 @@
 pub mod assets;
 pub mod db_icon;
 pub mod easing;
+pub mod form;
 #[rustfmt::skip]
 pub mod icon_names;
 pub mod loader;

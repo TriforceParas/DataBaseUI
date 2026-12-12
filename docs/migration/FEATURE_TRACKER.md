@@ -110,25 +110,25 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 ### 3b. Connection editor window (`windows/ConnectionWindow.tsx`)
 
-| ID    | Feature                                                                                                  | Notes                                                         | Status      |
-| ----- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------- |
-| CE-01 | Engine picker (MySQL, PostgreSQL, SQLite, SQL Server, Oracle) with default ports and labels              | From capability matrix                                        | Not started |
-| CE-02 | Cloud presets (AWS RDS ×4, Cloud SQL ×2, Azure ×3, Neon, Supabase, PlanetScale, Oracle Cloud) with hints | 13 presets                                                    | Not started |
-| CE-03 | Name, environment (dev/test/staging/production), read-only toggle                                        |                                                               | Not started |
-| CE-04 | SQLite file picker                                                                                       |                                                               | Not started |
-| CE-05 | Paste connection string → "Fill fields" (with error/notice)                                              | URL parser (C-12)                                             | Not started |
-| CE-06 | Host, port, database fields per engine                                                                   | Oracle service name label etc.                                | Not started |
-| CE-07 | Supabase guide panel (endpoint type, CA certificate steps, open vault)                                   | `SupabaseGuide.tsx`                                           | Not started |
-| CE-08 | Warning: read-only profile cannot use transaction-mode pooler                                            |                                                               | Not started |
-| CE-09 | Credential select (vaulted or "Prompt when connecting")                                                  |                                                               | Not started |
-| CE-10 | TLS mode per engine + TLS certificate profile (mTLS marker); disabled for MSSQL/Oracle                   |                                                               | Not started |
-| CE-11 | "Manage vault" opens vault; vault lists refresh when window regains focus                                |                                                               | Not started |
-| CE-12 | SSH tunnel: host, port, user, auth (vaulted key / agent), key select, host-key policy                    |                                                               | Not started |
-| CE-13 | Budgets: connect, query, max rows, max MiB, idle pool, SSH timeouts                                      |                                                               | Not started |
-| CE-14 | Staged diagnostics ("Test connection") with per-stage results and cancel                                 | `diagnose_connection_config`, `cancel_connection_diagnostics` | Not started |
-| CE-15 | Save / update profile; typed confirm for writable production profile                                     |                                                               | Not started |
-| CE-16 | Edit existing connection (prefill all fields)                                                            |                                                               | Not started |
-| CE-17 | Field validation and keyboard (Enter to submit)                                                          |                                                               | Not started |
+| ID    | Feature                                                                                                  | Notes                                                                                                                 | Status      |
+| ----- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------- |
+| CE-01 | Engine picker (MySQL, PostgreSQL, SQLite, SQL Server, Oracle) with default ports and labels              | Engine picker tiles with default port / first TLS mode on change; form model tested                                   | In progress |
+| CE-02 | Cloud presets (AWS RDS ×4, Cloud SQL ×2, Azure ×3, Neon, Supabase, PlanetScale, Oracle Cloud) with hints | 13 presets (table checked: unique ids, valid TLS mode per engine), preset select filtered by engine, hint text        | In progress |
+| CE-03 | Name, environment (dev/test/staging/production), read-only toggle                                        | Name, environment select, read-only toggle (green tint when on)                                                       | In progress |
+| CE-04 | SQLite file picker                                                                                       | Browse opens the native file picker (extension filter not available in GPUI's prompt: gap)                            | In progress |
+| CE-05 | Paste connection string → "Fill fields" (with error/notice)                                              | Paste box + Fill fields (Enter too), notice text as React, string cleared after applying; model + headless tests      | In progress |
+| CE-06 | Host, port, database fields per engine                                                                   | Host, port, database per engine (Oracle label without "(optional)"), runtime requirement note                         | In progress |
+| CE-07 | Supabase guide panel (endpoint type, CA certificate steps, open vault)                                   | Supabase guide panel (endpoint text, project ref, TLS step with Open vault link, read-only pooler alert)              | In progress |
+| CE-08 | Warning: read-only profile cannot use transaction-mode pooler                                            | Transaction-pooler warning for read-only Postgres profiles; model tested                                              | In progress |
+| CE-09 | Credential select (vaulted or "Prompt when connecting")                                                  | Credential select with "Prompt when connecting"; lists load from core and refresh on demand                           | In progress |
+| CE-10 | TLS mode per engine + TLS certificate profile (mTLS marker); disabled for MSSQL/Oracle                   | TLS mode select per engine, certificate profile select (mTLS marker), disabled for MSSQL/Oracle                       | In progress |
+| CE-11 | "Manage vault" opens vault; vault lists refresh when window regains focus                                | Manage vault emits OpenVault; `refresh_vault` is called when the window regains focus (hook-up with the window shell) | In progress |
+| CE-12 | SSH tunnel: host, port, user, auth (vaulted key / agent), key select, host-key policy                    | SSH section: host, port, user, auth, key, host-key policy; validation and payload rules tested                        | In progress |
+| CE-13 | Budgets: connect, query, max rows, max MiB, idle pool, SSH timeouts                                      | Six budget fields with digits-only clamping (bounded_number tested)                                                   | In progress |
+| CE-14 | Staged diagnostics ("Test connection") with per-stage results and cancel                                 | Test & diagnose with per-stage rows, cancel (detached cancel call), button states and colours                         | In progress |
+| CE-15 | Save / update profile; typed confirm for writable production profile                                     | Save/update through core; typed confirm for writable production; Production Write Guard error; 5 headless tests       | In progress |
+| CE-16 | Edit existing connection (prefill all fields)                                                            | Edit prefills every field from the saved profile (screenshot checked)                                                 | In progress |
+| CE-17 | Field validation and keyboard (Enter to submit)                                                          | Validation errors emitted as events (the error window arrives in 3d); Enter in the paste box fills fields             | In progress |
 
 ### 3c. Vault window (`windows/VaultWindow.tsx`)
 

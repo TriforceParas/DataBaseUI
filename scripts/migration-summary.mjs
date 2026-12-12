@@ -24,7 +24,7 @@ for (const line of lines) {
     }
     if (!current) continue;
     const idPattern = current.title.startsWith('Appendix') ? '[a-z]+(?:_[a-z]+)+' : '[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+';
-    const row = new RegExp(`^\\| (${idPattern}) \\|(.*)\\|\\s*$`).exec(line);
+    const row = new RegExp(`^\\| (${idPattern}) +\\|(.*)\\|\\s*$`).exec(line);
     if (!row) continue;
     const cells = row[2].split('|').map((cell) => cell.trim());
     current.rows += 1;
@@ -39,18 +39,20 @@ const byArea = new Map(sections.map((section) => [area(section.title), section])
 
 let changed = false;
 const output = lines.map((line) => {
-    const row = /^\| (.+?)\s+\| +(\d+) \| +(\d+) \|$/.exec(line);
+    // `| <area> | <rows> | <done> |`: compare numbers only and keep the file's own padding.
+    const row = /^(\| (.+?)\s+\| +)(\d+)( +\| +)(\d+)( +\|)$/.exec(line);
     if (!row) return line;
     const section = byArea.get(
-        row[1]
+        row[2]
             .replace(/\s*\(appendix\)\s*$/, '')
             .replace(/^\w+\.\s*/, '')
             .trim()
     );
     if (!section) return line;
-    const next = `| ${row[1].padEnd(34)} | ${String(section.rows).padStart(4)} | ${String(section.done).padStart(4)} |`;
-    if (next !== line) changed = true;
-    return next;
+    if (Number(row[3]) === section.rows && Number(row[5]) === section.done) return line;
+    changed = true;
+    const fit = (value, width) => String(value).padStart(width);
+    return `${row[1]}${fit(section.rows, row[3].length)}${row[4]}${fit(section.done, row[5].length)}${row[6]}`;
 });
 
 const total = sections.reduce((sum, s) => ({ rows: sum.rows + s.rows, done: sum.done + s.done }), { rows: 0, done: 0 });

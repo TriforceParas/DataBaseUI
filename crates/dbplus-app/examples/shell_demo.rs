@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use dbplus_app::chrome::{title_bar, CloseConfirm, WindowControls};
 use dbplus_app::dialogs::{self, DialogHost, DialogOptions};
+use dbplus_app::menu::{action, show_context_menu, ContextMenuHost, Entry, ItemSpec, MenuButton};
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::toasts::{self, ToastHost, ToastSpec};
+use dbplus_app::ui::icon_names::AppIcon;
 use dbplus_app::ui::loader::{self, LoaderHost, LoaderSpec};
 use gpui_kit::*;
 
@@ -17,6 +19,8 @@ struct Root {
     controls: Entity<WindowControls>,
     chrome: bool,
     loader: Entity<LoaderHost>,
+    menu: Entity<MenuButton>,
+    context: Entity<ContextMenuHost>,
 }
 
 impl Root {
@@ -25,8 +29,47 @@ impl Root {
         let dialogs = cx.new(|cx| DialogHost::new(window, cx));
         let close_confirm = cx.new(|cx| CloseConfirm::new(window, cx));
         let loader = cx.new(|cx| LoaderHost::new(window, cx));
+        let sample = || -> Vec<Entry<dbplus_app::menu::Action>> {
+            vec![
+                Entry::Item(
+                    ItemSpec::new("Open table", action(|_, _| {}))
+                        .icon(AppIcon::RiFileTextLine)
+                        .hint("Enter"),
+                ),
+                Entry::Item(ItemSpec::new("Rows per page: 500", action(|_, _| {})).selected(true)),
+                Entry::Item(
+                    ItemSpec::new("Rename", action(|_, _| {}))
+                        .icon(AppIcon::RiEdit2Line)
+                        .disabled(true),
+                ),
+                Entry::Separator,
+                Entry::Item(
+                    ItemSpec::new("Delete", action(|_, _| {}))
+                        .icon(AppIcon::RiDeleteBinLine)
+                        .danger(),
+                ),
+            ]
+        };
+        let menu = cx.new(|cx| {
+            MenuButton::new(
+                "demo-menu",
+                |_| {
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_1()
+                        .rounded_md()
+                        .child("Actions")
+                        .into_any_element()
+                },
+                sample(),
+                cx,
+            )
+        });
+        let context = cx.new(|cx| ContextMenuHost::new(window, cx));
         let controls = cx.new(|_| WindowControls::new());
         let chrome = std::env::var("DEMO").is_ok_and(|d| d.starts_with("titlebar"));
+        let menu_for_demo = menu.clone();
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(600))
@@ -66,6 +109,10 @@ impl Root {
                                 .detail("Large databases can take a minute."),
                         ),
                     );
+                }
+                "menu" => {
+                    menu_for_demo.update(cx, |m, cx| m.open(window, cx));
+                    show_context_menu(window, cx, point(px(700.), px(300.)), sample_entries());
                 }
                 "alert" => {
                     let f = dialogs::alert(
@@ -132,6 +179,8 @@ impl Root {
             controls,
             chrome,
             loader,
+            menu: menu.clone(),
+            context: context.clone(),
         }
     }
 }
@@ -180,6 +229,8 @@ impl Render for Root {
             .bg(gpui_theme::hsla(tokens.bg_primary))
             .text_color(gpui_theme::hsla(tokens.text_primary))
             .child(frame)
+            .child(self.menu.clone())
+            .child(self.context.clone())
             .child(self.loader.clone())
             .child(self.toasts.clone())
             .child(self.dialogs.clone());
@@ -191,6 +242,23 @@ impl Render for Root {
             body.into_any_element()
         }
     }
+}
+
+fn sample_entries() -> Vec<Entry<dbplus_app::menu::Action>> {
+    vec![
+        Entry::Item(
+            ItemSpec::new("Copy value", action(|_, _| {}))
+                .icon(AppIcon::RiFileCopyLine)
+                .hint("Ctrl+C"),
+        ),
+        Entry::Item(ItemSpec::new("Set NULL", action(|_, _| {})).icon(AppIcon::RiCloseLine)),
+        Entry::Separator,
+        Entry::Item(
+            ItemSpec::new("Delete row", action(|_, _| {}))
+                .icon(AppIcon::RiDeleteBinLine)
+                .danger(),
+        ),
+    ]
 }
 
 fn main() {

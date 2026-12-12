@@ -5,6 +5,7 @@ pub mod backend;
 pub mod chrome;
 pub mod dialogs;
 pub mod logging;
+pub mod menu;
 pub mod services;
 pub mod startup;
 pub mod theme;

@@ -1,0 +1,473 @@
+//! Menu panel and the two ways to open it (port of `Menu.tsx`, `MenuButton.tsx`, `ContextMenu.tsx`
+//! and `Menu.module.css`).
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::model::{key_outcome, Entry, KeyOutcome};
+use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::{icon, r};
+
+/// What choosing an item runs.
+pub type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// An item action from a closure.
+pub fn action(f: impl Fn(&mut Window, &mut App) + 'static) -> Action {
+    Rc::new(f)
+}
+
+/// The panel (`.panel`): items and separators, `active` drawn highlighted (keyboard focus).
+/// `pick` is called with the chosen item's index.
+fn panel<T: 'static>(
+    entries: &[Entry<Action>],
+    active: Option<usize>,
+    min_width: f32,
+    cx: &mut Context<T>,
+    pick: fn(&mut T, usize, &mut Window, &mut Context<T>),
+) -> Div {
+    let t = *cx.global::<AppTheme>().tokens();
+    let rows = entries.iter().enumerate().map(|(i, entry)| match entry {
+        Entry::Separator => div()
+            .h(r(1.0))
+            .mx(r(2.0))
+            .my(r(4.0))
+            .bg(hsla(t.border_color))
+            .into_any_element(),
+        Entry::Item(item) => {
+            let (fg, icon_fg) = if item.danger {
+                (t.error, t.error)
+            } else if item.selected == Some(true) {
+                (t.accent_primary, t.text_secondary)
+            } else {
+                (t.text_primary, t.text_secondary)
+            };
+            let hover_bg = if item.danger {
+                t.error.with_alpha(0.12)
+            } else {
+                t.bg_tertiary
+            };
+            let enabled = !item.disabled;
+            div()
+                .id(("menu-item", i))
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(r(8.0))
+                .px(r(8.0))
+                .py(r(6.0))
+                .rounded(r(5.0))
+                .text_color(hsla(fg))
+                .whitespace_nowrap()
+                .when(active == Some(i) && enabled, |el| el.bg(hsla(hover_bg)))
+                .when(enabled, |el| {
+                    el.cursor_pointer()
+                        .hover(move |style| style.bg(hsla(hover_bg)))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            pick(this, i, window, cx);
+                        }))
+                })
+                .when(!enabled, |el| el.opacity(0.45).cursor_not_allowed())
+                .child(
+                    div()
+                        .w(r(16.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(item.icon.map(|glyph| icon(glyph, 14.0, hsla(icon_fg)))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(item.label.clone()),
+                )
+                .children(item.hint.clone().map(|hint| {
+                    div()
+                        .ml(r(12.0))
+                        .text_size(r(12.0))
+                        .text_color(hsla(t.text_secondary))
+                        .child(hint)
+                }))
+                .when(item.selected == Some(true), |el| {
+                    el.child(
+                        svg()
+                            .path("app-art/menu-check.svg")
+                            .size(r(14.0))
+                            .flex_none()
+                            .text_color(hsla(t.accent_primary)),
+                    )
+                })
+                .into_any_element()
+        }
+    });
+    v_flex()
+        .min_w(r(min_width))
+        .p(r(4.0))
+        .text_color(hsla(t.text_primary))
+        .text_size(r(13.44))
+        .bg(hsla(t.bg_secondary))
+        .border_1()
+        .border_color(hsla(t.border_color))
+        .rounded(r(8.0))
+        .shadow(vec![BoxShadow {
+            color: gpui_kit::black().opacity(0.25),
+            offset: point(px(0.), px(10.)),
+            blur_radius: px(30.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .children(rows)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Placement {
+    #[default]
+    Below,
+    Above,
+}
+
+/// A button that opens a small menu. Owns its open state; closes on outside click, Escape or
+/// selection; arrow keys move the highlight.
+pub struct MenuButton {
+    id: SharedString,
+    /// Builds the trigger's content from `open`; the chevron is appended unless hidden.
+    trigger: Rc<dyn Fn(bool) -> AnyElement>,
+    entries: Vec<Entry<Action>>,
+    align: Align,
+    placement: Placement,
+    disabled: bool,
+    hide_chevron: bool,
+    open: bool,
+    active: Option<usize>,
+    focus: FocusHandle,
+    restore_focus: Option<FocusHandle>,
+    trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+}
+
+impl MenuButton {
+    pub fn new(
+        id: impl Into<SharedString>,
+        trigger: impl Fn(bool) -> AnyElement + 'static,
+        entries: Vec<Entry<Action>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            trigger: Rc::new(trigger),
+            entries,
+            align: Align::Left,
+            placement: Placement::Below,
+            disabled: false,
+            hide_chevron: false,
+            open: false,
+            active: None,
+            focus: cx.focus_handle(),
+            restore_focus: None,
+            trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+        }
+    }
+
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+
+    pub fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    pub fn hide_chevron(mut self) -> Self {
+        self.hide_chevron = true;
+        self
+    }
+
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        if disabled {
+            self.open = false;
+        }
+        cx.notify();
+    }
+
+    pub fn set_entries(&mut self, entries: Vec<Entry<Action>>, cx: &mut Context<Self>) {
+        self.entries = entries;
+        cx.notify();
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = true;
+        self.active = super::model::initial_focus(&self.entries);
+        self.restore_focus = window.focused(cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn close(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.open = false;
+        if restore {
+            if let Some(handle) = self.restore_focus.take() {
+                window.focus(&handle, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Entry::Item(item)) = self.entries.get(index) else {
+            return;
+        };
+        if item.disabled {
+            return;
+        }
+        let run = item.action.clone();
+        self.close(true, window, cx);
+        run(window, cx);
+    }
+}
+
+impl Render for MenuButton {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *cx.global::<AppTheme>().tokens();
+        let bounds = self.trigger_bounds.clone();
+        let content = (self.trigger)(self.open);
+        let trigger = div()
+            .id(SharedString::from(format!("{}-trigger", self.id)))
+            .relative()
+            .flex()
+            .items_center()
+            .gap(r(4.0))
+            .when(self.disabled, |el| el.opacity(0.5).cursor_not_allowed())
+            .when(!self.disabled, |el| {
+                el.cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // Menus inside clickable cards must not trigger the card.
+                        cx.stop_propagation();
+                        if this.open {
+                            this.close(false, window, cx);
+                        } else {
+                            this.open(window, cx);
+                        }
+                    }))
+            })
+            .child(content)
+            .when(!self.hide_chevron, |el| {
+                el.child(
+                    svg()
+                        .path("app-art/menu-chevron.svg")
+                        .size(r(12.0))
+                        .flex_none()
+                        .text_color(hsla(t.text_primary)),
+                )
+            })
+            // Records where the trigger is so a click on it is not treated as "outside".
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+
+        let menu = self.open.then(|| {
+            let trigger_bounds = self.trigger_bounds.clone();
+            let panel = panel(
+                &self.entries,
+                self.active,
+                140.0,
+                cx,
+                |this: &mut Self, i, window, cx| this.pick(i, window, cx),
+            )
+            .id(SharedString::from(format!("{}-menu", self.id)))
+            .track_focus(&self.focus)
+            .absolute()
+            .when(self.placement == Placement::Below, |el| {
+                el.top(relative(1.0)).mt(r(4.0))
+            })
+            .when(self.placement == Placement::Above, |el| {
+                el.bottom(relative(1.0)).mb(r(4.0))
+            })
+            .when(self.align == Align::Left, |el| el.left_0())
+            .when(self.align == Align::Right, |el| el.right_0())
+            .on_mouse_down_out(
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if !trigger_bounds.get().contains(&event.position) {
+                        this.close(false, window, cx);
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                match key_outcome(&this.entries, this.active, event.keystroke.key.as_str()) {
+                    KeyOutcome::Ignored => {}
+                    KeyOutcome::Close => {
+                        cx.stop_propagation();
+                        this.close(true, window, cx);
+                    }
+                    KeyOutcome::Highlight(next) => {
+                        cx.stop_propagation();
+                        this.active = next;
+                        cx.notify();
+                    }
+                    KeyOutcome::Pick(i) => {
+                        cx.stop_propagation();
+                        this.pick(i, window, cx);
+                    }
+                }
+            }));
+            deferred(panel).with_priority(100)
+        });
+        div().relative().flex().child(trigger).children(menu)
+    }
+}
+
+/// Right-click menu at the pointer (`ContextMenu`): stays inside the window, closes on an outside
+/// click, a second right-click or Escape.
+pub struct ContextMenuHost {
+    state: Option<ContextState>,
+    focus: FocusHandle,
+    restore_focus: Option<FocusHandle>,
+}
+
+struct ContextState {
+    position: Point<Pixels>,
+    entries: Vec<Entry<Action>>,
+    active: Option<usize>,
+}
+
+impl ContextMenuHost {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::ui::per_window::register::<Self>(window, cx);
+        Self {
+            state: None,
+            focus: cx.focus_handle(),
+            restore_focus: None,
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.state.is_some()
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.state.take().is_some() {
+            if let Some(handle) = self.restore_focus.take() {
+                window.focus(&handle, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let run = match self.state.as_ref().and_then(|s| s.entries.get(index)) {
+            Some(Entry::Item(item)) if !item.disabled => item.action.clone(),
+            _ => return,
+        };
+        self.close(window, cx);
+        run(window, cx);
+    }
+}
+
+/// Opens a context menu of `entries` at `position` (window coordinates).
+pub fn show_context_menu(
+    window: &mut Window,
+    cx: &mut App,
+    position: Point<Pixels>,
+    entries: Vec<Entry<Action>>,
+) {
+    let Some(host) = crate::ui::per_window::lookup::<ContextMenuHost>(window, cx) else {
+        log::error!("A context menu was requested in a window without a ContextMenuHost");
+        return;
+    };
+    let restore = window.focused(cx);
+    host.update(cx, |host, cx| {
+        let active = super::model::navigate(&entries, None, super::model::NavKey::Home);
+        host.state = Some(ContextState {
+            position,
+            entries,
+            active,
+        });
+        host.restore_focus = restore;
+        window.focus(&host.focus, cx);
+        cx.notify();
+    });
+}
+
+impl Render for ContextMenuHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(state) = &self.state else {
+            return div().into_any_element();
+        };
+        let (position, active) = (state.position, state.active);
+        let entries = state.entries.clone();
+        let menu = panel(
+            &entries,
+            active,
+            180.0,
+            cx,
+            |this: &mut Self, i, window, cx| this.pick(i, window, cx),
+        )
+        .id("context-menu")
+        .track_focus(&self.focus)
+        .occlude()
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+            let Some(state) = this.state.as_mut() else {
+                return;
+            };
+            match key_outcome(&state.entries, state.active, event.keystroke.key.as_str()) {
+                KeyOutcome::Ignored => {}
+                KeyOutcome::Close => {
+                    cx.stop_propagation();
+                    this.close(window, cx);
+                }
+                KeyOutcome::Highlight(next) => {
+                    cx.stop_propagation();
+                    state.active = next;
+                    cx.notify();
+                }
+                KeyOutcome::Pick(i) => {
+                    cx.stop_propagation();
+                    this.pick(i, window, cx);
+                }
+            }
+        }));
+        // The backdrop swallows clicks so the first outside click only closes the menu.
+        div()
+            .id("context-menu-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            )
+            .child(
+                deferred(
+                    anchored()
+                        .position(position)
+                        .snap_to_window_with_margin(px(6.0))
+                        .child(menu),
+                )
+                .with_priority(200),
+            )
+            .into_any_element()
+    }
+}

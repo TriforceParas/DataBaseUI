@@ -1,0 +1,23 @@
+[package]
+name = "dbplus-app"
+version = "1.0.0-Snapshot-1"
+description = "DB+ SQL Manager (GPUI)"
+edition = "2021"
+rust-version = "1.85"
+license = ""
+publish = false
+
+# Standalone until Phase 9 (see dbplus-core/Cargo.toml). The lockfiles merge once src-tauri is removed.
+[workspace]
+
+[dependencies]
+dbplus-core = { path = "../dbplus-core" }
+# Wayland only for now; add the `x11` feature once `libxkbcommon-x11` is available to build against.
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+sqlx = { version = "0.8.6", features = ["any", "sqlite"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1"
+log = "0.4"
+regex = "1"

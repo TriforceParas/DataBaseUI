@@ -1,0 +1,20 @@
+{
+    "name": "Teal Depths",
+    "id": "teal-depths",
+    "type": "dark",
+    "colors": {
+        "bg-primary": "#041f1f",
+        "bg-secondary": "#0c3d3b",
+        "bg-tertiary": "#145c58",
+        "accent-primary": "#2dd4bf",
+        "accent-secondary": "#5eead4",
+        "accent-hover": "#14b8a6",
+        "text-primary": "#f0fdfa",
+        "text-secondary": "#99f6e4",
+        "text-muted": "#2dd4bf80",
+        "border-color": "#166e6a",
+        "input-bg": "#0c3d3b",
+        "success": "#10b981",
+        "error": "#ef4444"
+    }
+}

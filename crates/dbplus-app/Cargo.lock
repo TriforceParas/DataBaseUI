@@ -1527,6 +1527,7 @@ name = "dbplus-app"
 version = "1.0.0-Snapshot-1"
 dependencies = [
  "anyhow",
+ "chrono",
  "dbplus-core",
  "gpui-kit",
  "gpui-pre",

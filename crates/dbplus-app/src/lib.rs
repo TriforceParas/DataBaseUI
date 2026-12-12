@@ -13,4 +13,5 @@ pub mod startup;
 pub mod theme;
 pub mod toasts;
 pub mod ui;
+pub mod welcome;
 pub mod windows;

@@ -21,3 +21,7 @@ serde_json = "1.0"
 anyhow = "1"
 log = "0.4"
 regex = "1"
+
+[dev-dependencies]
+# Headless GPUI windows with simulated keystrokes (`#[gpui::test]`).
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

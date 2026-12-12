@@ -2,8 +2,10 @@
 
 pub mod app;
 pub mod backend;
+pub mod dialogs;
 pub mod logging;
 pub mod services;
 pub mod startup;
 pub mod theme;
+pub mod ui;
 pub mod windows;

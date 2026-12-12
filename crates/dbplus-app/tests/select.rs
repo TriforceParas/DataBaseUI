@@ -1,0 +1,92 @@
+//! The themed select's keyboard behaviour in headless windows.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dbplus_app::select::{SelectOption, ThemedSelect};
+use dbplus_app::theme::{gpui_theme, resolve};
+use gpui::{
+    div, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled as _,
+    TestAppContext, VisualTestContext, Window,
+};
+
+struct Root {
+    select: Entity<ThemedSelect>,
+}
+
+impl Render for Root {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.select.clone())
+    }
+}
+
+type Changes = Rc<RefCell<Vec<String>>>;
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    changes: &Changes,
+) -> (Entity<ThemedSelect>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_theme::apply(resolve("midnight-blue"), cx);
+    });
+    let changes = changes.clone();
+    let (root, cx) = cx.add_window_view(move |_, cx| Root {
+        select: cx.new(|cx| {
+            ThemedSelect::new(
+                "s",
+                vec![
+                    SelectOption::new("100", "100 rows"),
+                    SelectOption::new("500", "500 rows"),
+                    SelectOption::new("skip", "Unavailable").disabled(),
+                    SelectOption::new("1000", "1000 rows"),
+                ],
+                "500",
+                move |value, _, _| changes.borrow_mut().push(value.to_string()),
+                cx,
+            )
+        }),
+    });
+    let select = root.read_with(cx, |r, _| r.select.clone());
+    // Focus the trigger as a click would.
+    cx.update(|window, cx| {
+        select.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.open(cx);
+        });
+    });
+    (select, cx)
+}
+
+#[gpui::test]
+async fn it_opens_on_the_selected_option_and_enter_chooses_it(cx: &mut TestAppContext) {
+    let changes: Changes = Default::default();
+    let (select, cx) = open(cx, &changes);
+    assert!(select.read_with(cx, |s, _| s.is_open()));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down enter");
+    // From "500" the next enabled option is "1000" (the disabled one is skipped).
+    assert_eq!(*changes.borrow(), ["1000"]);
+    assert!(!select.read_with(cx, |s, _| s.is_open()));
+}
+
+#[gpui::test]
+async fn escape_closes_without_changing_the_value(cx: &mut TestAppContext) {
+    let changes: Changes = Default::default();
+    let (select, cx) = open(cx, &changes);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert!(!select.read_with(cx, |s, _| s.is_open()));
+    assert!(changes.borrow().is_empty());
+    assert_eq!(select.read_with(cx, |s, _| s.value().to_string()), "500");
+}
+
+#[gpui::test]
+async fn a_disabled_select_never_opens(cx: &mut TestAppContext) {
+    let changes: Changes = Default::default();
+    let (select, cx) = open(cx, &changes);
+    select.update(cx, |s, cx| s.set_disabled(true, cx));
+    assert!(!select.read_with(cx, |s, _| s.is_open()));
+    select.update(cx, |s, cx| s.open(cx));
+    assert!(!select.read_with(cx, |s, _| s.is_open()));
+}

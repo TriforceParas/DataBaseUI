@@ -28,6 +28,12 @@ impl BackendHandle {
         Self { runtime, state }
     }
 
+    /// Runs `future` on the backend runtime without waiting for it (used where nothing can wait,
+    /// such as a panic hook).
+    pub fn spawn_detached(&self, future: impl Future<Output = ()> + Send + 'static) {
+        self.runtime.spawn(future);
+    }
+
     pub fn state(&self) -> &Arc<AppState> {
         &self.state
     }

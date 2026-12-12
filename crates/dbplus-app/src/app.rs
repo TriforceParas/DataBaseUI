@@ -35,6 +35,7 @@ pub fn run() {
                 }
                 Ok(booted) => {
                     let theme = resolve(&booted.prefs.theme);
+                    crate::error_report::install_panic_hook(booted.backend.clone());
                     cx.set_global(Services::new(booted));
                     gpui_theme::apply(theme, cx);
                     bind_global_keys(cx);

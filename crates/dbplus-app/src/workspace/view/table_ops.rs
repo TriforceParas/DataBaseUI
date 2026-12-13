@@ -200,7 +200,7 @@ impl TableOp {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{confirm_text, TableOp};
 
     #[test]
     fn confirms_use_the_react_wording() {

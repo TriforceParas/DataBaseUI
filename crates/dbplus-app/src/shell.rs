@@ -39,6 +39,12 @@ impl WindowRoot {
     }
 }
 
+impl WindowRoot {
+    pub fn content(&self) -> &AnyView {
+        &self.content
+    }
+}
+
 impl Render for WindowRoot {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

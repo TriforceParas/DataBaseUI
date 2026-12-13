@@ -8,9 +8,12 @@ use gpui_kit::*;
 use super::navbar::{Navbar, NavbarEvent};
 use super::session::WorkspaceSession;
 use super::sidebar::{Sidebar, SidebarEvent};
+use super::table_view::{TableView, TableViewEvent};
 use super::tabs::Tabs;
 use crate::chrome::CloseConfirm;
 use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::toasts::ToastSpec;
+use crate::ui::r;
 
 pub struct WorkspaceWindow {
     session: Entity<WorkspaceSession>,
@@ -20,6 +23,8 @@ pub struct WorkspaceWindow {
     tabs: Tabs,
     sidebar_open: bool,
     search: String,
+    tabs_scroll: ScrollHandle,
+    table_views: std::collections::HashMap<String, Entity<TableView>>,
 }
 
 impl WorkspaceWindow {
@@ -64,9 +69,19 @@ impl WorkspaceWindow {
             tabs: Tabs::default(),
             sidebar_open: true,
             search: String::new(),
+            tabs_scroll: ScrollHandle::new(),
+            table_views: std::collections::HashMap::new(),
         };
         this.load_saved_connections(window, cx);
         this
+    }
+
+    /// Opens (and pins) a table tab, as a double click in the sidebar does.
+    pub fn open_table(&mut self, table: &str, cx: &mut Context<Self>) {
+        let database = self.current_database_name(cx);
+        self.tabs.pin_table(&database, table);
+        self.sync_current_table(cx);
+        cx.notify();
     }
 
     pub fn session(&self) -> &Entity<WorkspaceSession> {
@@ -101,6 +116,29 @@ impl WorkspaceWindow {
         .detach();
     }
 
+    pub(super) fn activate_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.tabs.activate(id);
+        self.sync_current_table(cx);
+        cx.notify();
+    }
+
+    pub(super) fn pin_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.tabs.pin(id);
+        cx.notify();
+    }
+
+    pub(super) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.tabs.close(id);
+        self.table_views.remove(id);
+        self.sync_current_table(cx);
+        cx.notify();
+    }
+
+    pub(super) fn reorder_tabs(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        self.tabs.reorder(from, to);
+        cx.notify();
+    }
+
     fn current_database_name(&self, cx: &App) -> String {
         super::sidebar::model::current_database(self.session.read(cx).connection())
             .unwrap_or_default()
@@ -116,6 +154,54 @@ impl WorkspaceWindow {
             .update(cx, |s, cx| s.set_current_table(table, cx));
     }
 
+    /// The table view of a tab, created on first use and kept while the tab lives.
+    fn ensure_table_view(
+        &mut self,
+        id: &str,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TableView> {
+        if let Some(view) = self.table_views.get(id) {
+            return view.clone();
+        }
+        let session = self.session.clone();
+        let table = table.to_string();
+        let view = cx.new(|cx| TableView::new(session, table, window, cx));
+        cx.subscribe_in(
+            &view,
+            window,
+            |_, _, event: &TableViewEvent, window, cx| match event {
+                TableViewEvent::Logged { .. } => {}
+                TableViewEvent::InsertRow
+                | TableViewEvent::DeleteRows(_)
+                | TableViewEvent::OpenFilter => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::info(
+                            "Not available yet",
+                            "Row editing and filters arrive with the editing workflow.",
+                        ),
+                    );
+                }
+                TableViewEvent::Export(..) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::info(
+                            "Not available yet",
+                            "Export to file arrives with the export feature.",
+                        ),
+                    );
+                }
+            },
+        )
+        .detach();
+        self.table_views.insert(id.to_string(), view.clone());
+        view
+    }
+
     fn on_sidebar(
         &mut self,
         _: &Entity<Sidebar>,
@@ -126,13 +212,19 @@ impl WorkspaceWindow {
         let database = self.current_database_name(cx);
         match event {
             SidebarEvent::TableClick(table) => {
-                self.tabs.preview_table(&database, table);
+                let (_, dropped) = self.tabs.preview_table(&database, table);
+                if let Some(old) = dropped {
+                    self.table_views.remove(&old);
+                }
             }
             SidebarEvent::TableDoubleClick(table) => {
                 self.tabs.pin_table(&database, table);
             }
             SidebarEvent::OpenQuery(query) => {
                 self.tabs.open_saved_query(query.id, &query.name);
+            }
+            SidebarEvent::Refreshed => {
+                self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
             }
             SidebarEvent::SwitchDatabase(db) => {
                 let db = db.clone();
@@ -163,6 +255,7 @@ impl WorkspaceWindow {
                 self.sidebar.update(cx, |s, cx| s.set_search(text, cx));
             }
             NavbarEvent::Refresh => {
+                self.navbar.update(cx, |n, cx| n.set_refreshing(true, cx));
                 self.sidebar.update(cx, |s, cx| s.refresh(true, cx));
             }
             NavbarEvent::SwitchConnection(connection) => {
@@ -183,13 +276,74 @@ impl WorkspaceWindow {
 }
 
 impl Render for WorkspaceWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
+        let tag_colors: std::collections::HashMap<String, String> = self
+            .sidebar
+            .read(cx)
+            .data()
+            .groups
+            .iter()
+            .flat_map(|g| {
+                g.tables
+                    .iter()
+                    .map(|table| (table.clone(), g.tag.color.clone()))
+            })
+            .collect();
+        let active_tab = self.tabs.active().cloned();
+        let table_view = match &active_tab {
+            Some(tab) if tab.kind == super::tabs::TabKind::Table => {
+                Some(self.ensure_table_view(&tab.id, &tab.title, window, cx))
+            }
+            _ => None,
+        };
         let session = self.session.read(cx);
         let status = if session.is_loading() {
             format!("Connecting to {}…", session.connection().name)
         } else {
             session.error().map(str::to_string).unwrap_or_default()
+        };
+        let content: AnyElement = if let Some(view) = table_view {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(tab) = &active_tab {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(hsla(t.text_secondary))
+                .child(format!("{} — coming in a later step", tab.title))
+                .into_any_element()
+        } else {
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap(r(12.0))
+                .text_color(hsla(t.text_muted))
+                .child(if status.is_empty() {
+                    "No tabs open".to_string()
+                } else {
+                    status.clone()
+                })
+                .when(status.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .id("open-new-query")
+                            .px(r(16.0))
+                            .py(r(8.0))
+                            .rounded(r(6.0))
+                            .bg(hsla(t.accent_primary))
+                            .text_color(gpui_kit::white())
+                            .cursor_pointer()
+                            .child("Open New Query")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.tabs.add_query();
+                                cx.notify();
+                            })),
+                    )
+                })
+                .into_any_element()
         };
         v_flex()
             .size_full()
@@ -203,13 +357,21 @@ impl Render for WorkspaceWindow {
                     .min_h_0()
                     .when(self.sidebar_open, |el| el.child(self.sidebar.clone()))
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(hsla(t.text_secondary))
-                            .child(status),
+                            .min_w_0()
+                            .bg(hsla(t.bg_primary))
+                            .child(super::tab_bar::render(
+                                &self.tabs,
+                                &self.tabs_scroll,
+                                |tab| {
+                                    (tab.kind == super::tabs::TabKind::Table)
+                                        .then(|| tag_colors.get(&tab.title).cloned())
+                                        .flatten()
+                                },
+                                cx,
+                            ))
+                            .child(content),
                     ),
             )
             .child(self.close_confirm.clone())

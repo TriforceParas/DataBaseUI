@@ -159,68 +159,68 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | WS-01 | One workspace window per connection; re-focus if already open                      | `shell::open_workspace`: one window per connection id, re-focus when open; Connect and credential-prompt success both open it (manual credentials handed over through app state, never stored); workspace body is a status placeholder until 4b-4e | In progress |
 | WS-02 | Session lifecycle: create on open/db switch, close old, close on window close      | `WorkspaceSession`: created on open and on database switch (`start(db)`), old one closed, closed on window release; 2 headless tests on a real SQLite file (connect, health, close, error for missing file)                                        | In progress |
 | WS-03 | Health check polling with latency; reconnect with backoff; offline state           | 30 s health ping with latency, reconnect with 0.5/1.5/4 s backoff only for vault-credential or SQLite profiles, `reconnecting` flag; reconnect path not exercised by a test yet                                                                    | In progress |
-| WS-04 | Switch database within a connection (session recreated, tabs scoped by database)   | `MainInterface.tsx`                                                                                                                                                                                                                                | Not started |
-| WS-05 | Switch connection from inside workspace (production confirm, credential prompt)    | `MainApplication.switchConnection`                                                                                                                                                                                                                 | Not started |
+| WS-04 | Switch database within a connection (session recreated, tabs scoped by database)   | `MainInterface.tsx`                                                                                                                                                                                                                                | In progress |
+| WS-05 | Switch connection from inside workspace (production confirm, credential prompt)    | `MainApplication.switchConnection`                                                                                                                                                                                                                 | In progress |
 | WS-06 | Write guard: read-only or capability-gated actions show "Action unavailable" toast | `MainInterface.guardWrite`                                                                                                                                                                                                                         | Not started |
 | WS-07 | Remember open tabs per connection; restore on "Continue"                           | `useRememberedTabs.ts`                                                                                                                                                                                                                             | Not started |
 
 ### 4b. Navbar (`layout/Navbar.tsx`)
 
-| ID   | Feature                                                                                          | Status      |
-| ---- | ------------------------------------------------------------------------------------------------ | ----------- |
-| N-01 | "DB+" menu → Preferences                                                                         | Not started |
-| N-02 | Connection switcher dropdown (icon, PROD hint, selected marker)                                  | Not started |
-| N-03 | Refresh tables (spinning while busy)                                                             | Not started |
-| N-04 | Search toggle (filters sidebar tables and saved queries; Escape closes)                          | Not started |
-| N-05 | Sidebar show/hide toggle                                                                         | Not started |
-| N-06 | "SQL" new query tab, "+" new table tab                                                           | Not started |
-| N-07 | Centre status: environment badge (4 colours), engine icon, name, READ ONLY, health dot + latency | Not started |
-| N-08 | Changes button with pending count and dot (only when change log enabled)                         | Not started |
-| N-09 | Logs, Schema, Edit pane buttons (edit pane and changelog are mutually exclusive)                 | Not started |
+| ID   | Feature                                                                                          | Status          |
+| ---- | ------------------------------------------------------------------------------------------------ | --------------- |
+| N-01 | "DB+" menu → Preferences                                                                         | In progress     |
+| N-02 | Connection switcher dropdown (icon, PROD hint, selected marker)                                  | Awaiting review |
+| N-03 | Refresh tables (spinning while busy)                                                             | Awaiting review |
+| N-04 | Search toggle (filters sidebar tables and saved queries; Escape closes)                          | Awaiting review |
+| N-05 | Sidebar show/hide toggle                                                                         | Awaiting review |
+| N-06 | "SQL" new query tab, "+" new table tab                                                           | Awaiting review |
+| N-07 | Centre status: environment badge (4 colours), engine icon, name, READ ONLY, health dot + latency | Awaiting review |
+| N-08 | Changes button with pending count and dot (only when change log enabled)                         | Awaiting review |
+| N-09 | Logs, Schema, Edit pane buttons (edit pane and changelog are mutually exclusive)                 | Awaiting review |
 
 ### 4c. Sidebar (`layout/Sidebar.tsx`, `SidebarItems.tsx`, `TagManager.tsx`)
 
-| ID    | Feature                                                                                | Status      |
-| ----- | -------------------------------------------------------------------------------------- | ----------- |
-| SB-01 | Database dropdown (list, selected, "No databases found", "Manage databases…")          | Not started |
-| SB-02 | A-Z view with collapsible Tables and Queries sections                                  | Not started |
-| SB-03 | Tags view: tag groups (colour), Untagged group, empty-group placeholder                | Not started |
-| SB-04 | New tag / edit tag (name + colour picker)                                              | Not started |
-| SB-05 | Delete tag with confirm (tables move to Untagged)                                      | Not started |
-| SB-06 | Drag a table between tags (vertical-only drag, optimistic update, rollback by refetch) | Not started |
-| SB-07 | Search results mode (flat Tables + Queries lists)                                      | Not started |
-| SB-08 | Single click = preview tab, double click = pin                                         | Not started |
-| SB-09 | Long table names: hover marquee (AN-14) and tooltip                                    | Not started |
-| SB-10 | Saved query item: click opens, hover ▶ runs                                            | Not started |
-| SB-11 | Table context menu: View schema, Edit schema, Duplicate, Truncate, Drop                | Not started |
-| SB-12 | Tag context menu: Edit, Delete                                                         | Not started |
-| SB-13 | Query context menu: Run, Open, Delete                                                  | Not started |
-| SB-14 | Debounced, sequence-guarded sidebar fetch (`get_sidebar_view`)                         | Not started |
+| ID    | Feature                                                                                | Status          |
+| ----- | -------------------------------------------------------------------------------------- | --------------- |
+| SB-01 | Database dropdown (list, selected, "No databases found", "Manage databases…")          | Awaiting review |
+| SB-02 | A-Z view with collapsible Tables and Queries sections                                  | Awaiting review |
+| SB-03 | Tags view: tag groups (colour), Untagged group, empty-group placeholder                | In progress     |
+| SB-04 | New tag / edit tag (name + colour picker)                                              | In progress     |
+| SB-05 | Delete tag with confirm (tables move to Untagged)                                      | In progress     |
+| SB-06 | Drag a table between tags (vertical-only drag, optimistic update, rollback by refetch) | In progress     |
+| SB-07 | Search results mode (flat Tables + Queries lists)                                      | In progress     |
+| SB-08 | Single click = preview tab, double click = pin                                         | Awaiting review |
+| SB-09 | Long table names: hover marquee (AN-14) and tooltip                                    | In progress     |
+| SB-10 | Saved query item: click opens, hover ▶ runs                                            | In progress     |
+| SB-11 | Table context menu: View schema, Edit schema, Duplicate, Truncate, Drop                | In progress     |
+| SB-12 | Tag context menu: Edit, Delete                                                         | In progress     |
+| SB-13 | Query context menu: Run, Open, Delete                                                  | In progress     |
+| SB-14 | Debounced, sequence-guarded sidebar fetch (`get_sidebar_view`)                         | Awaiting review |
 
 ### 4d. Tabs (`layout/TabBar.tsx`, `useTabs.ts`)
 
 | ID   | Feature                                                                                              | Status      |
 | ---- | ---------------------------------------------------------------------------------------------------- | ----------- |
-| T-01 | Tab kinds: table, query, create-table (also used for edit schema), schema info, schema-diagram, logs | Not started |
-| T-02 | Preview tab (italic) replaced by next preview; pinned tabs stay                                      | Not started |
-| T-03 | Drag to reorder tabs                                                                                 | Not started |
-| T-04 | Close tab (close button); empty state "No tabs open" → Open New Query                                | Not started |
-| T-05 | Tabs scoped to database name                                                                         | Not started |
-| T-06 | Per-tab state kept when switching (grid data, editor text, creator state)                            | Not started |
+| T-01 | Tab kinds: table, query, create-table (also used for edit schema), schema info, schema-diagram, logs | In progress |
+| T-02 | Preview tab (italic) replaced by next preview; pinned tabs stay                                      | In progress |
+| T-03 | Drag to reorder tabs                                                                                 | In progress |
+| T-04 | Close tab (close button); empty state "No tabs open" → Open New Query                                | In progress |
+| T-05 | Tabs scoped to database name                                                                         | In progress |
+| T-06 | Per-tab state kept when switching (grid data, editor text, creator state)                            | In progress |
 
 ### 4e. Table view (`views/TableTabView.tsx`, `datagrid/*`, `useTableData.ts`)
 
 | ID    | Feature                                                                                  | Status      |
 | ----- | ---------------------------------------------------------------------------------------- | ----------- |
-| TV-01 | Grid render with server-side pagination                                                  | Not started |
-| TV-02 | Page size menu: 200 (default), 500, 1,000, 5,000, All (respects connection budget)       | Not started |
-| TV-03 | Column headers with PK and FK icons                                                      | Not started |
-| TV-04 | Sort by column (toggle direction)                                                        | Not started |
-| TV-05 | Row selection: checkbox column, select all (indeterminate), shift/drag ranges            | Not started |
-| TV-06 | Cell selection by click and drag; Ctrl+C copies selection                                | Not started |
-| TV-07 | Cell display formatting (from `cell_format` service: NULL, binary, JSON, dates, …)       | Not started |
-| TV-08 | Toolbar: Reload rows, Filter (with active count badge), Add row, Copy/Export as CSV/JSON | Not started |
-| TV-09 | Loading, "No data to display", "No data in Table" states                                 | Not started |
+| TV-01 | Grid render with server-side pagination                                                  | In progress |
+| TV-02 | Page size menu: 200 (default), 500, 1,000, 5,000, All (respects connection budget)       | In progress |
+| TV-03 | Column headers with PK and FK icons                                                      | In progress |
+| TV-04 | Sort by column (toggle direction)                                                        | In progress |
+| TV-05 | Row selection: checkbox column, select all (indeterminate), shift/drag ranges            | In progress |
+| TV-06 | Cell selection by click and drag; Ctrl+C copies selection                                | In progress |
+| TV-07 | Cell display formatting (from `cell_format` service: NULL, binary, JSON, dates, …)       | In progress |
+| TV-08 | Toolbar: Reload rows, Filter (with active count badge), Add row, Copy/Export as CSV/JSON | In progress |
+| TV-09 | Loading, "No data to display", "No data in Table" states                                 | In progress |
 
 ## 5. SQL editor and results
 

@@ -34,6 +34,8 @@ pub enum SidebarEvent {
     DuplicateTable(String),
     TruncateTable(String),
     DropTable(String),
+    /// A forced refresh finished (stops the navbar's spinning icon).
+    Refreshed,
 }
 
 impl EventEmitter<SidebarEvent> for Sidebar {}
@@ -232,6 +234,7 @@ impl Sidebar {
                     this.queries = queries;
                 }
                 this.rebuild_db_menu(cx);
+                cx.emit(SidebarEvent::Refreshed);
                 cx.notify();
             });
         }));

@@ -57,6 +57,29 @@ fn main() {
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
             dbplus_app::shell::open_workspace(connection, None, cx);
+            if let Ok(table) = std::env::var("DEMO_TABLE") {
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(700))
+                        .await;
+                    cx.update(|cx| {
+                        for handle in cx.windows() {
+                            if let Some(root) = handle.downcast::<dbplus_app::shell::WindowRoot>() {
+                                let _ = root.update(cx, |root, _, cx| {
+                                    if let Ok(ws) =
+                                        root.content()
+                                            .clone()
+                                            .downcast::<dbplus_app::workspace::WorkspaceWindow>()
+                                    {
+                                        ws.update(cx, |ws, cx| ws.open_table(&table, cx));
+                                    }
+                                });
+                            }
+                        }
+                    });
+                })
+                .detach();
+            }
             cx.activate(true);
         });
 }

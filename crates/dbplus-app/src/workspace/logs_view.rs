@@ -260,21 +260,26 @@ impl Render for LogsView {
         let pages = model::total_pages(total, self.page_size);
         let page = self.page;
         let danger = hsla(crate::theme::Color::parse("#ef4444").expect("colour"));
-        let menu_button = |id: &'static str,
-                           glyph: AppIcon,
-                           label: &'static str,
-                           menu: &Entity<MenuButton>| {
-            let m = menu.clone();
-            div()
-                .relative()
-                .child(
-                    text_button(&t, id)
-                        .child(icon(glyph, 14.0, hsla(t.text_primary)))
-                        .child(label)
-                        .on_click(move |_, window, cx| m.update(cx, |m, cx| m.open(window, cx))),
-                )
-                .child(menu.clone())
-        };
+        let menu_button =
+            |id: &'static str, glyph: AppIcon, label: &'static str, menu: &Entity<MenuButton>| {
+                let m = menu.clone();
+                div()
+                    .relative()
+                    .child(
+                        text_button(&t, id)
+                            .child(icon(glyph, 14.0, hsla(t.text_primary)))
+                            .child(label)
+                            .on_mouse_down(MouseButton::Left, {
+                                let m = m.clone();
+                                move |_, _, cx| m.update(cx, |m, _| m.press())
+                            })
+                            .on_click({
+                                let m = m.clone();
+                                move |_, window, cx| m.update(cx, |m, cx| m.clicked(window, cx))
+                            }),
+                    )
+                    .child(menu.clone())
+            };
         let toolbar = h_flex()
             .min_h(r(42.0))
             .flex_none()
@@ -377,7 +382,7 @@ impl Render for LogsView {
                                 text_button(&t, "log-page-size-btn")
                                     .child(format!("{} / page", self.page_size))
                                     .child(icon(AppIcon::RiArrowDownSLine, 12.0, hsla(t.text_primary)))
-                                    .on_click(move |_, window, cx| m.update(cx, |m, cx| m.open(window, cx)))
+                                    .on_mouse_down(MouseButton::Left, { let m = m.clone(); move |_, _, cx| m.update(cx, |m, _| m.press()) }).on_click({ let m = m.clone(); move |_, window, cx| m.update(cx, |m, cx| m.clicked(window, cx)) })
                             })
                             .child(self.page_menu.clone()),
                     )

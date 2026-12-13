@@ -633,3 +633,40 @@ async fn the_logs_tab_lists_filters_pages_and_clears_events(cx: &mut TestAppCont
     wait_until(cx, move |cx| l.read_with(cx, |l, _| l.is_empty())).await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn only_one_right_panel_is_open_and_the_old_one_stays_until_the_new_one_arrives(
+    cx: &mut TestAppContext,
+) {
+    use dbplus_app::workspace::NavbarEvent;
+    let (session, dir) = setup(cx, "panels");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    let navbar = workspace.read_with(cx, |w, _| w.navbar().clone());
+    let (changelog, edit) =
+        workspace.read_with(cx, |w, _| (w.changelog().clone(), w.edit_pane().clone()));
+    navbar.update(cx, |_, cx| cx.emit(NavbarEvent::ToggleChangelog));
+    cx.run_until_parked();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(changelog.read_with(cx, |c, _| c.is_open()));
+    navbar.update(cx, |_, cx| cx.emit(NavbarEvent::ToggleEditPane));
+    cx.run_until_parked();
+    // Logically only the new panel is open, but the old one is still fully shown.
+    assert!(edit.read_with(cx, |p, _| p.is_open()));
+    assert!(!changelog.read_with(cx, |c, _| c.is_open()));
+    let now = std::time::Instant::now();
+    assert!(changelog.read_with(cx, |c, _| c.level(now)) > 0.9);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let later = std::time::Instant::now();
+    assert!(changelog.read_with(cx, |c, _| c.level(later)) < 0.01);
+    assert!(edit.read_with(cx, |p, _| p.level(later)) > 0.99);
+    let _ = std::fs::remove_dir_all(dir);
+}

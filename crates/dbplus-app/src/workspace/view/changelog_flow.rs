@@ -116,6 +116,12 @@ impl WorkspaceWindow {
     }
 
     pub(super) fn set_changelog_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open {
+            // One right-hand panel at a time: the edit pane stays until this one has slid over it.
+            self.edit_pane
+                .update(cx, |p, cx| p.close_after(PANEL_HANDOVER, cx));
+            self.right_top = super::RightPane::Changelog;
+        }
         self.changelog.update(cx, |c, cx| c.set_open(open, cx));
         let edit = self.edit_pane.read(cx).is_open();
         self.navbar.update(cx, |n, cx| n.set_panes(open, edit, cx));

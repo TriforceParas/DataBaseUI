@@ -239,6 +239,11 @@ impl WorkspaceWindow {
     }
 
     pub(super) fn set_edit_pane_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.changelog
+                .update(cx, |c, cx| c.close_after(PANEL_HANDOVER, cx));
+            self.right_top = super::RightPane::EditPane;
+        }
         self.edit_pane.update(cx, |p, cx| p.set_open(open, cx));
         let changelog = self.changelog.read(cx).is_open();
         self.navbar

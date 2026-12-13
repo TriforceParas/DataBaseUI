@@ -19,6 +19,16 @@ use crate::toasts::ToastSpec;
 use crate::ui::r;
 use dbplus_core::prefs::RememberedTab;
 
+/// Which right-hand panel is drawn on top while one hands over to the other.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RightPane {
+    Changelog,
+    EditPane,
+}
+
+/// How long the panel being replaced stays: the new one's slide-in (300 ms) plus a frame.
+const PANEL_HANDOVER: std::time::Duration = std::time::Duration::from_millis(320);
+
 pub struct WorkspaceWindow {
     session: Entity<WorkspaceSession>,
     navbar: Entity<Navbar>,
@@ -26,6 +36,8 @@ pub struct WorkspaceWindow {
     close_confirm: Entity<CloseConfirm>,
     tabs: Tabs,
     sidebar_open: bool,
+    /// The right-hand panel drawn on top while one hands over to the other.
+    right_top: RightPane,
     /// Sidebar width and opacity, 0 ↔ 1 over 0.15 s ease-out (`.sidebar` transition).
     sidebar_anim: crate::ui::transition::Transition,
     search: String,
@@ -101,6 +113,7 @@ impl WorkspaceWindow {
             close_confirm,
             tabs: Tabs::default(),
             sidebar_open: true,
+            right_top: RightPane::Changelog,
             sidebar_anim: crate::ui::transition::Transition::new(
                 std::time::Duration::from_millis(150),
                 crate::ui::easing::ease_out,
@@ -571,6 +584,10 @@ impl WorkspaceWindow {
 
     pub fn session(&self) -> &Entity<WorkspaceSession> {
         &self.session
+    }
+
+    pub fn navbar(&self) -> &Entity<Navbar> {
+        &self.navbar
     }
 
     pub fn edit_pane(&self) -> &Entity<super::edit_pane::EditPane> {
@@ -1082,8 +1099,31 @@ impl Render for WorkspaceWindow {
                             ))
                             .child(content),
                     )
-                    .child(self.changelog.clone())
-                    .child(self.edit_pane.clone()),
+                    .child({
+                        // The two panels share one column; the newer one is drawn over the older.
+                        let (c, e) = (
+                            self.changelog.read(cx).level(now),
+                            self.edit_pane.read(cx).level(now),
+                        );
+                        let slot = |panel: AnyElement| {
+                            div().absolute().top_0().bottom_0().right_0().child(panel)
+                        };
+                        let (changelog, edit) = (
+                            slot(self.changelog.clone().into_any_element()),
+                            slot(self.edit_pane.clone().into_any_element()),
+                        );
+                        let ordered = if self.right_top == RightPane::Changelog {
+                            [edit, changelog]
+                        } else {
+                            [changelog, edit]
+                        };
+                        div()
+                            .relative()
+                            .h_full()
+                            .flex_none()
+                            .w(r(super::changelog::WIDTH * c.max(e)))
+                            .children(ordered)
+                    }),
             )
             .children(self.filter_modal.as_ref().map(|(_, m)| {
                 div()

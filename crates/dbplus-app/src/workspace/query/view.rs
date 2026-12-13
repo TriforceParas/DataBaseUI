@@ -1034,9 +1034,17 @@ impl QueryView {
                                     .child(selected.to_string()),
                             )
                         })
+                        .on_mouse_down(MouseButton::Left, {
+                            let m = m.clone();
+                            move |_, _, cx| {
+                                if !disabled {
+                                    m.update(cx, |m, _| m.press());
+                                }
+                            }
+                        })
                         .on_click(move |_, window, cx| {
                             if !disabled {
-                                m.update(cx, |m, cx| m.open(window, cx));
+                                m.update(cx, |m, cx| m.clicked(window, cx));
                             }
                         }),
                 )

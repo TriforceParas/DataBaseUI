@@ -867,9 +867,13 @@ impl Render for Sidebar {
                 14.0,
                 hsla(t.text_primary),
             )))
+            .on_mouse_down(MouseButton::Left, {
+                let menu = self.db_menu.clone();
+                move |_, _, cx| menu.update(cx, |m, _| m.press())
+            })
             .on_click({
                 let menu = self.db_menu.clone();
-                move |_, window, cx| menu.update(cx, |m, cx| m.open(window, cx))
+                move |_, window, cx| menu.update(cx, |m, cx| m.clicked(window, cx))
             });
 
         let toggle = |label: &'static str, mode: ViewMode, active: bool, cx: &mut Context<Self>| {

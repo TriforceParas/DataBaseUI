@@ -248,6 +248,26 @@ impl MenuButton {
         self.open
     }
 
+    /// A press on a trigger: remembers whether this very press just closed the menu (an outside
+    /// press, for triggers that are not the menu's own), so its click does not reopen it.
+    pub fn press(&mut self) {
+        self.skip_click = self
+            .closed_by_press
+            .take()
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(100));
+    }
+
+    /// A click on a trigger: closes an open menu, opens a closed one.
+    pub fn clicked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.skip_click) {
+            // The press that began this click already closed the menu.
+        } else if self.open {
+            self.close(false, window, cx);
+        } else {
+            self.open(window, cx);
+        }
+    }
+
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
         self.active = super::model::initial_focus(&self.entries);
@@ -293,24 +313,11 @@ impl Render for MenuButton {
             .when(self.disabled, |el| el.opacity(0.5).cursor_not_allowed())
             .when(!self.disabled, |el| {
                 el.cursor_pointer()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, _| {
-                            this.skip_click = this.closed_by_press.take().is_some_and(|t| {
-                                t.elapsed() < std::time::Duration::from_millis(100)
-                            });
-                        }),
-                    )
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press()))
                     .on_click(cx.listener(|this, _, window, cx| {
                         // Menus inside clickable cards must not trigger the card.
                         cx.stop_propagation();
-                        if std::mem::take(&mut this.skip_click) {
-                            // The press that began this click already closed the menu.
-                        } else if this.open {
-                            this.close(false, window, cx);
-                        } else {
-                            this.open(window, cx);
-                        }
+                        this.clicked(window, cx);
                     }))
             })
             .child(content)
@@ -516,4 +523,18 @@ impl Render for ContextMenuHost {
             )
             .into_any_element()
     }
+}
+
+/// Makes `trigger` (a button that is not the menu's own trigger) toggle `menu` on click, without
+/// reopening it when the press that closed it landed on the same button.
+pub fn toggle_on_click<E>(trigger: E, menu: &Entity<MenuButton>) -> E
+where
+    E: InteractiveElement + StatefulInteractiveElement,
+{
+    let (down, click) = (menu.clone(), menu.clone());
+    trigger
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            down.update(cx, |m, _| m.press())
+        })
+        .on_click(move |_, window, cx| click.update(cx, |m, cx| m.clicked(window, cx)))
 }

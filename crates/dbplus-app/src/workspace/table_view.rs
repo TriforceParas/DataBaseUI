@@ -785,7 +785,14 @@ impl TableView {
         text_button(t, id)
             .child(icon(glyph, 14.0, hsla(t.text_primary)))
             .child(label)
-            .on_click(move |_, window, cx| menu.update(cx, |m, cx| m.open(window, cx)))
+            .on_mouse_down(MouseButton::Left, {
+                let m = menu.clone();
+                move |_, _, cx| m.update(cx, |m, _| m.press())
+            })
+            .on_click({
+                let m = menu.clone();
+                move |_, window, cx| m.update(cx, |m, cx| m.clicked(window, cx))
+            })
     }
 
     fn menu_button_text(
@@ -802,7 +809,14 @@ impl TableView {
                 text_button(t, id)
                     .child(label)
                     .child(icon(AppIcon::RiArrowDownSLine, 12.0, hsla(t.text_primary)))
-                    .on_click(move |_, window, cx| m.update(cx, |m, cx| m.open(window, cx))),
+                    .on_mouse_down(MouseButton::Left, {
+                        let m = m.clone();
+                        move |_, _, cx| m.update(cx, |m, _| m.press())
+                    })
+                    .on_click({
+                        let m = m.clone();
+                        move |_, window, cx| m.update(cx, |m, cx| m.clicked(window, cx))
+                    }),
             )
             .child(menu.clone())
     }

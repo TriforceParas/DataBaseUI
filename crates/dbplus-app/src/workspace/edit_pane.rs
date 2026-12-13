@@ -47,6 +47,8 @@ pub struct EditPane {
     mode: Mode,
     open: bool,
     width: Transition,
+    /// Handing over to the other right-hand panel: stays fully shown until then, then vanishes.
+    hold_until: Option<Instant>,
     columns: Vec<String>,
     /// Grid row numbers of the selection, ascending.
     grid_rows: Vec<usize>,
@@ -72,6 +74,7 @@ impl EditPane {
             mode: Mode::Form,
             open: false,
             width: Transition::new(Duration::from_millis(300), easing::ease, 0.0),
+            hold_until: None,
             columns: Vec::new(),
             grid_rows: Vec::new(),
             shown: Vec::new(),
@@ -88,8 +91,25 @@ impl EditPane {
         self.open
     }
 
+    /// How far the panel is open (0 to 1), for the stacking container.
+    pub fn level(&self, now: Instant) -> f32 {
+        self.width.level(now)
+    }
+
+    /// Closes for a hand-over: the panel keeps its full width while the other one slides over it,
+    /// and disappears once `delay` has passed (when the other has stopped animating).
+    pub fn close_after(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if !self.open {
+            return;
+        }
+        self.open = false;
+        self.hold_until = Some(Instant::now() + delay);
+        cx.notify();
+    }
+
     pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
+        self.hold_until = None;
         self.width
             .set_target(if open { 1.0 } else { 0.0 }, Instant::now());
         cx.notify();
@@ -240,6 +260,14 @@ impl Render for EditPane {
         let now = Instant::now();
         if self.width.is_animating(now) {
             window.request_animation_frame();
+        }
+        if let Some(until) = self.hold_until {
+            if now >= until {
+                self.hold_until = None;
+                self.width = Transition::new(Duration::from_millis(300), easing::ease, 0.0);
+            } else {
+                window.request_animation_frame();
+            }
         }
         let level = self.width.level(now);
         let danger = Color {

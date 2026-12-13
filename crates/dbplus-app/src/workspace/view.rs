@@ -14,6 +14,7 @@ use crate::chrome::CloseConfirm;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::toasts::ToastSpec;
 use crate::ui::r;
+use dbplus_core::prefs::RememberedTab;
 
 pub struct WorkspaceWindow {
     session: Entity<WorkspaceSession>,
@@ -25,6 +26,11 @@ pub struct WorkspaceWindow {
     search: String,
     tabs_scroll: ScrollHandle,
     table_views: std::collections::HashMap<String, Entity<TableView>>,
+    /// What was last written to the remembered tabs, so unchanged tabs cost no write.
+    remembered: Vec<RememberedTab>,
+    /// Saved queries to reopen once the sidebar has loaded them.
+    pending_queries: Vec<i64>,
+    preferences: Option<Entity<super::preferences::Preferences>>,
 }
 
 impl WorkspaceWindow {
@@ -61,7 +67,7 @@ impl WorkspaceWindow {
             crate::shell::forget_workspace(handle, cx);
         })
         .detach();
-        let this = Self {
+        let mut this = Self {
             session,
             navbar,
             sidebar,
@@ -71,9 +77,96 @@ impl WorkspaceWindow {
             search: String::new(),
             tabs_scroll: ScrollHandle::new(),
             table_views: std::collections::HashMap::new(),
+            remembered: Vec::new(),
+            pending_queries: Vec::new(),
+            preferences: None,
         };
         this.load_saved_connections(window, cx);
+        this.restore_tabs(cx);
         this
+    }
+
+    /// Reopens the tabs remembered for this connection once, when the welcome screen asked for it
+    /// ("Continue"). Saved queries wait until the sidebar has loaded them.
+    fn restore_tabs(&mut self, cx: &mut Context<Self>) {
+        let id = self.session.read(cx).connection().id;
+        let services = cx.global_mut::<crate::services::Services>();
+        let restore = services.prefs.take_tab_restore_request(id);
+        let remembered = services.prefs.recall_tabs(id);
+        if restore {
+            services.save_prefs();
+        }
+        self.remembered = remembered.clone();
+        if !restore {
+            return;
+        }
+        let database = self.current_database_name(cx);
+        for tab in &remembered {
+            match tab {
+                RememberedTab::Table {
+                    title,
+                    database_name,
+                } if database_name.as_deref().is_none_or(|d| d == database) => {
+                    self.tabs.pin_table(&database, title);
+                }
+                RememberedTab::SavedQuery { saved_query_id, .. } => {
+                    self.pending_queries.push(*saved_query_id);
+                }
+                _ => {}
+            }
+        }
+        if let Some(first) = self.tabs.all().first().map(|t| t.id.clone()) {
+            self.tabs.activate(&first);
+        }
+        self.sync_current_table(cx);
+    }
+
+    fn open_pending_queries(&mut self, cx: &mut Context<Self>) {
+        if self.pending_queries.is_empty() {
+            return;
+        }
+        let queries: Vec<_> = self.sidebar.read(cx).queries().to_vec();
+        for id in std::mem::take(&mut self.pending_queries) {
+            if let Some(q) = queries.iter().find(|q| q.id == id) {
+                self.tabs.open_saved_query(q.id, &q.name);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Saves the open table and saved-query tabs when they changed.
+    fn persist_tabs(&mut self, cx: &mut Context<Self>) {
+        if !self.pending_queries.is_empty() {
+            return;
+        }
+        let current = self.current_database_name(cx);
+        let tabs: Vec<RememberedTab> = self
+            .tabs
+            .all()
+            .iter()
+            .filter_map(|tab| match tab.kind {
+                super::tabs::TabKind::Table if !tab.preview => Some(RememberedTab::Table {
+                    title: tab.title.clone(),
+                    database_name: Some(tab.database.clone().unwrap_or_else(|| current.clone())),
+                }),
+                super::tabs::TabKind::Query => {
+                    tab.saved_query_id
+                        .map(|saved_query_id| RememberedTab::SavedQuery {
+                            title: tab.title.clone(),
+                            saved_query_id,
+                        })
+                }
+                _ => None,
+            })
+            .collect();
+        if tabs == self.remembered {
+            return;
+        }
+        let id = self.session.read(cx).connection().id;
+        let services = cx.global_mut::<crate::services::Services>();
+        services.prefs.remember_tabs(id, tabs.clone());
+        services.save_prefs();
+        self.remembered = tabs;
     }
 
     /// Opens (and pins) a table tab, as a double click in the sidebar does.
@@ -202,11 +295,28 @@ impl WorkspaceWindow {
         view
     }
 
+    /// Whether a write may go ahead; otherwise shows the toast explaining why not.
+    fn allow_write(
+        &self,
+        write: super::model::Write,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let connection = self.session.read(cx).connection().clone();
+        match super::model::write_guard(&connection, write) {
+            None => true,
+            Some((title, message)) => {
+                crate::toasts::show(window, cx, ToastSpec::info(title, message));
+                false
+            }
+        }
+    }
+
     fn on_sidebar(
         &mut self,
         _: &Entity<Sidebar>,
         event: &SidebarEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let database = self.current_database_name(cx);
@@ -224,11 +334,27 @@ impl WorkspaceWindow {
                 self.tabs.open_saved_query(query.id, &query.name);
             }
             SidebarEvent::Refreshed => {
+                self.open_pending_queries(cx);
                 self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
             }
             SidebarEvent::SwitchDatabase(db) => {
                 let db = db.clone();
                 self.session.update(cx, |s, cx| s.start(Some(db), cx));
+            }
+            SidebarEvent::EditSchema(_)
+            | SidebarEvent::DuplicateTable(_)
+            | SidebarEvent::TruncateTable(_)
+            | SidebarEvent::DropTable(_)
+                if self.allow_write(super::model::Write::Schema, window, cx) =>
+            {
+                crate::toasts::show(
+                    window,
+                    cx,
+                    ToastSpec::info(
+                        "Not available yet",
+                        "Schema changes arrive with the schema workflow.",
+                    ),
+                );
             }
             _ => {}
         }
@@ -261,6 +387,18 @@ impl WorkspaceWindow {
             NavbarEvent::SwitchConnection(connection) => {
                 crate::shell::switch_connection(connection.as_ref().clone(), cx);
             }
+            NavbarEvent::Preferences => {
+                let prefs = cx.new(super::preferences::Preferences::new);
+                cx.subscribe(
+                    &prefs,
+                    |this, _, _: &super::preferences::PreferencesEvent, cx| {
+                        this.preferences = None;
+                        cx.notify();
+                    },
+                )
+                .detach();
+                self.preferences = Some(prefs);
+            }
             NavbarEvent::NewQuery => {
                 self.tabs.add_query();
             }
@@ -290,6 +428,7 @@ impl Render for WorkspaceWindow {
                     .map(|table| (table.clone(), g.tag.color.clone()))
             })
             .collect();
+        self.persist_tabs(cx);
         let active_tab = self.tabs.active().cloned();
         let table_view = match &active_tab {
             Some(tab) if tab.kind == super::tabs::TabKind::Table => {
@@ -374,6 +513,7 @@ impl Render for WorkspaceWindow {
                             .child(content),
                     ),
             )
+            .children(self.preferences.clone())
             .child(self.close_confirm.clone())
     }
 }

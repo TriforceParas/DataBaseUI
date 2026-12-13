@@ -1,0 +1,503 @@
+//! The Preferences modal (port of `PreferencesModal.tsx` and `DisplaySettings.tsx`): Theme,
+//! Display (interface scale), Directories (default save location) and Settings (change log).
+
+use dbplus_core::prefs::{clamp_zoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::dialogs::{self, DialogOptions};
+use crate::services::Services;
+use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::theme_picker::ThemePicker;
+use crate::ui::icon_names::AppIcon;
+use crate::ui::{icon, r};
+
+const PRESETS: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Section {
+    Theme,
+    Display,
+    Directories,
+    Settings,
+}
+
+pub enum PreferencesEvent {
+    Closed,
+}
+
+impl EventEmitter<PreferencesEvent> for Preferences {}
+
+pub struct Preferences {
+    section: Section,
+    picker: Entity<ThemePicker>,
+}
+
+/// "100%" style label of a zoom factor.
+pub fn percent(zoom: f64) -> String {
+    format!("{}%", (zoom * 100.0).round() as i64)
+}
+
+impl Preferences {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            section: Section::Theme,
+            picker: cx.new(|cx| ThemePicker::new(cx)),
+        }
+    }
+
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.section = section;
+        cx.notify();
+    }
+
+    pub fn set_zoom(&mut self, zoom: f64, cx: &mut Context<Self>) {
+        let zoom = (clamp_zoom(zoom) * 100.0).round() / 100.0;
+        crate::app::change_zoom(cx, |prefs| prefs.zoom = zoom);
+        cx.notify();
+    }
+
+    pub fn set_export_path(&mut self, path: String, cx: &mut Context<Self>) {
+        let services = cx.global_mut::<Services>();
+        services.prefs.default_export_path = path;
+        services.save_prefs();
+        cx.notify();
+    }
+
+    pub fn set_change_log(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let services = cx.global_mut::<Services>();
+        services.prefs.enable_change_log = enabled;
+        services.save_prefs();
+        cx.refresh_windows();
+        cx.notify();
+    }
+
+    fn toggle_change_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.global::<Services>().prefs.enable_change_log {
+            self.set_change_log(true, cx);
+            return;
+        }
+        let ask = dialogs::confirm(
+            window,
+            cx,
+            DialogOptions::new(
+                "Turn off change review?",
+                "Without the change log, grid edits and deletes are applied to the database immediately, with no chance to review them first.",
+            )
+            .confirm_label("Turn off review")
+            .danger(),
+        );
+        cx.spawn(async move |this, cx| {
+            if ask.await {
+                let _ = this.update(cx, |this, cx| this.set_change_log(false, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            if let Some(path) = paths.into_iter().next() {
+                let _ = this.update(cx, |this, cx| {
+                    this.set_export_path(path.to_string_lossy().to_string(), cx)
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+impl Render for Preferences {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *cx.global::<AppTheme>().tokens();
+        let accent = hsla(t.accent_primary);
+        let prefs = cx.global::<Services>().prefs.clone();
+        let zoom = prefs.zoom;
+        let section = self.section;
+
+        let nav = |id: &'static str, label: &'static str, glyph: AppIcon, value: Section| {
+            let active = section == value;
+            h_flex()
+                .id(id)
+                .w_full()
+                .items_center()
+                .gap(r(10.0))
+                .px(r(16.0))
+                .py(r(12.0))
+                .mb(r(4.0))
+                .rounded(r(6.0))
+                .text_size(r(15.2))
+                .font_weight(if active {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    hsla(t.text_primary)
+                } else {
+                    hsla(t.text_secondary)
+                })
+                .when(active, |el| el.bg(hsla(t.bg_tertiary)))
+                .cursor_pointer()
+                .child(icon(
+                    glyph,
+                    18.0,
+                    if active {
+                        hsla(t.text_primary)
+                    } else {
+                        hsla(t.text_secondary)
+                    },
+                ))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| this.select(value, cx)))
+        };
+
+        let heading = |text: &'static str| div().mb(r(20.0)).text_size(r(24.0)).child(text);
+
+        let content: AnyElement = match section {
+            Section::Theme => self.picker.clone().into_any_element(),
+            Section::Display => {
+                let step_button = |id: &'static str, glyph: AppIcon, enabled: bool, delta: f64| {
+                    div()
+                        .id(id)
+                        .size(r(32.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(r(6.0))
+                        .border_1()
+                        .border_color(hsla(t.border_color))
+                        .bg(hsla(t.bg_tertiary))
+                        .opacity(if enabled { 1.0 } else { 0.4 })
+                        .when(enabled, |el| el.cursor_pointer())
+                        .child(icon(glyph, 16.0, hsla(t.text_primary)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if enabled {
+                                let z = cx.global::<Services>().prefs.zoom;
+                                this.set_zoom(z + delta, cx);
+                            }
+                        }))
+                };
+                v_flex()
+                    .gap(r(16.0))
+                    .child(div().text_size(r(24.0)).child("Interface scale"))
+                    .child(div().text_color(hsla(t.text_secondary)).child(
+                        "Make text and controls larger or smaller. Use the presets or the buttons.",
+                    ))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap(r(12.0))
+                            .child(step_button(
+                                "zoom-out",
+                                AppIcon::RiZoomOutLine,
+                                zoom > ZOOM_MIN + 1e-9,
+                                -ZOOM_STEP,
+                            ))
+                            .child(
+                                div()
+                                    .w(r(260.0))
+                                    .h(r(6.0))
+                                    .rounded_full()
+                                    .bg(hsla(t.bg_tertiary))
+                                    .child(div().h_full().rounded_full().bg(accent).w(relative(
+                                        ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) as f32,
+                                    ))),
+                            )
+                            .child(step_button(
+                                "zoom-in",
+                                AppIcon::RiZoomInLine,
+                                zoom < ZOOM_MAX - 1e-9,
+                                ZOOM_STEP,
+                            ))
+                            .child(
+                                div()
+                                    .min_w(r(48.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(percent(zoom)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap(r(8.0))
+                            .children(PRESETS.into_iter().map(|preset| {
+                                let active = (zoom - preset).abs() < 0.001;
+                                div()
+                                    .id(SharedString::from(format!("preset-{preset}")))
+                                    .px(r(12.0))
+                                    .py(r(6.0))
+                                    .rounded(r(6.0))
+                                    .border_1()
+                                    .border_color(if active {
+                                        accent
+                                    } else {
+                                        hsla(t.border_color)
+                                    })
+                                    .text_color(if active { accent } else { hsla(t.text_primary) })
+                                    .when(active, |el| {
+                                        el.bg(hsla(t.accent_primary.mix(8.0, t.bg_secondary)))
+                                    })
+                                    .cursor_pointer()
+                                    .child(if preset == 1.0 {
+                                        "100% · Default".to_string()
+                                    } else {
+                                        percent(preset)
+                                    })
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.set_zoom(preset, cx)
+                                        }),
+                                    )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_size(r(13.0))
+                            .text_color(hsla(t.text_muted))
+                            .child("Shortcuts: Ctrl + / Ctrl − to adjust, Ctrl 0 to reset."),
+                    )
+                    .into_any_element()
+            }
+            Section::Directories => v_flex()
+                .child(heading("Default Save Locations"))
+                .child(
+                    div()
+                        .mb(r(8.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("Root Directory"),
+                )
+                .child(
+                    h_flex()
+                        .gap(r(10.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .p(r(10.0))
+                                .rounded(r(6.0))
+                                .border_1()
+                                .border_color(hsla(t.border_color))
+                                .bg(hsla(t.bg_tertiary))
+                                .text_color(hsla(t.text_primary))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .child(if prefs.default_export_path.is_empty() {
+                                    "Not set".to_string()
+                                } else {
+                                    prefs.default_export_path.clone()
+                                }),
+                        )
+                        .child(
+                            h_flex()
+                                .id("browse")
+                                .items_center()
+                                .gap(r(6.0))
+                                .px(r(14.0))
+                                .rounded(r(6.0))
+                                .border_1()
+                                .border_color(hsla(t.border_color))
+                                .bg(hsla(t.bg_tertiary))
+                                .cursor_pointer()
+                                .child(icon(AppIcon::RiFolderOpenLine, 16.0, hsla(t.text_primary)))
+                                .child("Browse")
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.browse(window, cx)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .mt(r(8.0))
+                        .text_size(r(13.6))
+                        .text_color(hsla(t.text_secondary))
+                        .child("Files will be saved in the following structure:"),
+                )
+                .child(
+                    div()
+                        .mt(r(4.0))
+                        .px(r(4.0))
+                        .rounded(r(4.0))
+                        .bg(hsla(t.bg_tertiary))
+                        .text_size(r(13.6))
+                        .child("SQL-UI-APP > [Connection Name] > [Database Name] > [Type]"),
+                )
+                .into_any_element(),
+            Section::Settings => {
+                let on = prefs.enable_change_log;
+                v_flex()
+                    .child(heading("Application Settings"))
+                    .child(
+                        h_flex()
+                            .p(r(20.0))
+                            .items_center()
+                            .justify_between()
+                            .rounded(r(8.0))
+                            .border_1()
+                            .border_color(hsla(t.border_color))
+                            .bg(hsla(t.bg_tertiary))
+                            .child(
+                                v_flex()
+                                    .max_w(r(400.0))
+                                    .gap(r(5.0))
+                                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Enable Change Log"))
+                                    .child(
+                                        div()
+                                            .text_size(r(14.4))
+                                            .text_color(hsla(t.text_secondary))
+                                            .child("When enabled, data modifications (UPDATE/DELETE) are queued for review. When disabled, changes are applied immediately."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("changelog-toggle")
+                                    .w(r(50.0))
+                                    .h(r(26.0))
+                                    .rounded(r(26.0))
+                                    .relative()
+                                    .cursor_pointer()
+                                    .bg(if on { accent } else { gpui_kit::rgb(0xcccccc).into() })
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .bottom(r(4.0))
+                                            .left(r(if on { 26.0 } else { 4.0 }))
+                                            .size(r(18.0))
+                                            .rounded_full()
+                                            .bg(gpui_kit::white()),
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_change_log(window, cx))),
+                            ),
+                    )
+                    .into_any_element()
+            }
+        };
+        let _ = window;
+
+        div()
+            .id("prefs-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui_kit::black().opacity(0.6))
+            .occlude()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PreferencesEvent::Closed)))
+            .child(
+                v_flex()
+                    .id("prefs-panel")
+                    .w(relative(0.75))
+                    .h(relative(0.75))
+                    .max_w(r(1900.0))
+                    .max_h(r(800.0))
+                    .overflow_hidden()
+                    .rounded(r(12.0))
+                    .border_1()
+                    .border_color(hsla(t.border_color))
+                    .bg(hsla(t.bg_secondary))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .px(r(30.0))
+                            .py(r(20.0))
+                            .border_b_1()
+                            .border_color(hsla(t.border_color))
+                            .child(
+                                div()
+                                    .text_size(r(19.2))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Preferences"),
+                            )
+                            .child(
+                                div()
+                                    .id("prefs-close")
+                                    .p(r(4.0))
+                                    .cursor_pointer()
+                                    .child(icon(AppIcon::RiCloseLine, 24.0, hsla(t.text_secondary)))
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| {
+                                            cx.emit(PreferencesEvent::Closed)
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(
+                                v_flex()
+                                    .w(r(250.0))
+                                    .flex_none()
+                                    .p(r(20.0))
+                                    .border_r_1()
+                                    .border_color(hsla(t.border_color))
+                                    .child(nav(
+                                        "nav-theme",
+                                        "Theme",
+                                        AppIcon::RiPaletteLine,
+                                        Section::Theme,
+                                    ))
+                                    .child(nav(
+                                        "nav-display",
+                                        "Display",
+                                        AppIcon::RiComputerLine,
+                                        Section::Display,
+                                    ))
+                                    .child(nav(
+                                        "nav-dirs",
+                                        "Directories",
+                                        AppIcon::RiFolderLine,
+                                        Section::Directories,
+                                    ))
+                                    .child(nav(
+                                        "nav-settings",
+                                        "Settings",
+                                        AppIcon::RiSettings3Line,
+                                        Section::Settings,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("prefs-content")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .p(r(30.0))
+                                    .overflow_y_scroll()
+                                    .child(content),
+                            ),
+                    ),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent;
+
+    #[test]
+    fn zoom_is_shown_as_a_whole_percent() {
+        assert_eq!(percent(1.0), "100%");
+        assert_eq!(percent(1.25), "125%");
+        assert_eq!(percent(0.8), "80%");
+    }
+}

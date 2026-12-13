@@ -67,7 +67,7 @@ pub fn bind_global_keys(cx: &mut App) {
 
 /// Interface zoom (Ctrl +/-/0). Every custom view sizes itself in rems, so scaling the window's
 /// rem size scales the interface; the value persists in preferences.
-fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Prefs)) {
+pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Prefs)) {
     let zoom = {
         let services = cx.global_mut::<Services>();
         change(&mut services.prefs);

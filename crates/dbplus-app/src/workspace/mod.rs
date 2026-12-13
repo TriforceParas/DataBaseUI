@@ -4,6 +4,7 @@ pub mod grid;
 pub mod model;
 pub mod navbar;
 pub mod navbar_model;
+pub mod preferences;
 mod session;
 pub mod sidebar;
 mod tab_bar;

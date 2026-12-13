@@ -71,6 +71,40 @@ pub(crate) fn test_connection(db_type: &str, credential: Option<&str>) -> Connec
     }
 }
 
+/// The kind of write an action performs, for the write guard.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Write {
+    Grid,
+    Schema,
+}
+
+/// `None` when the write may go ahead; otherwise the toast (title, message) explaining why not
+/// (`guardWrite` in `MainInterface.tsx`).
+pub fn write_guard(connection: &Connection, write: Write) -> Option<(&'static str, &'static str)> {
+    use dbplus_core::features::engines::{Capability, Engine};
+    let capability = match write {
+        Write::Grid => Capability::GridWrite,
+        Write::Schema => Capability::SchemaWrite,
+    };
+    let supported = Engine::from_id(&connection.db_type).is_some_and(|e| e.supports(capability));
+    if connection.read_only {
+        Some((
+            "Read-only connection",
+            "DB+ blocked this write before it reached the database.",
+        ))
+    } else if !supported {
+        Some((
+            "Action unavailable",
+            match write {
+                Write::Schema => "Schema changes are not yet supported for this database engine. You can still browse data and use the SQL editor.",
+                Write::Grid => "Grid editing are not yet supported for this database engine. You can still browse data and use the SQL editor.",
+            },
+        ))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +126,20 @@ mod tests {
         let h = failed(&c, "down".into());
         assert!(!h.healthy && h.read_only && h.environment == "production" && h.message == "down");
         assert!(connected(&c).healthy);
+    }
+
+    #[test]
+    fn writes_are_guarded_by_read_only_and_engine_support() {
+        let mut c = test_connection("mysql", None);
+        assert_eq!(write_guard(&c, Write::Grid), None);
+        c.read_only = true;
+        assert_eq!(
+            write_guard(&c, Write::Schema).unwrap().0,
+            "Read-only connection"
+        );
+        let mssql = test_connection("mssql", None);
+        let (title, message) = write_guard(&mssql, Write::Grid).expect("mssql grid writes are off");
+        assert_eq!(title, "Action unavailable");
+        assert!(message.starts_with("Grid editing"));
     }
 }

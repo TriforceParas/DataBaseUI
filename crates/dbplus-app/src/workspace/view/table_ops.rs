@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::dialogs::{self, DialogOptions};
+use crate::workspace::database_manager::{DatabaseManager, ManagerEvent};
 use crate::workspace::duplicate_dialog::{DuplicateDialog, DuplicateEvent};
 
 /// The text shown for the two confirms.
@@ -25,6 +26,29 @@ pub fn confirm_text(drop: bool, table: &str) -> (&'static str, String, &'static 
 }
 
 impl WorkspaceWindow {
+    /// Opens the database manager (the sidebar menu only offers it where the engine allows).
+    pub fn open_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.manager.is_some() {
+            return;
+        }
+        let connection = self.session.read(cx).connection().clone();
+        let manager = cx.new(|cx| DatabaseManager::new(connection, window, cx));
+        cx.subscribe_in(
+            &manager,
+            window,
+            |this, _, event: &ManagerEvent, _, cx| match event {
+                ManagerEvent::Close => {
+                    this.manager = None;
+                    cx.notify();
+                }
+                ManagerEvent::Changed => this.sidebar.update(cx, |s, cx| s.refresh(true, cx)),
+            },
+        )
+        .detach();
+        self.manager = Some(manager);
+        cx.notify();
+    }
+
     pub(super) fn duplicate_table(
         &mut self,
         table: &str,

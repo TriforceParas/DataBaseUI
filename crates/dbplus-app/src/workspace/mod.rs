@@ -3,6 +3,7 @@
 pub mod changelog;
 pub mod changelog_model;
 pub mod changes;
+pub mod database_manager;
 pub mod duplicate_dialog;
 pub mod edit_pane;
 pub mod edit_pane_model;

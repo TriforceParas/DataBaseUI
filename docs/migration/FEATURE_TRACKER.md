@@ -392,14 +392,14 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                        | Status      |
 | ----- | ---------------------------------------------- | ----------- |
-| DM-01 | Create database                                | Not started |
-| DM-02 | Import schema SQL files from a directory       | Not started |
-| DM-03 | Export all table schemas to a directory        | Not started |
-| DM-04 | Duplicate database (source + new name)         | Not started |
-| DM-05 | Delete database with typed-name confirmation   | Not started |
-| DM-06 | Operation log and error display, busy spinners | Not started |
-| DM-07 | Directory picker                               | Not started |
-| DM-08 | Gated by `databaseManagement` capability       | Not started |
+| DM-01 | Create database                                | In progress |
+| DM-02 | Import schema SQL files from a directory       | In progress |
+| DM-03 | Export all table schemas to a directory        | In progress |
+| DM-04 | Duplicate database (source + new name)         | In progress |
+| DM-05 | Delete database with typed-name confirmation   | In progress |
+| DM-06 | Operation log and error display, busy spinners | In progress |
+| DM-07 | Directory picker                               | In progress |
+| DM-08 | Gated by `databaseManagement` capability       | In progress |
 
 ### 7e. Advanced filter (`modals/FilterModal.tsx`, `features/filters/*`)
 

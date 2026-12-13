@@ -377,3 +377,48 @@ async fn tables_are_duplicated_truncated_and_dropped(cx: &mut TestAppContext) {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_database_manager_guards_names_and_reports_failures(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::database_manager::Tab;
+    let (session, dir) = setup(cx, "manager");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update_in(cx, |w, window, cx| w.open_manager(window, cx));
+    let manager = workspace
+        .read_with(cx, |w, _| w.manager().cloned())
+        .expect("the manager opens");
+    manager.update_in(cx, |m, window, cx| {
+        m.set_tab(Tab::Create, cx);
+        m.set_create_name("mysql", window, cx);
+        m.create(cx);
+    });
+    assert_eq!(
+        manager.read_with(cx, |m, _| m.error().map(str::to_string)),
+        Some("Cannot create a database with a system database name".into())
+    );
+    assert!(manager.read_with(cx, |m, _| m.logs().is_empty()));
+
+    // A real attempt is logged and its failure shown (SQLite has no server to create on).
+    manager.update_in(cx, |m, window, cx| {
+        m.set_create_name("shop", window, cx);
+        m.create(cx);
+    });
+    let m = manager.clone();
+    wait_until(cx, move |cx| {
+        m.read_with(cx, |m, _| !m.is_busy() && m.logs().len() >= 2)
+    })
+    .await;
+    manager.read_with(cx, |m, _| {
+        assert!(m.logs()[0].contains("Creating database \"shop\"..."));
+        assert!(m.logs()[1].contains("Error"));
+        assert!(m.error().unwrap().starts_with("Failed to create database"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

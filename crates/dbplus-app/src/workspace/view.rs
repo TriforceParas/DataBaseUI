@@ -39,6 +39,7 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
+    manager: Option<Entity<super::database_manager::DatabaseManager>>,
     duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
     filter_modal: Option<(String, Entity<super::filter_modal::FilterModal>)>,
     error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
@@ -105,6 +106,7 @@ impl WorkspaceWindow {
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
+            manager: None,
             duplicate_dialog: None,
             filter_modal: None,
             error_summary: None,
@@ -557,6 +559,10 @@ impl WorkspaceWindow {
         super::sidebar::model::all_tables(self.sidebar.read(cx).data())
     }
 
+    pub fn manager(&self) -> Option<&Entity<super::database_manager::DatabaseManager>> {
+        self.manager.as_ref()
+    }
+
     pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
         &self.changelog
     }
@@ -752,6 +758,7 @@ impl WorkspaceWindow {
                 self.open_pending_queries(cx);
                 self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
             }
+            SidebarEvent::ManageDatabases => self.open_manager(window, cx),
             SidebarEvent::SwitchDatabase(db) => {
                 let db = db.clone();
                 self.session.update(cx, |s, cx| s.start(Some(db), cx));
@@ -982,6 +989,7 @@ impl Render for WorkspaceWindow {
             }))
             .children(self.preferences.clone())
             .children(self.duplicate_dialog.clone().map(modal_backdrop))
+            .children(self.manager.clone().map(modal_backdrop))
             .children(
                 self.error_summary
                     .as_ref()

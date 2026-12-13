@@ -170,6 +170,8 @@ pub fn apply(theme: &'static ThemeDef, cx: &mut App) {
     };
     Theme::global_mut(cx).apply_config(&config);
     Theme::change(mode, None, cx);
+    // Changing the theme resets the base font size, which carries the interface zoom.
+    crate::app::sync_theme_font_size(cx);
     cx.set_global(AppTheme(theme));
 }
 

@@ -75,6 +75,9 @@ pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Pr
         services.save_prefs();
         services.prefs.zoom
     };
+    // The window's root sets its rem size from the theme's font size on every frame, so the zoom
+    // has to live there or it is overwritten straight away.
+    sync_theme_font_size(cx);
     // The action usually fires while its window is mid-update, so apply after it finishes.
     cx.defer(move |cx| {
         for handle in cx.windows() {
@@ -85,6 +88,14 @@ pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Pr
             });
         }
     });
+}
+
+/// Makes the theme's base font size `16 * zoom`; the component root turns it into the rem size.
+pub fn sync_theme_font_size(cx: &mut App) {
+    let zoom = cx
+        .try_global::<Services>()
+        .map_or(1.0, |services| services.prefs.zoom);
+    gpui_kit::component::Theme::global_mut(cx).font_size = px(BASE_REM * zoom as f32);
 }
 
 /// Applies the saved zoom to a window that was just opened.

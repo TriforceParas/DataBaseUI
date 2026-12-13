@@ -1035,8 +1035,10 @@ impl Render for WorkspaceWindow {
                     .min_h_0()
                     .when(self.sidebar_open, |el| el.child(self.sidebar.clone()))
                     .child(
+                        // `h_flex` centres its children; the column must fill the height instead.
                         v_flex()
                             .flex_1()
+                            .h_full()
                             .min_w_0()
                             .bg(hsla(t.bg_primary))
                             .child(super::tab_bar::render(
@@ -1062,6 +1064,13 @@ impl Render for WorkspaceWindow {
                     .child(m.clone())
             }))
             .children(self.preferences.clone())
+            .children(
+                self.sidebar
+                    .read(cx)
+                    .tag_dialog()
+                    .cloned()
+                    .map(modal_backdrop),
+            )
             .children(self.duplicate_dialog.clone().map(modal_backdrop))
             .children(self.manager.clone().map(modal_backdrop))
             .children(

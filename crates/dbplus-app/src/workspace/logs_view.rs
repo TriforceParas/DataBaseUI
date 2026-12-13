@@ -43,11 +43,14 @@ impl LogsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let _ = window;
         let menu = |id: &'static str, cx: &mut Context<Self>| {
-            cx.new(|cx| MenuButton::new(id, |_| div().into_any_element(), vec![], cx))
+            cx.new(|cx| {
+                MenuButton::new(id, |_| div().into_any_element(), vec![], cx).hide_chevron()
+            })
         };
         let page_menu = cx.new(|cx| {
             MenuButton::new("log-page-size", |_| div().into_any_element(), vec![], cx)
                 .align(Align::Right)
+                .hide_chevron()
         });
         let mut view = Self {
             logs: Vec::new(),

@@ -112,11 +112,14 @@ impl TableView {
         let page_menu = cx.new(|cx| {
             MenuButton::new("page-size", |_| div().into_any_element(), vec![], cx)
                 .align(Align::Right)
+                .hide_chevron()
         });
-        let copy_menu =
-            cx.new(|cx| MenuButton::new("copy-menu", |_| div().into_any_element(), vec![], cx));
-        let export_menu =
-            cx.new(|cx| MenuButton::new("export-menu", |_| div().into_any_element(), vec![], cx));
+        let copy_menu = cx.new(|cx| {
+            MenuButton::new("copy-menu", |_| div().into_any_element(), vec![], cx).hide_chevron()
+        });
+        let export_menu = cx.new(|cx| {
+            MenuButton::new("export-menu", |_| div().into_any_element(), vec![], cx).hide_chevron()
+        });
         let grid = cx.new(DataGrid::new);
         cx.subscribe(
             &grid,

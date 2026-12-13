@@ -192,10 +192,12 @@ impl QueryView {
         let copy_menu = cx.new(|cx| {
             MenuButton::new("results-copy", |_| div().into_any_element(), vec![], cx)
                 .align(Align::Right)
+                .hide_chevron()
         });
         let export_menu = cx.new(|cx| {
             MenuButton::new("results-export", |_| div().into_any_element(), vec![], cx)
                 .align(Align::Right)
+                .hide_chevron()
         });
         let mut view = Self {
             session,

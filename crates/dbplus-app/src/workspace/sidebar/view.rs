@@ -278,6 +278,11 @@ impl Sidebar {
 
     // ----- tags -----
 
+    /// The open tag dialog; the workspace draws it as a window-level modal.
+    pub fn tag_dialog(&self) -> Option<&Entity<TagDialog>> {
+        self.tag_dialog.as_ref()
+    }
+
     fn open_tag_dialog(&mut self, edit: Option<Tag>, window: &mut Window, cx: &mut Context<Self>) {
         let connection = self.session.read(cx).connection().clone();
         let dialog = cx.new(|cx| TagDialog::new(edit, connection, window, cx));
@@ -1046,16 +1051,6 @@ impl Render for Sidebar {
                     .track_scroll(&self.scroll)
                     .child(list),
             )
-            .children(self.tag_dialog.clone().map(|dialog| {
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(gpui_kit::black().opacity(0.5))
-                    .child(dialog)
-            }))
             .map(|el| {
                 let _ = window;
                 el

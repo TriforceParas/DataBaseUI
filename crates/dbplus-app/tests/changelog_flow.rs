@@ -474,3 +474,33 @@ async fn the_table_designer_creates_a_table_and_closes_its_tab(cx: &mut TestAppC
     assert!(workspace.read_with(cx, |w, _| w.creator(&tab).is_some()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn view_schema_lists_the_columns_in_its_own_tab(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "schema");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    let tab = workspace.update(cx, |w, cx| w.view_schema("users", cx));
+    let again = workspace.update(cx, |w, cx| w.view_schema("users", cx));
+    assert_eq!(tab, again, "the schema tab is reused");
+    let w = workspace.clone();
+    let t = tab.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.schema_grid(&t)
+                .is_some_and(|g| !g.read(cx).rows().is_empty())
+        })
+    })
+    .await;
+    let rows = workspace.read_with(cx, |w, cx| {
+        w.schema_grid(&tab).unwrap().read(cx).rows().to_vec()
+    });
+    assert!(rows.iter().any(|r| r[0] == "name"), "{rows:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

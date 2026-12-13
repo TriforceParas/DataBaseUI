@@ -39,6 +39,7 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
+    schema_grids: std::collections::HashMap<String, Entity<super::grid::view::DataGrid>>,
     creators: std::collections::HashMap<String, Entity<super::table_creator::TableCreator>>,
     manager: Option<Entity<super::database_manager::DatabaseManager>>,
     duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
@@ -107,6 +108,7 @@ impl WorkspaceWindow {
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
+            schema_grids: std::collections::HashMap::new(),
             creators: std::collections::HashMap::new(),
             manager: None,
             duplicate_dialog: None,
@@ -561,6 +563,10 @@ impl WorkspaceWindow {
         super::sidebar::model::all_tables(self.sidebar.read(cx).data())
     }
 
+    pub fn schema_grid(&self, tab_id: &str) -> Option<&Entity<super::grid::view::DataGrid>> {
+        self.schema_grids.get(tab_id)
+    }
+
     pub fn creator(&self, tab_id: &str) -> Option<&Entity<super::table_creator::TableCreator>> {
         self.creators.get(tab_id)
     }
@@ -619,6 +625,7 @@ impl WorkspaceWindow {
     pub(super) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.tabs.close(id);
         self.creators.remove(id);
+        self.schema_grids.remove(id);
         self.table_views.remove(id);
         self.sync_changes(cx);
         self.query_views.remove(id);
@@ -766,6 +773,10 @@ impl WorkspaceWindow {
                 self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
             }
             SidebarEvent::ManageDatabases => self.open_manager(window, cx),
+            SidebarEvent::GetSchema(table) => {
+                let table = table.clone();
+                self.view_schema(&table, cx);
+            }
             SidebarEvent::SwitchDatabase(db) => {
                 let db = db.clone();
                 self.session.update(cx, |s, cx| s.start(Some(db), cx));
@@ -900,7 +911,15 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
-        let content: AnyElement = if let Some(view) = creator {
+        let schema_grid = match &active_tab {
+            Some(tab) if tab.kind == super::tabs::TabKind::SchemaInfo => {
+                self.schema_grids.get(&tab.id).cloned()
+            }
+            _ => None,
+        };
+        let content: AnyElement = if let Some(view) = schema_grid {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(view) = creator {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(view) = table_view {
             div().flex_1().min_h_0().child(view).into_any_element()

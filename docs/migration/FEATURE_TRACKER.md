@@ -368,7 +368,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                              | Status      |
 | ----- | ------------------------------------------------------------------------------------ | ----------- |
-| SD-01 | "View schema" tab listing columns (name, type, nullable, key, default)               | Not started |
+| SD-01 | "View schema" tab listing columns (name, type, nullable, key, default)               | In progress |
 | SD-02 | Diagram: table nodes with columns, PK/FK markers                                     | Not started |
 | SD-03 | Automatic layered layout (dagre replacement)                                         | Not started |
 | SD-04 | Relationship edges with stable colour per referenced PK (C-15) and labels            | Not started |

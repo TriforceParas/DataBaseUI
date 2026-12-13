@@ -26,6 +26,55 @@ pub fn confirm_text(drop: bool, table: &str) -> (&'static str, String, &'static 
 }
 
 impl WorkspaceWindow {
+    /// "View schema": a tab listing the table's columns.
+    pub fn view_schema(&mut self, table: &str, cx: &mut Context<Self>) -> String {
+        let database =
+            crate::workspace::sidebar::model::current_database(self.session.read(cx).connection());
+        let title = format!("Schema: {table}");
+        let id = self.tabs.open_singleton(
+            crate::workspace::tabs::TabKind::SchemaInfo,
+            &title,
+            database.as_deref(),
+        );
+        let grid = self
+            .schema_grids
+            .entry(id.clone())
+            .or_insert_with(|| cx.new(crate::workspace::grid::view::DataGrid::new))
+            .clone();
+        let (cid, db) = (
+            self.session.read(cx).connection().id,
+            self.session.read(cx).connection().database_name.clone(),
+        );
+        let name = table.to_string();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let task = backend.call(move |s| async move {
+            let c = dbplus_core::ops::connection::get_connection_string(&s, cid, db).await?;
+            dbplus_core::ops::db_ops::get_table_schema(&s, c, name).await
+        });
+        let statement = format!("SHOW COLUMNS FROM {table}");
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(schema) => {
+                    grid.update(cx, |g, cx| {
+                        g.set_data(
+                            crate::workspace::schema_info::columns(),
+                            crate::workspace::schema_info::rows(&schema),
+                            &[],
+                            &[],
+                            cx,
+                        )
+                    });
+                    this.record_run(&statement, true, true, None, 0, cx);
+                }
+                Err(e) => this.record_run(&statement, false, true, Some(&e), 0, cx),
+            });
+        })
+        .detach();
+        cx.notify();
+        id
+    }
+
     /// "New table": a designer tab (the "+" on the tab bar).
     pub fn open_table_creator(&mut self, cx: &mut Context<Self>) -> String {
         let database = self.session.read(cx).connection().database_name.clone();

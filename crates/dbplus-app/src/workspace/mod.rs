@@ -17,6 +17,7 @@ pub mod navbar;
 pub mod navbar_model;
 pub mod preferences;
 pub mod query;
+pub mod schema_info;
 mod session;
 pub mod sidebar;
 mod tab_bar;

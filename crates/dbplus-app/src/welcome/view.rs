@@ -56,6 +56,8 @@ pub struct WelcomeScreen {
     filter: Entity<InputState>,
     filter_text: String,
     connecting: bool,
+    /// Set as soon as a connect starts (before its confirmation), so a second click is ignored.
+    connect_pending: bool,
     error: Option<String>,
     notice: Option<String>,
     update_label: Option<(String, bool)>,
@@ -151,6 +153,7 @@ impl WelcomeScreen {
             filter,
             filter_text: String::new(),
             connecting: false,
+            connect_pending: false,
             error: None,
             notice: None,
             update_label: None,
@@ -597,9 +600,10 @@ impl WelcomeScreen {
     }
 
     fn connect(&mut self, connection: Connection, window: &mut Window, cx: &mut Context<Self>) {
-        if self.connecting {
+        if self.connecting || self.connect_pending {
             return;
         }
+        self.connect_pending = true;
         self.error = None;
         let production_writable = connection.environment == "production" && !connection.read_only;
         let confirmed = production_writable.then(|| {
@@ -623,6 +627,7 @@ impl WelcomeScreen {
             if let Some(confirmed) = confirmed {
                 if !confirmed.await {
                     let _ = this.update(cx, |this, cx| {
+                        this.connect_pending = false;
                         let services = cx.global_mut::<Services>();
                         services.prefs.take_tab_restore_request(connection.id);
                         services.save_prefs();
@@ -634,7 +639,8 @@ impl WelcomeScreen {
             }
             // A credential is required but missing (except for SQLite): ask for it first.
             if connection.db_type != "sqlite" && connection.credential_id.is_none() {
-                let _ = this.update(cx, |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.connect_pending = false;
                     cx.emit(WelcomeEvent::PromptCredential { id: connection.id, name: connection.name.clone() })
                 });
                 return;
@@ -650,6 +656,7 @@ impl WelcomeScreen {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.connecting = false;
+                this.connect_pending = false;
                 loader::set(window, cx, None);
                 match result {
                     Ok(()) => cx.emit(WelcomeEvent::Connect(Box::new(connection))),

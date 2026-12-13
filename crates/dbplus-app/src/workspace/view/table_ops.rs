@@ -1,0 +1,231 @@
+//! Table operations from the sidebar menu: duplicate, truncate and drop
+//! (port of `useTableOperations.ts`).
+
+use super::*;
+use crate::dialogs::{self, DialogOptions};
+use crate::workspace::duplicate_dialog::{DuplicateDialog, DuplicateEvent};
+
+/// The text shown for the two confirms.
+pub fn confirm_text(drop: bool, table: &str) -> (&'static str, String, &'static str) {
+    if drop {
+        (
+            "Drop Table",
+            format!(
+                "Are you sure you want to drop table \"{table}\"? This action cannot be undone."
+            ),
+            "Drop",
+        )
+    } else {
+        (
+            "Truncate Table",
+            format!("Are you sure you want to truncate table \"{table}\"? All data will be lost."),
+            "Truncate",
+        )
+    }
+}
+
+impl WorkspaceWindow {
+    pub(super) fn duplicate_table(
+        &mut self,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = crate::workspace::sidebar::model::all_tables(self.sidebar.read(cx).data());
+        let source = table.to_string();
+        let dialog = cx.new(|cx| DuplicateDialog::new(&source, existing, window, cx));
+        cx.subscribe_in(
+            &dialog,
+            window,
+            move |this, _, event: &DuplicateEvent, window, cx| {
+                this.duplicate_dialog = None;
+                if let DuplicateEvent::Confirm { name, include_data } = event {
+                    this.run_table_op(
+                        TableOp::Duplicate {
+                            source: source.clone(),
+                            name: name.clone(),
+                            include_data: *include_data,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                cx.notify();
+            },
+        )
+        .detach();
+        self.duplicate_dialog = Some(dialog);
+        cx.notify();
+    }
+
+    pub(super) fn confirm_table_op(
+        &mut self,
+        table: &str,
+        drop: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (title, message, label) = confirm_text(drop, table);
+        let ask = dialogs::confirm(
+            window,
+            cx,
+            DialogOptions::new(title, message)
+                .confirm_label(label)
+                .danger(),
+        );
+        let table = table.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            if ask.await {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let op = if drop {
+                        TableOp::Drop(table)
+                    } else {
+                        TableOp::Truncate(table)
+                    };
+                    this.run_table_op(op, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn run_table_op(&mut self, op: TableOp, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, database) = {
+            let c = self.session.read(cx).connection();
+            (c.id, c.database_name.clone())
+        };
+        let (statement, table, failure) = op.describe();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let task_op = op.clone();
+        let task = backend.call(move |s| async move {
+            let connection =
+                dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            match task_op {
+                TableOp::Duplicate {
+                    source,
+                    name,
+                    include_data,
+                } => {
+                    dbplus_core::ops::db_ops::duplicate_table(
+                        &s,
+                        connection,
+                        source,
+                        name,
+                        include_data,
+                    )
+                    .await
+                }
+                TableOp::Truncate(t) => {
+                    dbplus_core::ops::db_ops::truncate_table(&s, connection, t).await
+                }
+                TableOp::Drop(t) => dbplus_core::ops::db_ops::drop_table(&s, connection, t).await,
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    this.record_run(&statement, true, !table.is_empty(), None, 0, cx);
+                    if let TableOp::Drop(name) = &op {
+                        let ids: Vec<String> = this
+                            .tabs
+                            .all()
+                            .iter()
+                            .filter(|t| {
+                                t.kind == crate::workspace::tabs::TabKind::Table && &t.title == name
+                            })
+                            .map(|t| t.id.clone())
+                            .collect();
+                        for tab in ids {
+                            this.close_tab(&tab, cx);
+                        }
+                    }
+                    this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+                    if let TableOp::Truncate(name) = &op {
+                        for view in this.table_views_for(name) {
+                            view.update(cx, |v, cx| v.reload(cx));
+                        }
+                    }
+                }
+                Err(error) => {
+                    this.record_run(&statement, false, !table.is_empty(), Some(&error), 0, cx);
+                    let alert =
+                        dialogs::alert(window, cx, DialogOptions::new(failure, error).danger());
+                    cx.spawn(async move |_, _| alert.await).detach();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn table_views_for(&self, table: &str) -> Vec<Entity<crate::workspace::table_view::TableView>> {
+        self.tabs
+            .all()
+            .iter()
+            .filter(|t| t.kind == crate::workspace::tabs::TabKind::Table && t.title == table)
+            .filter_map(|t| self.table_views.get(&t.id).cloned())
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TableOp {
+    Duplicate {
+        source: String,
+        name: String,
+        include_data: bool,
+    },
+    Truncate(String),
+    Drop(String),
+}
+
+impl TableOp {
+    /// (logged statement, table, alert title on failure)
+    pub fn describe(&self) -> (String, String, &'static str) {
+        match self {
+            TableOp::Duplicate { source, name, .. } => (
+                format!("CREATE TABLE {name} LIKE {source}"),
+                name.clone(),
+                "Duplicate failed",
+            ),
+            TableOp::Truncate(t) => (
+                format!("TRUNCATE TABLE {t}"),
+                t.clone(),
+                "Could not truncate table",
+            ),
+            TableOp::Drop(t) => (format!("DROP TABLE {t}"), t.clone(), "Could not drop table"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirms_use_the_react_wording() {
+        let (title, message, label) = confirm_text(true, "users");
+        assert_eq!((title, label), ("Drop Table", "Drop"));
+        assert_eq!(
+            message,
+            "Are you sure you want to drop table \"users\"? This action cannot be undone."
+        );
+        let (title, message, label) = confirm_text(false, "users");
+        assert_eq!((title, label), ("Truncate Table", "Truncate"));
+        assert!(message.ends_with("All data will be lost."));
+    }
+
+    #[test]
+    fn logged_statements_match_the_react_log() {
+        let op = TableOp::Duplicate {
+            source: "a".into(),
+            name: "b".into(),
+            include_data: false,
+        };
+        assert_eq!(op.describe().0, "CREATE TABLE b LIKE a");
+        assert_eq!(
+            TableOp::Drop("t".into()).describe().2,
+            "Could not drop table"
+        );
+    }
+}

@@ -39,6 +39,7 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
+    duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
     filter_modal: Option<(String, Entity<super::filter_modal::FilterModal>)>,
     error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
     /// Id of the running preview/apply, so it can be cancelled.
@@ -49,6 +50,8 @@ pub struct WorkspaceWindow {
 mod changelog_flow;
 mod editing;
 mod filtering;
+mod table_ops;
+pub use table_ops::TableOp;
 
 impl WorkspaceWindow {
     pub fn new(
@@ -102,6 +105,7 @@ impl WorkspaceWindow {
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
+            duplicate_dialog: None,
             filter_modal: None,
             error_summary: None,
             change_op: None,
@@ -271,7 +275,7 @@ impl WorkspaceWindow {
     }
 
     /// Stores a redacted activity event for a run (no SQL, names, values or error text).
-    fn record_run(
+    pub(super) fn record_run(
         &self,
         query: &str,
         ok: bool,
@@ -549,6 +553,10 @@ impl WorkspaceWindow {
         self.filter_modal.as_ref().map(|(_, m)| m)
     }
 
+    pub fn sidebar_tables(&self, cx: &App) -> Vec<String> {
+        super::sidebar::model::all_tables(self.sidebar.read(cx).data())
+    }
+
     pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
         &self.changelog
     }
@@ -748,10 +756,25 @@ impl WorkspaceWindow {
                 let db = db.clone();
                 self.session.update(cx, |s, cx| s.start(Some(db), cx));
             }
+            SidebarEvent::DuplicateTable(table)
+                if self.allow_write(super::model::Write::Schema, window, cx) =>
+            {
+                let table = table.clone();
+                self.duplicate_table(&table, window, cx);
+            }
+            SidebarEvent::TruncateTable(table)
+                if self.allow_write(super::model::Write::Schema, window, cx) =>
+            {
+                let table = table.clone();
+                self.confirm_table_op(&table, false, window, cx);
+            }
+            SidebarEvent::DropTable(table)
+                if self.allow_write(super::model::Write::Schema, window, cx) =>
+            {
+                let table = table.clone();
+                self.confirm_table_op(&table, true, window, cx);
+            }
             SidebarEvent::EditSchema(_)
-            | SidebarEvent::DuplicateTable(_)
-            | SidebarEvent::TruncateTable(_)
-            | SidebarEvent::DropTable(_)
                 if self.allow_write(super::model::Write::Schema, window, cx) =>
             {
                 crate::toasts::show(
@@ -958,6 +981,7 @@ impl Render for WorkspaceWindow {
                     .child(m.clone())
             }))
             .children(self.preferences.clone())
+            .children(self.duplicate_dialog.clone().map(modal_backdrop))
             .children(
                 self.error_summary
                     .as_ref()

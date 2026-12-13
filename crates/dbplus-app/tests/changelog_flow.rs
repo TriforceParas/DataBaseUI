@@ -67,6 +67,8 @@ fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::
 async fn wait_until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..3000 {
         cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(60));
         if done(cx) {
             return;
         }
@@ -309,5 +311,69 @@ async fn the_filter_builder_narrows_the_table_and_is_remembered(cx: &mut TestApp
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert_eq!(saved, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn tables_are_duplicated_truncated_and_dropped(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::TableOp;
+    let (session, dir) = setup(cx, "tableops");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update(cx, |w, cx| w.open_table("users", cx));
+    cx.run_until_parked();
+    let tab = workspace.read_with(cx, |w, _| w.tabs().active_id().unwrap().to_string());
+    let (w, t) = (workspace.clone(), tab.clone());
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.table_view(&t)
+                .is_some_and(|v| !v.read(cx).is_loading() && !v.read(cx).loaded_rows().is_empty())
+        })
+    })
+    .await;
+    let tables =
+        |cx: &mut gpui::VisualTestContext| workspace.read_with(cx, |w, cx| w.sidebar_tables(cx));
+    workspace.update_in(cx, |w, window, cx| {
+        w.run_table_op(
+            TableOp::Duplicate {
+                source: "users".into(),
+                name: "users_copy".into(),
+                include_data: true,
+            },
+            window,
+            cx,
+        )
+    });
+    let w = workspace.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.sidebar_tables(cx).contains(&"users_copy".to_string())
+        })
+    })
+    .await;
+    workspace.update_in(cx, |w, window, cx| {
+        w.run_table_op(TableOp::Truncate("users_copy".into()), window, cx)
+    });
+    workspace.update_in(cx, |w, window, cx| {
+        w.run_table_op(TableOp::Drop("users".into()), window, cx)
+    });
+    let w = workspace.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            !w.sidebar_tables(cx).contains(&"users".to_string())
+        })
+    })
+    .await;
+    assert!(tables(cx).contains(&"users_copy".to_string()));
+    assert!(
+        workspace.read_with(cx, |w, _| w.table_view(&tab).is_none()),
+        "dropping a table closes its tab"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }

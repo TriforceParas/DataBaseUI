@@ -3,6 +3,7 @@
 pub mod changelog;
 pub mod changelog_model;
 pub mod changes;
+pub mod duplicate_dialog;
 pub mod edit_pane;
 pub mod edit_pane_model;
 pub mod error_summary;
@@ -25,4 +26,4 @@ mod view;
 pub use navbar::{Navbar, NavbarEvent};
 pub use session::{SessionEvent, WorkspaceSession};
 pub use table_view::{TableView, TableViewEvent};
-pub use view::WorkspaceWindow;
+pub use view::{TableOp, WorkspaceWindow};

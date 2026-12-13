@@ -383,10 +383,10 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                  | Status      |
 | ----- | -------------------------------------------------------- | ----------- |
-| TO-01 | Duplicate table: new name, "Only schema" or "Everything" | Not started |
-| TO-02 | Truncate table with confirm                              | Not started |
-| TO-03 | Drop table with confirm; close its tabs                  | Not started |
-| TO-04 | Sidebar and tabs refresh after operations                | Not started |
+| TO-01 | Duplicate table: new name, "Only schema" or "Everything" | In progress |
+| TO-02 | Truncate table with confirm                              | In progress |
+| TO-03 | Drop table with confirm; close its tabs                  | In progress |
+| TO-04 | Sidebar and tabs refresh after operations                | In progress |
 
 ### 7d. Database manager (`modals/DatabaseManagementModal.tsx`)
 

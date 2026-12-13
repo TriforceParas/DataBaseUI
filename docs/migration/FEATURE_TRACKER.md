@@ -24,7 +24,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | 8. Logs, preferences, export       |   21 |    0 |
 | 9. Ship and remove Tauri           |   18 |    0 |
 | V. Visual and motion parity        |   99 |    0 |
-| Backend command mapping (appendix) |   67 |   58 |
+| Backend command mapping (appendix) |   67 |   61 |
 
 ---
 
@@ -414,18 +414,18 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                             | Status      |
 | ----- | ------------------------------------------------------------------- | ----------- |
-| DG-01 | Left-to-right layered layout (dagre parameters)                     | Not started |
-| DG-02 | Table node visuals (240 px, 44 px header, 28 px rows, PK/FK, types) | Not started |
-| DG-03 | Orthogonal chamfered edges, PK colour, arrow heads, hit area        | Not started |
-| DG-04 | Edge labels                                                         | Not started |
-| DG-05 | Focus node / clear focus with fades (AN-23)                         | Not started |
-| DG-06 | Drag nodes, pan, scroll/pinch zoom 0.1–2                            | Not started |
-| DG-07 | Fit view on load, default zoom 0.8                                  | Not started |
-| DG-08 | Dot-grid background                                                 | Not started |
-| DG-09 | Minimap (pannable, zoomable)                                        | Not started |
-| DG-10 | Controls (zoom in/out, fit, lock, Save Image)                       | Not started |
+| DG-01 | Left-to-right layered layout (dagre parameters)                     | In progress |
+| DG-02 | Table node visuals (240 px, 44 px header, 28 px rows, PK/FK, types) | In progress |
+| DG-03 | Orthogonal chamfered edges, PK colour, arrow heads, hit area        | In progress |
+| DG-04 | Edge labels                                                         | In progress |
+| DG-05 | Focus node / clear focus with fades (AN-23)                         | In progress |
+| DG-06 | Drag nodes, pan, scroll/pinch zoom 0.1–2                            | In progress |
+| DG-07 | Fit view on load, default zoom 0.8                                  | In progress |
+| DG-08 | Dot-grid background                                                 | In progress |
+| DG-09 | Minimap (pannable, zoomable)                                        | In progress |
+| DG-10 | Controls (zoom in/out, fit, lock, Save Image)                       | In progress |
 | DG-11 | Render only visible elements                                        | Not started |
-| DG-12 | Save Image flow: processing window → PNG → toast with reveal        | Not started |
+| DG-12 | Save Image flow: processing window → PNG → toast with reveal        | In progress |
 
 ## 8. Logs, preferences, export
 
@@ -473,55 +473,55 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 | ID     | Item                                    | Status      |
 | ------ | --------------------------------------- | ----------- |
-| WIN-01 | Main / welcome                          | Not started |
-| WIN-02 | Connection workspace (custom title bar) | Not started |
-| WIN-03 | Connection editor                       | Not started |
-| WIN-04 | Credential vault                        | Not started |
-| WIN-05 | Credential prompt                       | Not started |
-| WIN-06 | Error                                   | Not started |
-| WIN-07 | Update available                        | Not started |
+| WIN-01 | Main / welcome                          | In progress |
+| WIN-02 | Connection workspace (custom title bar) | In progress |
+| WIN-03 | Connection editor                       | In progress |
+| WIN-04 | Credential vault                        | In progress |
+| WIN-05 | Credential prompt                       | In progress |
+| WIN-06 | Error                                   | In progress |
+| WIN-07 | Update available                        | In progress |
 | WIN-08 | Processing (transparent)                | Not started |
 
 ### Vb. Design tokens
 
 | ID     | Item                               | Status      |
 | ------ | ---------------------------------- | ----------- |
-| TOK-01 | Theme colours (28 themes, 13 keys) | Not started |
+| TOK-01 | Theme colours (28 themes, 13 keys) | In progress |
 | TOK-02 | Fixed semantic colours             | Not started |
 | TOK-03 | Change colours                     | Not started |
 | TOK-04 | Tag palette                        | Not started |
 | TOK-05 | Fonts                              | Not started |
 | TOK-06 | Spacing, radii, shadows            | Not started |
-| TOK-07 | Interface zoom                     | Not started |
-| TOK-08 | Scrollbars                         | Not started |
+| TOK-07 | Interface zoom                     | In progress |
+| TOK-08 | Scrollbars                         | In progress |
 | TOK-09 | Focus ring                         | Not started |
 
 ### Vc. Animations
 
 | ID    | Item                                | Status      |
 | ----- | ----------------------------------- | ----------- |
-| AN-01 | Dialog backdrop fade                | Not started |
-| AN-02 | Dialog card rise                    | Not started |
-| AN-03 | Loader backdrop fade (120 ms delay) | Not started |
-| AN-04 | Loader card rise                    | Not started |
-| AN-05 | Loader bands pulse                  | Not started |
-| AN-06 | Spinner rotate                      | Not started |
-| AN-07 | Spinner arc dash                    | Not started |
-| AN-08 | Refresh icon spin (CCW)             | Not started |
+| AN-01 | Dialog backdrop fade                | In progress |
+| AN-02 | Dialog card rise                    | In progress |
+| AN-03 | Loader backdrop fade (120 ms delay) | In progress |
+| AN-04 | Loader card rise                    | In progress |
+| AN-05 | Loader bands pulse                  | In progress |
+| AN-06 | Spinner rotate                      | In progress |
+| AN-07 | Spinner arc dash                    | In progress |
+| AN-08 | Refresh icon spin (CCW)             | In progress |
 | AN-09 | Diagram-export link draw            | Not started |
 | AN-10 | Cell editor pop-in                  | Not started |
 | AN-11 | Pending-changes rotating border     | Not started |
-| AN-12 | Row highlight after apply           | Not started |
-| AN-13 | Toast enter/exit + 3 s auto-dismiss | Not started |
+| AN-12 | Row highlight after apply           | In progress |
+| AN-13 | Toast enter/exit + 3 s auto-dismiss | In progress |
 | AN-14 | Sidebar name marquee                | Not started |
 | AN-15 | Sidebar open/close                  | Not started |
-| AN-16 | Changelog / edit-pane slide         | Not started |
+| AN-16 | Changelog / edit-pane slide         | In progress |
 | AN-17 | Results pane height                 | Not started |
 | AN-18 | Saved-query run button reveal       | Not started |
 | AN-19 | Select chevron rotate               | Not started |
 | AN-20 | Theme card hover lift               | Not started |
 | AN-21 | Change-log toggle switch            | Not started |
-| AN-22 | Update progress bar                 | Not started |
+| AN-22 | Update progress bar                 | In progress |
 | AN-23 | Diagram focus fades                 | Not started |
 | AN-24 | Tab drag reorder motion             | Not started |
 | AN-25 | Sidebar drag overlay                | Not started |
@@ -551,28 +551,28 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 | ID    | Item                                    | Status      |
 | ----- | --------------------------------------- | ----------- |
-| EL-01 | Workspace navbar                        | Not started |
-| EL-02 | Window controls                         | Not started |
-| EL-03 | Sidebar                                 | Not started |
-| EL-04 | Tab bar                                 | Not started |
-| EL-05 | Table toolbar                           | Not started |
-| EL-06 | Data grid                               | Not started |
-| EL-07 | Cell editor                             | Not started |
-| EL-08 | Query editor chrome                     | Not started |
-| EL-09 | Results pane                            | Not started |
-| EL-10 | Dialogs                                 | Not started |
-| EL-11 | BaseModal                               | Not started |
-| EL-12 | Menus                                   | Not started |
-| EL-13 | Themed select                           | Not started |
-| EL-14 | Toast                                   | Not started |
-| EL-15 | Welcome screen                          | Not started |
-| EL-16 | Connection editor                       | Not started |
-| EL-17 | Vault / prompt / error / update windows | Not started |
+| EL-01 | Workspace navbar                        | In progress |
+| EL-02 | Window controls                         | In progress |
+| EL-03 | Sidebar                                 | In progress |
+| EL-04 | Tab bar                                 | In progress |
+| EL-05 | Table toolbar                           | In progress |
+| EL-06 | Data grid                               | In progress |
+| EL-07 | Cell editor                             | In progress |
+| EL-08 | Query editor chrome                     | In progress |
+| EL-09 | Results pane                            | In progress |
+| EL-10 | Dialogs                                 | In progress |
+| EL-11 | BaseModal                               | In progress |
+| EL-12 | Menus                                   | In progress |
+| EL-13 | Themed select                           | In progress |
+| EL-14 | Toast                                   | In progress |
+| EL-15 | Welcome screen                          | In progress |
+| EL-16 | Connection editor                       | In progress |
+| EL-17 | Vault / prompt / error / update windows | In progress |
 | EL-18 | Preferences modal                       | In progress |
-| EL-19 | Changelog and edit pane                 | Not started |
-| EL-20 | Table creator                           | Not started |
+| EL-19 | Changelog and edit pane                 | In progress |
+| EL-20 | Table creator                           | In progress |
 | EL-21 | Loaders and processing window           | Not started |
-| EL-22 | Empty states and kbd chips              | Not started |
+| EL-22 | Empty states and kbd chips              | In progress |
 
 ### Vf. Browser-native controls
 
@@ -591,17 +591,17 @@ One row per spec item. These are checked side by side with the React build; a fe
 | ------ | ---------------------------------------------- | ----------- |
 | GAP-01 | Conic-gradient border                          | Not started |
 | GAP-02 | Inset shadows                                  | Not started |
-| GAP-03 | color-mix / brightness helpers                 | Not started |
-| GAP-04 | Keyframe helper with delay, fill, cubic-bezier | Not started |
+| GAP-03 | color-mix / brightness helpers                 | In progress |
+| GAP-04 | Keyframe helper with delay, fill, cubic-bezier | In progress |
 | GAP-05 | SVG stroke-dash animations                     | Not started |
-| GAP-06 | OS reduced-motion detection                    | Not started |
-| GAP-07 | Whole-UI zoom via rem                          | Not started |
+| GAP-06 | OS reduced-motion detection                    | In progress |
+| GAP-07 | Whole-UI zoom via rem                          | In progress |
 | GAP-08 | Bundle Inter + JetBrains Mono                  | Not started |
-| GAP-09 | Icon SVG export from react-icons               | Not started |
+| GAP-09 | Icon SVG export from react-icons               | In progress |
 | GAP-10 | Transparent undecorated window                 | Not started |
 | GAP-11 | Marquee scroll                                 | Not started |
 | GAP-12 | Monaco-level editor features                   | Not started |
-| GAP-13 | Diagram canvas                                 | Not started |
+| GAP-13 | Diagram canvas                                 | In progress |
 
 ## 9. Ship and remove Tauri
 
@@ -644,7 +644,7 @@ Every Tauri command and where it goes. "Core op" means a plain function in `dbpl
 | verify_connection_manual      | Core op                            | Done        |
 | delete_connection             | Core op                            | Done        |
 | update_connection             | Core op                            | Done        |
-| get_connection_string         | Core op (returns `SessionId`)      | Not started |
+| get_connection_string         | Core op (returns `SessionId`)      | Done        |
 | save_credential               | Core op                            | Done        |
 | list_credentials              | Core op                            | Done        |
 | delete_credential             | Core op                            | Done        |
@@ -662,8 +662,8 @@ Every Tauri command and where it goes. "Core op" means a plain function in `dbpl
 | drop_table                    | Core op                            | Done        |
 | duplicate_table               | Core op                            | Done        |
 | get_databases                 | Core op                            | Done        |
-| export_schema                 | Core op (path check, C-06)         | Not started |
-| import_schema                 | Core op (path check, C-06)         | Not started |
+| export_schema                 | Core op (path check, C-06)         | Done        |
+| import_schema                 | Core op (path check, C-06)         | Done        |
 | create_database               | Core op                            | Done        |
 | duplicate_database            | Core op                            | Done        |
 | delete_database               | Core op                            | Done        |
@@ -695,9 +695,9 @@ Every Tauri command and where it goes. "Core op" means a plain function in `dbpl
 | create_session                | Core op                            | Done        |
 | close_session                 | Core op                            | Done        |
 | check_session_health          | Core op                            | Done        |
-| open_connection_window        | GPUI window opener (WIN-02)        | Not started |
-| open_error_window             | GPUI window opener (WIN-06)        | Not started |
+| open_connection_window        | GPUI window opener (WIN-02)        | In progress |
+| open_error_window             | GPUI window opener (WIN-06)        | In progress |
 | take_window_error             | Dropped: payload passed in-process | Dropped     |
 | open_loading_window           | GPUI window opener (WIN-08)        | Not started |
 | close_loading_window          | GPUI window close (WIN-08)         | Not started |
-| report_frontend_error         | Panic hook + app event             | Not started |
+| report_frontend_error         | Panic hook + app event             | In progress |

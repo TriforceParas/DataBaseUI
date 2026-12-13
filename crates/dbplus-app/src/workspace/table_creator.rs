@@ -153,13 +153,20 @@ impl TableCreator {
         let Some(original) = &self.original else {
             return;
         };
-        let changes = schema_changes(
+        let changes = match schema_changes(
             &self.engine,
             &self.state.table_name,
             original,
             &self.state.columns,
             &self.deleted,
-        );
+        ) {
+            Ok(changes) => changes,
+            Err(error) => {
+                self.error = Some(error);
+                cx.notify();
+                return;
+            }
+        };
         self.error = changes
             .is_empty()
             .then(|| "No changes detected".to_string());

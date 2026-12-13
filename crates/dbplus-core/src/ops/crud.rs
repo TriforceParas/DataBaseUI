@@ -730,15 +730,21 @@ pub async fn retry_without_fk_checks(
     let PoolWrapper::Mysql(database) = &pool else {
         return Err("Foreign key bypass is only supported for MySQL databases.".to_string());
     };
-    let mut connection = database.acquire().await.map_err(|e| e.to_string())?;
+    // Detached from the pool: if re-enabling the checks fails, or this future is dropped part-way,
+    // the connection is closed instead of going back to the pool with foreign key checks off.
+    let mut connection = database
+        .acquire()
+        .await
+        .map_err(|e| e.to_string())?
+        .detach();
     sqlx::query("SET FOREIGN_KEY_CHECKS=0")
-        .execute(&mut *connection)
+        .execute(&mut connection)
         .await
         .map_err(|e| e.to_string())?;
 
     let mut outcomes = Vec::with_capacity(statements.len());
     for sql in statements {
-        let result = sqlx::query(&sql).execute(&mut *connection).await;
+        let result = sqlx::query(&sql).execute(&mut connection).await;
         outcomes.push(match result {
             Ok(done) => RetryOutcome {
                 sql,
@@ -753,9 +759,12 @@ pub async fn retry_without_fk_checks(
         });
     }
 
-    sqlx::query("SET FOREIGN_KEY_CHECKS=1")
-        .execute(&mut *connection)
-        .await
+    let restored = sqlx::query("SET FOREIGN_KEY_CHECKS=1")
+        .execute(&mut connection)
+        .await;
+    use sqlx::Connection as _;
+    let _ = connection.close().await;
+    restored
         .map_err(|e| format!("Changes ran, but foreign key checks could not be re-enabled: {e}"))?;
     Ok(outcomes)
 }

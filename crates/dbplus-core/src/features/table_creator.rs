@@ -419,7 +419,7 @@ pub fn schema_changes(
     original: &[ColumnDef],
     current: &[ColumnDef],
     deleted: &std::collections::HashSet<String>,
-) -> Vec<SchemaChange> {
+) -> Result<Vec<SchemaChange>, String> {
     let table_sql = ident(engine, table);
     let mut out = Vec::new();
     for column in original.iter().filter(|c| deleted.contains(&c.name)) {
@@ -437,6 +437,11 @@ pub fn schema_changes(
         .iter()
         .filter(|c| !original.iter().any(|o| o.name == c.name) && !deleted.contains(&c.name))
     {
+        // The length box is free text: hold the type to the same rule as CREATE TABLE.
+        crate::services::schema_sql::validate_type_name(&type_with_length(column))?;
+        if column.name.trim().is_empty() {
+            return Err("Column names cannot be empty".to_string());
+        }
         let definition = column_sql(engine, column)
             .replace(" PRIMARY KEY", "")
             .replace(" AUTO_INCREMENT", "")
@@ -448,7 +453,7 @@ pub fn schema_changes(
             sql: format!("ALTER TABLE {table_sql} ADD COLUMN {definition}"),
         });
     }
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -617,13 +622,19 @@ mod tests {
         added.is_primary_key = true;
         current.push(added);
         let deleted: std::collections::HashSet<String> = ["b".to_string()].into();
-        let changes = schema_changes("sqlite", "t", &original, &current, &deleted);
+        let changes = schema_changes("sqlite", "t", &original, &current, &deleted).unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].kind, SchemaChangeKind::DropColumn);
         assert_eq!(changes[0].sql, "ALTER TABLE \"t\" DROP COLUMN \"b\"");
         assert_eq!(changes[1].sql, "ALTER TABLE \"t\" ADD COLUMN \"c\" TEXT");
         assert!(
-            schema_changes("sqlite", "t", &original, &original, &Default::default()).is_empty()
+            schema_changes("sqlite", "t", &original, &original, &Default::default())
+                .unwrap()
+                .is_empty()
         );
+        let mut bad = current.clone();
+        bad[2].type_name = "VARCHAR".into();
+        bad[2].length = "10); DROP TABLE t; --".into();
+        assert!(schema_changes("sqlite", "t", &original, &bad, &deleted).is_err());
     }
 }

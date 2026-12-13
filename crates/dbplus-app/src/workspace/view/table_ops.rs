@@ -26,6 +26,46 @@ pub fn confirm_text(drop: bool, table: &str) -> (&'static str, String, &'static 
 }
 
 impl WorkspaceWindow {
+    /// "New table": a designer tab (the "+" on the tab bar).
+    pub fn open_table_creator(&mut self, cx: &mut Context<Self>) -> String {
+        let database = self.session.read(cx).connection().database_name.clone();
+        let id = self.tabs.add_table_creator(database);
+        cx.notify();
+        id
+    }
+
+    /// The designer for a "New Table" tab; it keeps its state while other tabs are shown.
+    pub(super) fn ensure_creator(
+        &mut self,
+        tab_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::workspace::table_creator::TableCreator> {
+        if let Some(existing) = self.creators.get(tab_id) {
+            return existing.clone();
+        }
+        let connection = self.session.read(cx).connection().clone();
+        let database = crate::workspace::sidebar::model::current_database(&connection);
+        let creator = cx.new(|cx| {
+            crate::workspace::table_creator::TableCreator::new(
+                &connection.db_type,
+                connection.id,
+                database,
+                window,
+                cx,
+            )
+        });
+        let tab = tab_id.to_string();
+        cx.subscribe_in(&creator, window, move |this, _, event, _, cx| {
+            let crate::workspace::table_creator::CreatorEvent::Created(_) = event;
+            this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+            this.close_tab(&tab, cx);
+        })
+        .detach();
+        self.creators.insert(tab_id.to_string(), creator.clone());
+        creator
+    }
+
     /// Opens the database manager (the sidebar menu only offers it where the engine allows).
     pub fn open_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.manager.is_some() {

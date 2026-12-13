@@ -20,6 +20,7 @@ pub mod query;
 mod session;
 pub mod sidebar;
 mod tab_bar;
+pub mod table_creator;
 mod table_view;
 pub mod tabs;
 mod view;

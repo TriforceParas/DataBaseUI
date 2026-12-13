@@ -352,16 +352,16 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                                              | Status      |
 | ----- | ---------------------------------------------------------------------------------------------------- | ----------- |
-| TC-01 | Table name                                                                                           | Not started |
-| TC-02 | Column rows: name, type (per-engine type list ×5), length, default, PK / Unique / Nullable           | Not started |
-| TC-03 | Engine-correct initial ID column and generated default                                               | Not started |
-| TC-04 | Default value menu by type (0/1, TRUE/FALSE, CURRENT_*, gen_random_uuid(), JSON {}/[], NULL, custom) | Not started |
-| TC-05 | Auto-clear incompatible defaults when type, nullable or PK changes                                   | Not started |
-| TC-06 | Add / delete / recover column                                                                        | Not started |
-| TC-07 | Foreign keys: column, ref table, ref column (lazy loaded), ON DELETE / ON UPDATE                     | Not started |
-| TC-08 | Create table (`create_table`)                                                                        | Not started |
+| TC-01 | Table name                                                                                           | In progress |
+| TC-02 | Column rows: name, type (per-engine type list ×5), length, default, PK / Unique / Nullable           | In progress |
+| TC-03 | Engine-correct initial ID column and generated default                                               | In progress |
+| TC-04 | Default value menu by type (0/1, TRUE/FALSE, CURRENT_*, gen_random_uuid(), JSON {}/[], NULL, custom) | In progress |
+| TC-05 | Auto-clear incompatible defaults when type, nullable or PK changes                                   | In progress |
+| TC-06 | Add / delete / recover column                                                                        | In progress |
+| TC-07 | Foreign keys: column, ref table, ref column (lazy loaded), ON DELETE / ON UPDATE                     | In progress |
+| TC-08 | Create table (`create_table`)                                                                        | In progress |
 | TC-09 | Edit existing table: prefill from schema, add/drop columns via ALTER (core, C-08)                    | Not started |
-| TC-10 | Creator state persists while switching tabs                                                          | Not started |
+| TC-10 | Creator state persists while switching tabs                                                          | In progress |
 | TC-11 | Gated by `schemaWrite` capability                                                                    | Not started |
 
 ### 7b. Schema info and diagram (`useSchemaOperations.ts`, `editors/SchemaVisualizer.tsx`, `views/SchemaDiagramView.tsx`)

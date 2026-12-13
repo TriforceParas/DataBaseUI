@@ -422,3 +422,55 @@ async fn the_database_manager_guards_names_and_reports_failures(cx: &mut TestApp
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_table_designer_creates_a_table_and_closes_its_tab(cx: &mut TestAppContext) {
+    use dbplus_core::features::table_creator::ColumnEdit;
+    let (session, dir) = setup(cx, "creator");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    let tab = workspace.update(cx, |w, cx| w.open_table_creator(cx));
+    cx.run_until_parked();
+    let creator = workspace
+        .read_with(cx, |w, _| w.creator(&tab).cloned())
+        .expect("the designer is built when its tab shows");
+    creator.update_in(cx, |c, window, cx| {
+        c.set_table_name("orders", window, cx);
+        c.add_column(cx);
+        c.edit(1, ColumnEdit::Name("total".into()), cx);
+        c.edit(1, ColumnEdit::Type("REAL".into()), cx);
+        c.create(cx);
+    });
+    let w = workspace.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.sidebar_tables(cx).contains(&"orders".to_string())
+        })
+    })
+    .await;
+    assert!(
+        workspace.read_with(cx, |w, _| w.creator(&tab).is_none()),
+        "the tab closes"
+    );
+
+    // A missing name is reported on the tab and nothing closes.
+    let tab = workspace.update(cx, |w, cx| w.open_table_creator(cx));
+    cx.run_until_parked();
+    let creator = workspace
+        .read_with(cx, |w, _| w.creator(&tab).cloned())
+        .unwrap();
+    creator.update_in(cx, |c, window, cx| {
+        c.set_table_name("", window, cx);
+        c.create(cx);
+    });
+    let c = creator.clone();
+    wait_until(cx, move |cx| c.read_with(cx, |c, _| c.error().is_some())).await;
+    assert!(workspace.read_with(cx, |w, _| w.creator(&tab).is_some()));
+    let _ = std::fs::remove_dir_all(dir);
+}

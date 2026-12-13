@@ -39,6 +39,7 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
+    creators: std::collections::HashMap<String, Entity<super::table_creator::TableCreator>>,
     manager: Option<Entity<super::database_manager::DatabaseManager>>,
     duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
     filter_modal: Option<(String, Entity<super::filter_modal::FilterModal>)>,
@@ -106,6 +107,7 @@ impl WorkspaceWindow {
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
+            creators: std::collections::HashMap::new(),
             manager: None,
             duplicate_dialog: None,
             filter_modal: None,
@@ -559,6 +561,10 @@ impl WorkspaceWindow {
         super::sidebar::model::all_tables(self.sidebar.read(cx).data())
     }
 
+    pub fn creator(&self, tab_id: &str) -> Option<&Entity<super::table_creator::TableCreator>> {
+        self.creators.get(tab_id)
+    }
+
     pub fn manager(&self) -> Option<&Entity<super::database_manager::DatabaseManager>> {
         self.manager.as_ref()
     }
@@ -612,6 +618,7 @@ impl WorkspaceWindow {
 
     pub(super) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.tabs.close(id);
+        self.creators.remove(id);
         self.table_views.remove(id);
         self.sync_changes(cx);
         self.query_views.remove(id);
@@ -843,8 +850,7 @@ impl WorkspaceWindow {
                 self.tabs.add_query();
             }
             NavbarEvent::NewTable => {
-                let database = self.session.read(cx).connection().database_name.clone();
-                self.tabs.add_table_creator(database);
+                self.open_table_creator(cx);
             }
             _ => {}
         }
@@ -888,7 +894,15 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
-        let content: AnyElement = if let Some(view) = table_view {
+        let creator = match &active_tab {
+            Some(tab) if tab.kind == super::tabs::TabKind::CreateTable => {
+                Some(self.ensure_creator(&tab.id, window, cx))
+            }
+            _ => None,
+        };
+        let content: AnyElement = if let Some(view) = creator {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(view) = table_view {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(view) = query_view {
             div().flex_1().min_h_0().child(view).into_any_element()

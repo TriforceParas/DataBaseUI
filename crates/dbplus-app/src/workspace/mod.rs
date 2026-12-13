@@ -2,6 +2,7 @@
 
 pub mod model;
 mod session;
+pub mod tabs;
 mod view;
 
 pub use session::{SessionEvent, WorkspaceSession};

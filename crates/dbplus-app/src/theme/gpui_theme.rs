@@ -113,6 +113,37 @@ pub fn component_theme_json(theme: &ThemeDef) -> Value {
         .into_iter()
         .map(|(k, v)| (k.to_string(), Value::String(v)))
         .collect();
+    let light = theme.mode == Mode::Light;
+    let style = |color: String, extra: Value| {
+        let mut v = json!({ "color": color });
+        if let (Some(map), Some(more)) = (v.as_object_mut(), extra.as_object()) {
+            map.extend(more.clone());
+        }
+        v
+    };
+    // The editor's palette (`defineAppThemes` in `sqlLanguage.ts`).
+    let highlight = json!({
+        "editor.background": hex(t.bg_primary),
+        "editor.foreground": hex(t.text_primary),
+        "editor.active_line.background": hex(t.bg_tertiary.with_alpha(0.4)),
+        "editor.line_number": hex(t.text_muted.with_alpha(0.67)),
+        "editor.active_line_number": hex(t.text_primary),
+        "editor.gutter.background": hex(t.bg_primary),
+        "syntax": {
+            "keyword": style(hex(t.accent_primary), json!({ "font_weight": 700 })),
+            "operator": style(hex(t.text_secondary), json!({})),
+            "function": style(hex(t.accent_hover), json!({})),
+            "string": style(if light { "#16794a" } else { "#7fd18b" }.into(), json!({})),
+            "number": style(if light { "#b45309" } else { "#f0b86e" }.into(), json!({})),
+            "boolean": style(if light { "#b45309" } else { "#f0b86e" }.into(), json!({})),
+            "comment": style(hex(t.text_muted), json!({ "font_style": "italic" })),
+            "punctuation": style(hex(t.text_secondary), json!({})),
+            "punctuation.delimiter": style(hex(t.text_secondary), json!({})),
+            "variable": style(hex(t.text_primary), json!({})),
+            "property": style(hex(t.text_primary), json!({})),
+            "type": style(hex(t.accent_hover), json!({})),
+        }
+    });
     json!({
         "name": theme.name,
         "themes": [{
@@ -122,6 +153,7 @@ pub fn component_theme_json(theme: &ThemeDef) -> Value {
             "radius.lg": 10,
             "shadow": false,
             "colors": colors,
+            "highlight": highlight,
         }]
     })
 }
@@ -159,6 +191,19 @@ mod tests {
                 theme.mode == crate::theme::Mode::Dark
             );
         }
+    }
+
+    #[test]
+    fn the_editor_palette_follows_the_theme() {
+        let theme = crate::theme::resolve("midnight-blue");
+        let value = component_theme_json(theme);
+        let syntax = &value["themes"][0]["highlight"]["syntax"];
+        assert_eq!(
+            syntax["keyword"]["color"],
+            theme.tokens.accent_primary.hex()
+        );
+        assert_eq!(syntax["comment"]["color"], theme.tokens.text_muted.hex());
+        assert_eq!(syntax["keyword"]["font_weight"], 700);
     }
 
     #[test]

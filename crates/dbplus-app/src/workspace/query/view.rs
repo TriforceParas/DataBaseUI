@@ -4,7 +4,10 @@
 use std::time::Instant;
 
 use dbplus_core::models::{Connection, QueryResult};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{
+    Editor, EditorState, GutterDecoration, GutterDecorationCollection, InputEvent, LineDecoration,
+    LineDecorationProvider,
+};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -42,6 +45,28 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Tints the rows of the statement Run would execute (`.db-current-statement`).
+struct StatementBand {
+    rows: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
+}
+
+impl LineDecorationProvider for StatementBand {
+    fn line_decorations(&self, rows: std::ops::Range<usize>, cx: &App) -> Vec<LineDecoration> {
+        let Some(active) = self.rows.borrow().clone() else {
+            return Vec::new();
+        };
+        let tint = hsla(
+            cx.global::<AppTheme>()
+                .tokens()
+                .accent_primary
+                .with_alpha(0.06),
+        );
+        (active.start.max(rows.start)..active.end.min(rows.end))
+            .map(|row| LineDecoration::new(row).with_background(tint))
+            .collect()
+    }
+}
+
 pub enum QueryViewEvent {
     /// Save as a new saved query (or update when `saved_query_id` is set); owner shows the modal.
     Save {
@@ -77,6 +102,9 @@ pub struct QueryView {
     sequence: u64,
     copy_menu: Entity<MenuButton>,
     export_menu: Entity<MenuButton>,
+    schema: super::completion::SharedSchema,
+    band: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
+    gutter: GutterDecorationCollection,
 }
 
 fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
@@ -112,6 +140,13 @@ impl QueryView {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
+                .searchable(true)
+                .folding(true)
+                .indent_guides(true)
+                .tab_size(gpui_kit::component::input::TabSize {
+                    tab_size: 4,
+                    hard_tabs: false,
+                })
                 .default_value(text)
         });
         cx.subscribe_in(
@@ -133,6 +168,26 @@ impl QueryView {
             },
         )
         .detach();
+        let schema = super::completion::SharedSchema::default();
+        let engine =
+            dbplus_core::features::engines::Engine::from_id(&session.read(cx).connection().db_type)
+                .unwrap_or(dbplus_core::features::engines::Engine::Postgres);
+        editor.update(cx, |e, _| {
+            e.lsp_mut().completion_provider =
+                Some(std::rc::Rc::new(super::completion::SqlProvider {
+                    engine,
+                    session: session.clone(),
+                    schema: schema.clone(),
+                }));
+        });
+        let band = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let gutter = editor.update(cx, |e, cx| {
+            e.create_line_decorations_collection(
+                std::rc::Rc::new(StatementBand { rows: band.clone() }),
+                cx,
+            );
+            e.create_gutter_decorations_collection(Vec::new(), cx)
+        });
         let grid = cx.new(DataGrid::new);
         let copy_menu = cx.new(|cx| {
             MenuButton::new("results-copy", |_| div().into_any_element(), vec![], cx)
@@ -161,6 +216,9 @@ impl QueryView {
             sequence: 0,
             copy_menu,
             export_menu,
+            schema,
+            band,
+            gutter,
         };
         view.text_changed(cx);
         view.rebuild_menus(cx);
@@ -189,8 +247,23 @@ impl QueryView {
         cx.notify();
     }
 
+    /// Rows tinted as the statement Run would execute, if any.
+    pub fn current_statement_rows(&self) -> Option<std::ops::Range<usize>> {
+        self.band.borrow().clone()
+    }
+
     pub fn cursor(&self) -> Cursor {
         self.cursor
+    }
+
+    /// The tables completion offers (the current database's table list).
+    pub fn set_tables(&mut self, tables: Vec<String>) {
+        let mut schema = self.schema.borrow_mut();
+        if schema.tables != tables {
+            // A changed table list (refresh, database switch) invalidates loaded columns.
+            schema.columns.clear();
+            schema.tables = tables;
+        }
     }
 
     pub fn saved_query_id(&self) -> Option<i64> {
@@ -245,6 +318,17 @@ impl QueryView {
             range.start
         };
         self.cursor = model::cursor_info(&text, caret, anchor);
+        let engine = self.engine(cx);
+        let current = model::current_statement(&text, caret, range.start != range.end, &engine);
+        let accent = hsla(cx.global::<AppTheme>().tokens().accent_primary);
+        *self.band.borrow_mut() = current.as_ref().map(|(_, rows)| rows.clone());
+        self.gutter.set(
+            current
+                .into_iter()
+                .map(|(bytes, _)| GutterDecoration::new(bytes).with_color(accent))
+                .collect(),
+            cx,
+        );
     }
 
     // ----- running -----

@@ -1,5 +1,6 @@
 //! The workspace window (one per connection) and its database session.
 
+pub mod export;
 pub mod grid;
 pub mod model;
 pub mod navbar;

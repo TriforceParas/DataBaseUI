@@ -153,6 +153,8 @@ impl WorkspaceWindow {
             .unwrap_or_default();
         let session = self.session.clone();
         let view = cx.new(|cx| QueryView::new(session, text, saved_query_id, window, cx));
+        let tables = super::sidebar::model::all_tables(self.sidebar.read(cx).data());
+        view.update(cx, |v, _| v.set_tables(tables));
         let tab_id = id.to_string();
         cx.subscribe_in(
             &view,
@@ -228,18 +230,66 @@ impl WorkspaceWindow {
                 .detach();
                 self.relaxed_dialog = Some((tab_id.to_string(), dialog));
             }
-            QueryViewEvent::ExportSql { .. } | QueryViewEvent::Export(..) => {
-                crate::toasts::show(
-                    window,
-                    cx,
-                    ToastSpec::info(
-                        "Not available yet",
-                        "Export to file arrives with the export feature.",
-                    ),
-                );
+            QueryViewEvent::ExportSql { text } => {
+                if !text.trim().is_empty() {
+                    let title = self.tab_title(tab_id, "query");
+                    self.export_file(&title, "sql", text.clone(), "Query Saved", window, cx);
+                }
+            }
+            QueryViewEvent::Export(format, indices, set) => {
+                let text =
+                    super::grid::data_text::generate(*format, &set.columns, &set.rows, indices);
+                let title = self.tab_title(tab_id, "export");
+                self.export_file(&title, format.extension(), text, "Export Saved", window, cx);
             }
         }
         cx.notify();
+    }
+
+    fn tab_title(&self, tab_id: &str, fallback: &str) -> String {
+        self.tabs
+            .get(tab_id)
+            .map(|t| t.title.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| fallback.to_string())
+    }
+
+    /// Writes an export into the default export directory and offers to open its folder.
+    fn export_file(
+        &mut self,
+        title: &str,
+        extension: &str,
+        content: String,
+        success_title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = super::export::file_name(title, chrono::Utc::now(), extension);
+        let configured = cx
+            .global::<crate::services::Services>()
+            .prefs
+            .default_export_path
+            .clone();
+        let write = cx.background_executor().spawn(async move {
+            let dir = super::export::export_directory(&configured)?;
+            super::export::save(&dir, &name, &content)
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let result = write.await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(path) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::new(success_title, "Click to open folder").file(path),
+                    );
+                }
+                Err(error) => {
+                    crate::toasts::show(window, cx, ToastSpec::error("Export Failed", error));
+                }
+            });
+        })
+        .detach();
     }
 
     fn save_new_query(
@@ -526,7 +576,7 @@ impl WorkspaceWindow {
         cx.subscribe_in(
             &view,
             window,
-            |_, _, event: &TableViewEvent, window, cx| match event {
+            |this, view, event: &TableViewEvent, window, cx| match event {
                 TableViewEvent::Logged { .. } => {}
                 TableViewEvent::InsertRow
                 | TableViewEvent::DeleteRows(_)
@@ -540,15 +590,13 @@ impl WorkspaceWindow {
                         ),
                     );
                 }
-                TableViewEvent::Export(..) => {
-                    crate::toasts::show(
-                        window,
-                        cx,
-                        ToastSpec::info(
-                            "Not available yet",
-                            "Export to file arrives with the export feature.",
-                        ),
-                    );
+                TableViewEvent::Export(format, indices) => {
+                    let (columns, rows, title) = {
+                        let v = view.read(cx);
+                        (v.columns(cx), v.rows(cx), v.table().to_string())
+                    };
+                    let text = super::grid::data_text::generate(*format, &columns, &rows, indices);
+                    this.export_file(&title, format.extension(), text, "Export Saved", window, cx);
                 }
             },
         )
@@ -612,6 +660,11 @@ impl WorkspaceWindow {
                 }
             }
             SidebarEvent::Refreshed => {
+                let tables = super::sidebar::model::all_tables(self.sidebar.read(cx).data());
+                for view in self.query_views.values() {
+                    let tables = tables.clone();
+                    view.update(cx, |v, _| v.set_tables(tables));
+                }
                 self.open_pending_queries(cx);
                 self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
             }

@@ -233,8 +233,8 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | Q-03 | Run all statements (Ctrl/Cmd+Shift+Enter)                                                           |                               | In progress |
 | Q-04 | Save query (Ctrl/Cmd+S) → Save Query modal (name, Enter/Escape); update if already saved            | `SaveQueryModal.tsx`          | In progress |
 | Q-05 | Format SQL (Shift+Alt+F), dialect-aware                                                             | Open question in plan §8      | In progress |
-| Q-06 | Export query as `.sql` file                                                                         |                               | Not started |
-| Q-07 | Autocomplete: keywords, dialect functions, tables, columns of referenced tables (lazy column fetch) | C-16                          | Not started |
+| Q-06 | Export query as `.sql` file                                                                         |                               | In progress |
+| Q-07 | Autocomplete: keywords, dialect functions, tables, columns of referenced tables (lazy column fetch) | C-16                          | In progress |
 | Q-08 | Budget indicator; "Relax limits once…" modal (15 min / 100k rows / 100 MiB, acknowledge checkbox)   | `RelaxedLimitsModal.tsx`      | In progress |
 | Q-09 | Context label (connection + database the query runs against)                                        |                               | In progress |
 | Q-10 | Status bar: line, column, selected chars, shortcut hints                                            |                               | In progress |
@@ -269,25 +269,25 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                                                    | Status      |
 | ----- | ---------------------------------------------------------------------------------------------------------- | ----------- |
-| ED-01 | Syntax colours per theme (keyword, operator, predefined, string, number, comment, identifier)              | Not started |
-| ED-02 | Editor chrome colours (background, cursor, line highlight, line numbers, selection, guides, bracket match) | Not started |
-| ED-03 | Font 13.5 px / line height 21 / ligatures / tab 4 / padding 12 / line-number width                         | Not started |
-| ED-04 | Whole-line current-line highlight                                                                          | Not started |
-| ED-05 | Current-statement tint + 3 px accent gutter bar                                                            | Not started |
+| ED-01 | Syntax colours per theme (keyword, operator, predefined, string, number, comment, identifier)              | In progress |
+| ED-02 | Editor chrome colours (background, cursor, line highlight, line numbers, selection, guides, bracket match) | In progress |
+| ED-03 | Font 13.5 px / line height 21 / ligatures / tab 4 / padding 12 / line-number width                         | In progress |
+| ED-04 | Whole-line current-line highlight                                                                          | In progress |
+| ED-05 | Current-statement tint + 3 px accent gutter bar                                                            | In progress |
 | ED-06 | Code lens "▶ Run" above each statement                                                                     | Not started |
-| ED-07 | Completion: columns, qualified columns, tables, keywords, functions, snippets, ordering, preview           | Not started |
+| ED-07 | Completion: columns, qualified columns, tables, keywords, functions, snippets, ordering, preview           | In progress |
 | ED-08 | Snippet tab-stop navigation                                                                                | Not started |
 | ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | Not started |
 | ED-10 | Sticky scroll                                                                                              | Not started |
 | ED-11 | Bracket pair colourisation, active pair guide, indentation guides                                          | Not started |
-| ED-12 | Folding                                                                                                    | Not started |
-| ED-13 | Find / replace widget                                                                                      | Not started |
+| ED-12 | Folding                                                                                                    | In progress |
+| ED-13 | Find / replace widget                                                                                      | In progress |
 | ED-14 | Command palette (F1)                                                                                       | Not started |
 | ED-15 | Editor context menu with Run / Run All                                                                     | Not started |
 | ED-16 | Multi-cursor, column selection, undo/redo, standard keybindings                                            | Not started |
 | ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | Not started |
-| ED-18 | Themed 10 px scrollbars                                                                                    | Not started |
-| ED-19 | Format document via sqlformat (Shift+Alt+F)                                                                | Not started |
+| ED-18 | Themed 10 px scrollbars                                                                                    | In progress |
+| ED-19 | Format document via sqlformat (Shift+Alt+F)                                                                | In progress |
 | ED-20 | Keybindings Ctrl/Cmd+Enter, +Shift+Enter, +S                                                               | In progress |
 | ED-21 | Auto-focus on open                                                                                         | In progress |
 

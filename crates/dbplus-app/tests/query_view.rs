@@ -276,3 +276,79 @@ async fn keyboard_shortcuts_run_the_statement_and_all_statements(cx: &mut TestAp
     view.read_with(cx, |v, _| assert_eq!(v.output().sets.len(), 2));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn completion_offers_the_columns_of_the_referenced_table(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::query::completion::{Schema, SqlProvider};
+    use gpui_kit::component::input::{CompletionProvider, Rope};
+    use lsp_types::{CompletionContext, CompletionResponse, CompletionTriggerKind};
+    use std::{cell::RefCell, rc::Rc};
+
+    let (session, dir) = setup(cx, "completion");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let provider = SqlProvider {
+        engine: dbplus_core::features::engines::Engine::Sqlite,
+        session,
+        schema: Rc::new(RefCell::new(Schema {
+            tables: vec!["users".into()],
+            ..Schema::default()
+        })),
+    };
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let sql = "select u. from users u";
+    let offset = sql.find("u.").unwrap() + 2;
+    let task = window
+        .update(cx, |_, window, cx| {
+            provider.completions(
+                &Rope::from(sql),
+                offset,
+                CompletionContext {
+                    trigger_kind: CompletionTriggerKind::INVOKED,
+                    trigger_character: None,
+                },
+                window,
+                cx,
+            )
+        })
+        .unwrap();
+    let response = task.await.expect("completions");
+    let CompletionResponse::Array(items) = response else {
+        panic!("expected a list");
+    };
+    let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(labels, ["id", "name", "email"]);
+    // The columns are now cached, so a second request does not need the database.
+    assert!(provider.schema.borrow().columns.contains_key("users"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn the_statement_that_would_run_is_tracked_as_the_caret_moves(cx: &mut TestAppContext) {
+    let (window, view, dir) = open(cx, "band").await;
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_text("select 1;\nselect 2,\n  3;".into(), window, cx);
+            v.set_selection(0..0, cx);
+        })
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.current_statement_rows(), Some(0..1))
+    });
+    let _ = window.update(cx, |_, _, cx| {
+        view.update(cx, |v, cx| v.set_selection(12..12, cx))
+    });
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.current_statement_rows(), Some(1..3))
+    });
+    let _ = window.update(cx, |_, _, cx| {
+        view.update(cx, |v, cx| v.set_selection(0..3, cx))
+    });
+    view.read_with(cx, |v, _| assert_eq!(v.current_statement_rows(), None));
+    let _ = std::fs::remove_dir_all(dir);
+}

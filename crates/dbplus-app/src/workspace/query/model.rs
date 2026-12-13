@@ -203,6 +203,29 @@ pub fn statement_to_run(
     statement_at(&statements, caret).map(|s| s.text.clone())
 }
 
+/// The statement Run would execute, for the editor tint and gutter bar (`highlightCurrentStatement`):
+/// only when the text holds several statements and nothing is selected. Returns the statement's
+/// byte range and the zero-based rows it covers.
+pub fn current_statement(
+    text: &str,
+    caret: usize,
+    has_selection: bool,
+    engine: &str,
+) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+    use dbplus_core::services::sql_split::{split_statements, statement_at, SplitOptions};
+    if has_selection {
+        return None;
+    }
+    let statements = split_statements(text, SplitOptions::for_engine(engine));
+    if statements.len() < 2 {
+        return None;
+    }
+    let statement = statement_at(&statements, caret)?;
+    let first = text[..statement.start].matches('\n').count();
+    let last = text[..statement.end].matches('\n').count();
+    Some((statement.start..statement.end, first..last + 1))
+}
+
 /// Number of statements, for the status bar ("2 statements").
 pub fn statement_count(text: &str, engine: &str) -> usize {
     use dbplus_core::services::sql_split::{split_statements, SplitOptions};
@@ -335,5 +358,15 @@ mod tests {
         assert_eq!(statement_count(text, "sqlite"), 3);
         assert_eq!(statements_label(1), "1 statement");
         assert_eq!(statements_label(3), "3 statements");
+    }
+
+    #[test]
+    fn the_current_statement_is_tinted_only_with_several_statements() {
+        let text = "select 1;\nselect 2,\n  3;\nselect 4";
+        let (bytes, rows) = current_statement(text, 14, false, "sqlite").unwrap();
+        assert_eq!(&text[bytes], "select 2,\n  3");
+        assert_eq!(rows, 1..3);
+        assert_eq!(current_statement("select 1", 2, false, "sqlite"), None);
+        assert_eq!(current_statement(text, 14, true, "sqlite"), None);
     }
 }

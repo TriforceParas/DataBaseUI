@@ -27,6 +27,7 @@ impl WorkspaceWindow {
         let (total, enabled) = (self.pending_total(cx), Self::change_log_enabled(cx));
         self.navbar
             .update(cx, |n, cx| n.set_changes(total, enabled, cx));
+        self.refresh_changelog(cx);
         cx.notify();
     }
 

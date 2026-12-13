@@ -347,6 +347,105 @@ impl ChangeSet {
     }
 }
 
+/// A MySQL string literal: backslashes, quotes and NUL are escaped, so no value can end the literal.
+pub fn mysql_literal(value: Option<&str>) -> String {
+    match value {
+        None => "NULL".into(),
+        Some(text) => {
+            let mut out = String::with_capacity(text.len() + 2);
+            out.push('\'');
+            for c in text.chars() {
+                match c {
+                    '\\' => out.push_str("\\\\"),
+                    '\'' => out.push_str("''"),
+                    '\0' => out.push_str("\\0"),
+                    other => out.push(other),
+                }
+            }
+            out.push('\'');
+            out
+        }
+    }
+}
+
+fn mysql_where(identifier: &RowIdentifier) -> String {
+    identifier
+        .columns
+        .iter()
+        .zip(&identifier.values)
+        .map(|(column, value)| match value {
+            Some(v) => format!(
+                "{} = {}",
+                dbplus_core::utils::escape_identifier(column, "mysql"),
+                mysql_literal(Some(v))
+            ),
+            None => format!(
+                "{} IS NULL",
+                dbplus_core::utils::escape_identifier(column, "mysql")
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ")
+}
+
+impl Change {
+    /// The change as one literal MySQL statement, for the foreign-key-checks-disabled retry.
+    /// `None` when the row cannot be identified safely.
+    pub fn mysql_statement(&self, table: &str, columns: &[String]) -> Option<String> {
+        let table = dbplus_core::utils::escape_identifier(table, "mysql");
+        match self {
+            Change::Update {
+                column,
+                new,
+                identifier,
+                ..
+            } => {
+                if identifier.columns.is_empty() {
+                    return None;
+                }
+                Some(format!(
+                    "UPDATE {table} SET {} = {} WHERE {}",
+                    dbplus_core::utils::escape_identifier(column.trim(), "mysql"),
+                    mysql_literal(new.as_deref()),
+                    mysql_where(identifier)
+                ))
+            }
+            Change::Delete { identifier, .. } => {
+                if identifier.columns.is_empty() {
+                    return None;
+                }
+                Some(format!(
+                    "DELETE FROM {table} WHERE {}",
+                    mysql_where(identifier)
+                ))
+            }
+            Change::Insert { values } => {
+                let filled: Vec<(&String, &String)> = columns
+                    .iter()
+                    .zip(values)
+                    .filter(|(_, v)| !v.is_empty())
+                    .collect();
+                if filled.is_empty() {
+                    return Some(format!("INSERT INTO {table} () VALUES ()"));
+                }
+                Some(format!(
+                    "INSERT INTO {table} ({}) VALUES ({})",
+                    filled
+                        .iter()
+                        .map(|(c, _)| dbplus_core::utils::escape_identifier(c.trim(), "mysql"))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    filled
+                        .iter()
+                        .map(|(_, v)| mysql_literal(Some(v)))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            }
+        }
+    }
+}
+
 /// Whether a failure looks like a foreign-key violation (offers the FK-disabled retry).
 pub fn is_foreign_key_error(message: &str) -> bool {
     let m = message.to_lowercase();
@@ -458,6 +557,36 @@ mod tests {
         set.remove(&[1]);
         assert_eq!(set.len(), 1);
         assert_eq!(set.changes()[0].kind(), "UPDATE");
+    }
+
+    #[test]
+    fn retry_statements_quote_every_value() {
+        assert_eq!(mysql_literal(Some("a'b\\c")), "'a''b\\\\c'");
+        assert_eq!(mysql_literal(None), "NULL");
+        let mut set = ChangeSet::default();
+        set.edit_cell(
+            0,
+            "name",
+            Some("x' OR 1=1 -- ".into()),
+            &cols(),
+            &rows(),
+            &schema(),
+        );
+        set.delete_rows(&[1], &cols(), &rows(), &schema());
+        let sql: Vec<String> = set
+            .changes()
+            .iter()
+            .filter_map(|c| c.mysql_statement("us`ers", &cols()))
+            .collect();
+        assert_eq!(
+            sql[0],
+            "UPDATE `us``ers` SET `name` = 'x'' OR 1=1 -- ' WHERE `id` = '1'"
+        );
+        assert_eq!(sql[1], "DELETE FROM `us``ers` WHERE `id` = '2'");
+        for statement in &sql {
+            dbplus_core::ops::crud::validate_retry_statements(std::slice::from_ref(statement))
+                .expect("one statement");
+        }
     }
 
     #[test]

@@ -1,6 +1,9 @@
 //! The workspace window (one per connection) and its database session.
 
+pub mod changelog;
+pub mod changelog_model;
 pub mod changes;
+pub mod error_summary;
 pub mod export;
 pub mod grid;
 pub mod model;

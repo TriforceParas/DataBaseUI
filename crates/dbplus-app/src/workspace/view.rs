@@ -37,8 +37,14 @@ pub struct WorkspaceWindow {
     query_views: std::collections::HashMap<String, Entity<QueryView>>,
     save_dialog: Option<(String, Entity<SaveDialog>)>,
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
+    changelog: Entity<super::changelog::Changelog>,
+    error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
+    /// Id of the running preview/apply, so it can be cancelled.
+    change_op: Option<String>,
+    failed: Vec<changelog_flow::Failed>,
 }
 
+mod changelog_flow;
 mod editing;
 
 impl WorkspaceWindow {
@@ -91,6 +97,10 @@ impl WorkspaceWindow {
             query_views: std::collections::HashMap::new(),
             save_dialog: None,
             relaxed_dialog: None,
+            changelog: changelog_flow::new_changelog(window, cx),
+            error_summary: None,
+            change_op: None,
+            failed: Vec::new(),
         };
         this.load_saved_connections(window, cx);
         this.restore_tabs(cx);
@@ -526,6 +536,14 @@ impl WorkspaceWindow {
         &self.session
     }
 
+    pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
+        &self.changelog
+    }
+
+    pub fn table_view(&self, tab_id: &str) -> Option<&Entity<TableView>> {
+        self.table_views.get(tab_id)
+    }
+
     pub fn tabs(&self) -> &Tabs {
         &self.tabs
     }
@@ -782,6 +800,7 @@ impl WorkspaceWindow {
                 .detach();
                 self.preferences = Some(prefs);
             }
+            NavbarEvent::ToggleChangelog => self.toggle_changelog(cx),
             NavbarEvent::NewQuery => {
                 self.tabs.add_query();
             }
@@ -878,6 +897,16 @@ impl Render for WorkspaceWindow {
         v_flex()
             .size_full()
             .relative()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                // Escape closes the changelog panel, unless something on top is handling it.
+                if event.keystroke.key == "escape"
+                    && this.changelog.read(cx).is_open()
+                    && this.preferences.is_none()
+                    && this.error_summary.is_none()
+                {
+                    this.set_changelog_open(false, cx);
+                }
+            }))
             .bg(hsla(t.bg_primary))
             .text_color(hsla(t.text_primary))
             .child(self.navbar.clone())
@@ -902,9 +931,15 @@ impl Render for WorkspaceWindow {
                                 cx,
                             ))
                             .child(content),
-                    ),
+                    )
+                    .child(self.changelog.clone()),
             )
             .children(self.preferences.clone())
+            .children(
+                self.error_summary
+                    .as_ref()
+                    .map(|d| modal_backdrop(d.clone())),
+            )
             .children(
                 self.save_dialog
                     .as_ref()

@@ -301,12 +301,12 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | CM-02 | Grid highlights: updated cell (yellow), inserted row (green), deleted row (red)                          | In progress |
 | CM-03 | Revert a single change; restore deleted row from context menu                                            | In progress |
 | CM-04 | Row identity via primary key (or full-row match), using row identifiers (C-17)                           | In progress |
-| CM-05 | Confirm all: impact preview (`preview_batch_changes`) then apply (`apply_batch_changes`) in batch        | Not started |
-| CM-06 | Confirm selected subset; unselected stay pending                                                         | Not started |
-| CM-07 | Cancel an active preview/apply operation                                                                 | Not started |
-| CM-08 | Discard all / discard selected                                                                           | Not started |
-| CM-09 | Error summary modal: per-change errors, successful changes kept, retry selection with FK checks disabled | Not started |
-| CM-10 | Flash affected rows after apply; refresh tab data                                                        | Not started |
+| CM-05 | Confirm all: impact preview (`preview_batch_changes`) then apply (`apply_batch_changes`) in batch        | In progress |
+| CM-06 | Confirm selected subset; unselected stay pending                                                         | In progress |
+| CM-07 | Cancel an active preview/apply operation                                                                 | In progress |
+| CM-08 | Discard all / discard selected                                                                           | In progress |
+| CM-09 | Error summary modal: per-change errors, successful changes kept, retry selection with FK checks disabled | In progress |
+| CM-10 | Flash affected rows after apply; refresh tab data                                                        | In progress |
 | CM-11 | Change log disabled mode: edits/deletes apply immediately with confirm dialogs                           | In progress |
 | CM-12 | Total pending count feeds navbar badge                                                                   | In progress |
 | CM-13 | Capability/read-only gate on every write path                                                            | In progress |
@@ -315,13 +315,13 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                     | Status      |
 | ----- | --------------------------------------------------------------------------- | ----------- |
-| CL-01 | Visual view: grouped by table, "New Row" / "Deleted Row" / old → new values | Not started |
-| CL-02 | SQL view: generated SQL per change                                          | Not started |
-| CL-03 | Select entries (checkboxes); Confirm (N) / Discard                          | Not started |
-| CL-04 | Confirm Changes dialog with count; no typed phrase                          | Not started |
-| CL-05 | Undo per entry                                                              | Not started |
-| CL-06 | "Cancel active operation" while applying                                    | Not started |
-| CL-07 | Escape closes panel; "No pending changes" empty state                       | Not started |
+| CL-01 | Visual view: grouped by table, "New Row" / "Deleted Row" / old → new values | In progress |
+| CL-02 | SQL view: generated SQL per change                                          | In progress |
+| CL-03 | Select entries (checkboxes); Confirm (N) / Discard                          | In progress |
+| CL-04 | Confirm Changes dialog with count; no typed phrase                          | In progress |
+| CL-05 | Undo per entry                                                              | In progress |
+| CL-06 | "Cancel active operation" while applying                                    | In progress |
+| CL-07 | Escape closes panel; "No pending changes" empty state                       | In progress |
 
 ### 6c. Edit pane (`layout/EditPaneSidebar.tsx`)
 

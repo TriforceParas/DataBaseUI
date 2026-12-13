@@ -157,12 +157,14 @@ pub enum Placement {
     Above,
 }
 
+type TriggerFn = Rc<dyn Fn(bool, &crate::theme::Tokens) -> AnyElement>;
+
 /// A button that opens a small menu. Owns its open state; closes on outside click, Escape or
 /// selection; arrow keys move the highlight.
 pub struct MenuButton {
     id: SharedString,
     /// Builds the trigger's content from `open`; the chevron is appended unless hidden.
-    trigger: Rc<dyn Fn(bool, &crate::theme::Tokens) -> AnyElement>,
+    trigger: TriggerFn,
     entries: Vec<Entry<Action>>,
     align: Align,
     placement: Placement,

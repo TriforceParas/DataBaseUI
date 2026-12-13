@@ -31,10 +31,16 @@ pub fn title_bar(
         .border_b_1()
         .border_color(hsla(t.border_color))
         .window_control_area(WindowControlArea::Drag)
+        // The window manager takes over the pointer when a move starts, so a click would never
+        // finish. Start the move only once the pointer is dragged with the button held; plain
+        // presses stay clicks on the buttons.
         .on_mouse_down(MouseButton::Left, |event, window, _| {
             if event.click_count >= 2 {
                 window.zoom_window();
-            } else {
+            }
+        })
+        .on_mouse_move(|event, window, _| {
+            if event.dragging() {
                 window.start_window_move();
             }
         })

@@ -183,9 +183,33 @@ pub fn open_prompt(id: i64, name: String, cx: &mut App) {
             .subscribe(
                 &prompt,
                 cx,
-                |_, event: &CredentialPromptEvent, window, _| {
-                    // The workspace opener arrives in Phase 4; the verified credentials stop here.
-                    let CredentialPromptEvent::Verified { .. } = event;
+                |_, event: &CredentialPromptEvent, window, cx| {
+                    // The database accepted these credentials: open the workspace with them. They
+                    // are handed to the session once and never stored.
+                    let CredentialPromptEvent::Verified {
+                        connection_id,
+                        username,
+                        password,
+                    } = event;
+                    let (id, username, password) =
+                        (*connection_id, username.clone(), password.to_string());
+                    let backend = cx.global::<crate::services::Services>().backend.clone();
+                    let task = backend.call(move |s| async move {
+                        dbplus_core::ops::connection::connection_by_id(&s, id).await
+                    });
+                    cx.spawn(async move |cx| match task.await {
+                        Ok(connection) => {
+                            cx.update(|cx| {
+                                open_workspace(connection, Some((username, password)), cx)
+                            });
+                        }
+                        Err(message) => {
+                            cx.update(|cx| {
+                                open_error_window(cx, "Could not open the connection", message)
+                            });
+                        }
+                    })
+                    .detach();
                     window.remove_window();
                 },
             )

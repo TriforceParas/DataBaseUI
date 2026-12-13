@@ -585,6 +585,18 @@ impl WorkspaceWindow {
         cx.notify();
     }
 
+    /// Shows a table in the preview tab, as a single click in the sidebar does.
+    pub fn preview_table(&mut self, table: &str, cx: &mut Context<Self>) {
+        let database = self.current_database_name(cx);
+        let (_, dropped) = self.tabs.preview_table(&database, table);
+        if let Some(old) = dropped {
+            self.table_views.remove(&old);
+            self.sync_changes(cx);
+        }
+        self.sync_current_table(cx);
+        cx.notify();
+    }
+
     pub fn session(&self) -> &Entity<WorkspaceSession> {
         &self.session
     }
@@ -741,8 +753,20 @@ impl WorkspaceWindow {
                     this.on_edit_cell(&tab, *row, column.clone(), value.clone(), window, cx)
                 }
                 TableViewEvent::RestoreRow(row) => view.update(cx, |v, cx| v.restore_row(*row, cx)),
-                TableViewEvent::ChangesChanged => this.sync_changes(cx),
-                TableViewEvent::SelectionChanged => this.sync_edit_pane(cx),
+                // Interacting with a preview tab keeps it (React `pinActiveTab`), so a later
+                // sidebar click cannot replace it and drop its selection or pending edits.
+                TableViewEvent::ChangesChanged => {
+                    if !view.read(cx).changes().is_empty() {
+                        this.tabs.pin(&tab);
+                    }
+                    this.sync_changes(cx)
+                }
+                TableViewEvent::SelectionChanged => {
+                    if !view.read(cx).checked_rows(cx).is_empty() {
+                        this.tabs.pin(&tab);
+                    }
+                    this.sync_edit_pane(cx)
+                }
                 TableViewEvent::OpenFilter => this.open_filter(&tab, window, cx),
                 TableViewEvent::Export(format, indices) => {
                     let (columns, rows, title) = {
@@ -786,13 +810,7 @@ impl WorkspaceWindow {
     ) {
         let database = self.current_database_name(cx);
         match event {
-            SidebarEvent::TableClick(table) => {
-                let (_, dropped) = self.tabs.preview_table(&database, table);
-                if let Some(old) = dropped {
-                    self.table_views.remove(&old);
-                    self.sync_changes(cx);
-                }
-            }
+            SidebarEvent::TableClick(table) => self.preview_table(table, cx),
             SidebarEvent::TableDoubleClick(table) => {
                 self.tabs.pin_table(&database, table);
             }
@@ -884,7 +902,11 @@ impl WorkspaceWindow {
                 self.sidebar.update(cx, |s, cx| s.set_search(text, cx));
             }
             NavbarEvent::Refresh => {
-                self.navbar.update(cx, |n, cx| n.set_refreshing(true, cx));
+                // Without a session the sidebar has nothing to fetch and never reports back, so
+                // the icon would spin forever.
+                if self.session.read(cx).session_id().is_some() {
+                    self.navbar.update(cx, |n, cx| n.set_refreshing(true, cx));
+                }
                 self.sidebar.update(cx, |s, cx| s.refresh(true, cx));
             }
             NavbarEvent::SwitchConnection(connection) => {

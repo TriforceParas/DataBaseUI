@@ -177,6 +177,72 @@ impl WorkspaceWindow {
         .detach();
     }
 
+    /// The edit pane's "Update" with the change log off: one UPDATE per row carrying every
+    /// changed column, all in one batch, so the row is identified by its values before any write.
+    fn apply_pane_now(
+        &mut self,
+        tab_id: &str,
+        changes: &[(usize, String, String)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if changes.is_empty() || !self.allow_write(Write::Grid, window, cx) {
+            return;
+        }
+        let Some(view) = self.table_views.get(tab_id).cloned() else {
+            return;
+        };
+        let to_value =
+            |value: &String| (value != crate::workspace::changes::NULL).then(|| value.clone());
+        // Values for inserted rows stay queued until their own save.
+        let local: Vec<(usize, String, Option<String>)> = {
+            let loaded = view.read(cx).loaded_rows().len();
+            changes
+                .iter()
+                .filter(|(row, _, _)| *row >= loaded)
+                .map(|(row, column, value)| (*row, column.clone(), to_value(value)))
+                .collect()
+        };
+        for (row, column, value) in local {
+            view.update(cx, |v, cx| v.queue_edit(row, &column, value, cx));
+        }
+        let batch: Vec<BatchChange> = view.update(cx, |v, _| {
+            let loaded = v.loaded_rows();
+            let mut rows: Vec<usize> = changes
+                .iter()
+                .map(|(row, _, _)| *row)
+                .filter(|row| *row < loaded.len())
+                .collect();
+            rows.sort_unstable();
+            rows.dedup();
+            rows.into_iter()
+                .map(|row| BatchChange {
+                    operation: "UPDATE".into(),
+                    table_name: v.table().to_string(),
+                    identifier: Some(dbplus_core::features::row_identifier::get_row_identifier(
+                        &loaded[row],
+                        v.loaded_columns(),
+                        v.schema(),
+                    )),
+                    updates: Some(
+                        changes
+                            .iter()
+                            .filter(|(r, _, _)| *r == row)
+                            .map(|(_, column, value)| CellUpdate {
+                                column: column.trim().to_string(),
+                                value: to_value(value),
+                            })
+                            .collect(),
+                    ),
+                    insert_values: None,
+                })
+                .collect()
+        });
+        if !batch.is_empty() {
+            self.apply_now(tab_id, batch, "Update failed", window, cx);
+        }
+    }
+
     /// Applies a batch straight away (change log off), then reloads the tab.
     fn apply_now(
         &mut self,
@@ -295,6 +361,11 @@ impl WorkspaceWindow {
         match event {
             EditPaneEvent::Close => self.set_edit_pane_open(false, cx),
             EditPaneEvent::Edit { row, column, value } => {
+                // With the change log off an edit is written at once; doing that per keystroke
+                // would run an UPDATE for every character, so those wait for "Update".
+                if !Self::change_log_enabled(cx) {
+                    return;
+                }
                 let value = (value != crate::workspace::changes::NULL).then(|| value.clone());
                 self.on_edit_cell(&tab, *row, column.clone(), value, window, cx);
             }
@@ -308,6 +379,10 @@ impl WorkspaceWindow {
                 } else {
                     view.update(cx, |v, cx| v.uncheck_row(*row, cx));
                 }
+            }
+            EditPaneEvent::Submit(changes) if !Self::change_log_enabled(cx) => {
+                self.apply_pane_now(&tab, changes, window, cx);
+                self.set_edit_pane_open(false, cx);
             }
             EditPaneEvent::Submit(changes) => {
                 for (row, column, value) in changes {

@@ -670,3 +670,104 @@ async fn only_one_right_panel_is_open_and_the_old_one_stays_until_the_new_one_ar
     assert!(edit.read_with(cx, |p, _| p.level(later)) > 0.99);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn interacting_with_a_preview_tab_keeps_it(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "preview");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update(cx, |w, cx| w.preview_table("users", cx));
+    cx.run_until_parked();
+    let tab = workspace.read_with(cx, |w, _| w.tabs().active_id().unwrap().to_string());
+    let is_preview = |w: &WorkspaceWindow, tab: &str| {
+        w.tabs().all().iter().find(|t| t.id == tab).unwrap().preview
+    };
+    let (w, t) = (workspace.clone(), tab.clone());
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.table_view(&t)
+                .is_some_and(|v| !v.read(cx).is_loading() && !v.read(cx).loaded_rows().is_empty())
+        })
+    })
+    .await;
+    // Loading the data alone does not pin it.
+    assert!(workspace.read_with(cx, |w, _| is_preview(w, &tab)));
+
+    let view = workspace.read_with(cx, |w, _| w.table_view(&tab).unwrap().clone());
+    let grid = view.read_with(cx, |v, _| v.grid().clone());
+    grid.update(cx, |g, cx| g.toggle_row(0, cx));
+    cx.run_until_parked();
+    assert!(!workspace.read_with(cx, |w, _| is_preview(w, &tab)));
+
+    // Another sidebar click opens a new preview instead of replacing the kept tab.
+    workspace.update(cx, |w, cx| w.preview_table("orders", cx));
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, _| w.tabs().all().len()), 2);
+    assert!(workspace.read_with(cx, |w, _| w.table_view(&tab).is_some()));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn with_the_change_log_off_the_edit_pane_writes_once_on_update(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::edit_pane::EditPaneEvent;
+    let (session, dir) = setup(cx, "pane-direct");
+    cx.update(|cx| {
+        cx.global_mut::<Services>().prefs.enable_change_log = false;
+    });
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update(cx, |w, cx| w.open_table("users", cx));
+    cx.run_until_parked();
+    let tab = workspace.read_with(cx, |w, _| w.tabs().active_id().unwrap().to_string());
+    let (w, t) = (workspace.clone(), tab.clone());
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.table_view(&t)
+                .is_some_and(|v| !v.read(cx).is_loading() && !v.read(cx).loaded_rows().is_empty())
+        })
+    })
+    .await;
+    let view = workspace.read_with(cx, |w, _| w.table_view(&tab).unwrap().clone());
+    let pane = workspace.read_with(cx, |w, _| w.edit_pane().clone());
+
+    // Typing in a form field is not written straight away.
+    pane.update(cx, |_, cx| {
+        cx.emit(EditPaneEvent::Edit {
+            row: 1,
+            column: "name".into(),
+            value: "c".into(),
+        })
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(!v.is_loading()));
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx)[1][1], "user002"));
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 0);
+
+    // "Update" writes both changed columns of the row in one go.
+    pane.update(cx, |_, cx| {
+        cx.emit(EditPaneEvent::Submit(vec![
+            (1, "name".into(), "changed".into()),
+            (1, "email".into(), "new@x.test".into()),
+        ]))
+    });
+    let v = view.clone();
+    wait_until(cx, move |cx| {
+        v.read_with(cx, |v, cx| !v.is_loading() && v.rows(cx)[1][1] == "changed")
+    })
+    .await;
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx)[1][2], "new@x.test"));
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 0);
+    let _ = std::fs::remove_dir_all(dir);
+}

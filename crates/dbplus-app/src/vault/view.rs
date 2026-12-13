@@ -53,6 +53,8 @@ pub struct VaultWindow {
     scroll: ScrollHandle,
     /// Counts reads so a slow, older read never overwrites a newer one.
     reads: u64,
+    /// A save is in flight; a second click must not store the item twice.
+    storing: bool,
 }
 
 impl VaultWindow {
@@ -115,6 +117,7 @@ impl VaultWindow {
             search,
             search_text: String::new(),
             error: None,
+            storing: false,
             lines,
             areas,
             scroll: ScrollHandle::new(),
@@ -245,6 +248,9 @@ impl VaultWindow {
     /// Validates the form and stores the item in the OS vault.
     pub fn store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self.mode else { return };
+        if self.storing {
+            return;
+        }
         let draft = self.draft(cx);
         if let Some(message) = draft.validate(kind) {
             self.error = Some(message.to_string());
@@ -252,6 +258,7 @@ impl VaultWindow {
             return;
         }
         self.error = None;
+        self.storing = true;
         let backend = cx.global::<Services>().backend.clone();
         let task = backend.call(move |s| async move {
             match kind {
@@ -284,15 +291,18 @@ impl VaultWindow {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => {
-                    this.reset_form(window, cx);
-                    this.refresh(window, cx);
-                    cx.emit(VaultEvent::Changed);
-                }
-                Err(message) => {
-                    this.error = Some(message);
-                    cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.storing = false;
+                match result {
+                    Ok(()) => {
+                        this.reset_form(window, cx);
+                        this.refresh(window, cx);
+                        cx.emit(VaultEvent::Changed);
+                    }
+                    Err(message) => {
+                        this.error = Some(message);
+                        cx.notify();
+                    }
                 }
             });
         })

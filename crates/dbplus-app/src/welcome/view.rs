@@ -400,9 +400,17 @@ impl WelcomeScreen {
                     dbplus_core::ops::connection::export_connection_profiles(&state, None).await
                 })
                 .await
-                .and_then(|content| {
-                    std::fs::write(&path, content).map_err(|_| "Connection profile export failed.".to_string())
-                });
+                ;
+            let result = match result {
+                Ok(content) => {
+                    cx.background_spawn(async move {
+                        std::fs::write(&path, content)
+                            .map_err(|_| "Connection profile export failed.".to_string())
+                    })
+                    .await
+                }
+                Err(e) => Err(e),
+            };
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
@@ -458,8 +466,23 @@ impl WelcomeScreen {
             .confirm_label("Re-link matches")
             .cancel_label("Import without linking"),
         );
+        // Read off the UI thread, and refuse an oversized file before loading it all into memory.
+        let content = cx.background_spawn(async move {
+            let limit = dbplus_core::ops::connection::MAX_CONNECTION_PROFILE_IMPORT_BYTES as u64;
+            match std::fs::metadata(&path) {
+                Ok(meta) if meta.len() > limit => {
+                    return Err(
+                        "Connection profile bundle must be between 1 byte and 1 MiB".to_string()
+                    )
+                }
+                Err(_) => return Err("Connection profile import failed.".to_string()),
+                Ok(_) => {}
+            }
+            std::fs::read_to_string(&path)
+                .map_err(|_| "Connection profile import failed.".to_string())
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let content = std::fs::read_to_string(&path).map_err(|_| "Connection profile import failed.".to_string());
+            let content = content.await;
             let relink = relink.await;
             let result = match content {
                 Ok(content) => {

@@ -116,6 +116,8 @@ pub struct ConnectionEditor {
     testing: Option<String>,
     test_success: Option<bool>,
     saving: bool,
+    /// A save was started (its confirm dialog may still be open); blocks a second one.
+    save_pending: bool,
     scroll: ScrollHandle,
     /// Counts vault reads so a slow, older read never overwrites a newer one.
     vault_reads: u64,
@@ -233,6 +235,7 @@ impl ConnectionEditor {
             testing: None,
             test_success: None,
             saving: false,
+            save_pending: false,
             scroll: ScrollHandle::new(),
             vault_reads: 0,
         };
@@ -702,7 +705,7 @@ impl ConnectionEditor {
 
     /// Validates, confirms a writable production profile, then saves or updates.
     pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.save_pending {
             return;
         }
         if let Err(error) = self.form.validate() {
@@ -729,10 +732,13 @@ impl ConnectionEditor {
         let backend = cx.global::<Services>().backend.clone();
         let id = self.connection_id;
         let p = self.form.payload();
+        // Set now, not in the task: a second click before the task starts would save twice.
+        self.save_pending = true;
         cx.spawn_in(window, async move |this, cx| {
             if let Some(confirm) = confirm {
                 if !confirm.await {
-                    let _ = this.update(cx, |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.save_pending = false;
                         cx.emit(EditorEvent::ShowError {
                             title: "Production Write Guard".into(),
                             message: "Connection name did not match. The writable production profile was not saved.".into(),
@@ -770,6 +776,7 @@ impl ConnectionEditor {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
+                this.save_pending = false;
                 match result {
                     Ok(()) => cx.emit(EditorEvent::Close),
                     Err(message) => cx.emit(EditorEvent::ShowError {

@@ -309,11 +309,12 @@ impl Render for Navbar {
                     .items_center()
                     .justify_between()
                     .gap(r(8.0))
-                    .child(div().when(!searching, |el| el.child(self.db_menu.clone())))
+                    .when(!searching, |el| el.child(div().child(self.db_menu.clone())))
                     .child(
                         h_flex()
                             .items_center()
                             .gap(r(8.0))
+                            .when(searching, |el| el.flex_1().min_w_0())
                             .when(!searching, |el| {
                                 el.child(self.connection_menu.clone()).child(refresh)
                             })
@@ -325,8 +326,11 @@ impl Render for Navbar {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w_0()
+                                            .h(r(28.0))
+                                            .flex()
+                                            .items_center()
                                             .px(r(8.0))
-                                            .py(r(4.0))
                                             .rounded(r(4.0))
                                             .border_1()
                                             .border_color(hsla(t.border_color))

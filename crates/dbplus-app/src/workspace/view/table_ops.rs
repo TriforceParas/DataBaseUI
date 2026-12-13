@@ -118,6 +118,39 @@ impl WorkspaceWindow {
         .detach();
     }
 
+    /// The Logs tab (one per window); opening it again reloads the events.
+    pub fn open_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self
+            .tabs
+            .open_singleton(crate::workspace::tabs::TabKind::Logs, "Logs", None);
+        if let Some((tab, view)) = &self.logs {
+            if *tab == id {
+                view.update(cx, |l, cx| l.refresh(cx));
+                cx.notify();
+                return;
+            }
+        }
+        let view = cx.new(|cx| crate::workspace::logs_view::LogsView::new(window, cx));
+        cx.subscribe_in(&view, window, |this, _, event, window, cx| {
+            let crate::workspace::logs_view::LogsEvent::Export(format, text) = event;
+            this.export_file(
+                "logs",
+                format.extension(),
+                text.clone(),
+                "Export Saved",
+                window,
+                cx,
+            );
+        })
+        .detach();
+        self.logs = Some((id, view));
+        cx.notify();
+    }
+
+    pub fn logs_view(&self) -> Option<&Entity<crate::workspace::logs_view::LogsView>> {
+        self.logs.as_ref().map(|(_, v)| v)
+    }
+
     /// "View schema": a tab listing the table's columns.
     pub fn view_schema(&mut self, table: &str, cx: &mut Context<Self>) -> String {
         let database =

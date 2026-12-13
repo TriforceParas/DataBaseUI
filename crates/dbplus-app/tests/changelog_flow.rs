@@ -589,3 +589,47 @@ async fn editing_a_schema_queues_alters_that_the_changelog_applies(cx: &mut Test
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_logs_tab_lists_filters_pages_and_clears_events(cx: &mut TestAppContext) {
+    use dbplus_core::ops::logging::{event_for_run, record_app_event};
+    let (session, dir) = setup(cx, "logs");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    let backend = cx.update(|_, cx| {
+        cx.global::<dbplus_app::services::Services>()
+            .backend
+            .clone()
+    });
+    for i in 0..7 {
+        let ok = i % 2 == 0;
+        let event = event_for_run("SELECT 1", ok, true, (!ok).then_some("boom"), Some(i));
+        let _ = backend
+            .call(move |s| async move { record_app_event(&s, event).await })
+            .await;
+    }
+    workspace.update_in(cx, |w, window, cx| w.open_logs(window, cx));
+    let logs = workspace.read_with(cx, |w, _| w.logs_view().cloned().unwrap());
+    let l = logs.clone();
+    wait_until(cx, move |cx| l.read_with(cx, |l, _| l.len() == 7)).await;
+    assert_eq!(logs.read_with(cx, |l, cx| l.rows(cx).len()), 7);
+    logs.update(cx, |l, cx| l.set_hide_success(true, cx));
+    assert_eq!(logs.read_with(cx, |l, _| l.shown()), 3);
+    assert!(logs.read_with(cx, |l, cx| l.rows(cx).iter().all(|r| r[4] != "success")));
+    logs.update(cx, |l, cx| {
+        l.set_hide_success(false, cx);
+        l.set_page_size(10, cx);
+        l.go_to_page(9, cx);
+    });
+    assert_eq!(logs.read_with(cx, |l, _| l.page()), 1);
+    logs.update(cx, |l, cx| l.clear(cx));
+    let l = logs.clone();
+    wait_until(cx, move |cx| l.read_with(cx, |l, _| l.is_empty())).await;
+    let _ = std::fs::remove_dir_all(dir);
+}

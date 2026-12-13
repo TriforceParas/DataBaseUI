@@ -77,7 +77,7 @@ pub struct TableView {
     changes: ChangeSet,
 }
 
-fn text_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
+pub(crate) fn text_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
     let hover = hsla(t.accent_primary.mix(55.0, t.border_color));
     div()
         .id(id)

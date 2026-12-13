@@ -433,37 +433,37 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID   | Feature                                                         | Status      |
 | ---- | --------------------------------------------------------------- | ----------- |
-| L-01 | Event list (time, status, action, message)                      | Not started |
-| L-02 | Hide-success toggle                                             | Not started |
-| L-03 | Pagination with page size                                       | Not started |
-| L-04 | Refresh                                                         | Not started |
-| L-05 | Clear logs (confirm)                                            | Not started |
-| L-06 | Select rows; copy/export as CSV/JSON                            | Not started |
-| L-07 | Actions across the app record events (queries, changes, errors) | Not started |
+| L-01 | Event list (time, status, action, message)                      | In progress |
+| L-02 | Hide-success toggle                                             | In progress |
+| L-03 | Pagination with page size                                       | In progress |
+| L-04 | Refresh                                                         | In progress |
+| L-05 | Clear logs (confirm)                                            | In progress |
+| L-06 | Select rows; copy/export as CSV/JSON                            | In progress |
+| L-07 | Actions across the app record events (queries, changes, errors) | In progress |
 
 ### 8b. Preferences (`modals/PreferencesModal.tsx`, `ThemePicker.tsx`, `DisplaySettings.tsx`, `AppPreview.tsx`)
 
 | ID   | Feature                                                          | Status      |
 | ---- | ---------------------------------------------------------------- | ----------- |
-| P-01 | Sections: Theme, Display, Directories, Settings                  | Not started |
-| P-02 | Theme grid with swatches and light/dark mode switch; live apply  | Not started |
-| P-03 | Display scale: slider, +/−, presets, shortcut help               | Not started |
-| P-04 | Live app preview mock at the chosen scale                        | Not started |
-| P-05 | Default save directory (browse) and folder-structure explanation | Not started |
-| P-06 | Enable Change Log toggle; confirm before turning it off          | Not started |
+| P-01 | Sections: Theme, Display, Directories, Settings                  | In progress |
+| P-02 | Theme grid with swatches and light/dark mode switch; live apply  | In progress |
+| P-03 | Display scale: slider, +/−, presets, shortcut help               | In progress |
+| P-04 | Live app preview mock at the chosen scale                        | In progress |
+| P-05 | Default save directory (browse) and folder-structure explanation | In progress |
+| P-06 | Enable Change Log toggle; confirm before turning it off          | In progress |
 
 ### 8c. Copy and export (`usePersistenceActions.ts`, `utils/screenshotHelper.ts`)
 
 | ID   | Feature                                                                                                                              | Status      |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
-| X-01 | Copy rows as CSV/JSON (selected or all)                                                                                              | Not started |
-| X-02 | Export rows as CSV/JSON to default directory structure; sanitized file names                                                         | Not started |
-| X-03 | "Click to open folder" on toasts                                                                                                     | Not started |
-| X-04 | Fallback "save as" when no default directory set                                                                                     | Not started |
+| X-01 | Copy rows as CSV/JSON (selected or all)                                                                                              | In progress |
+| X-02 | Export rows as CSV/JSON to default directory structure; sanitized file names                                                         | In progress |
+| X-03 | "Click to open folder" on toasts                                                                                                     | In progress |
+| X-04 | Fallback "save as" when no default directory set                                                                                     | In progress |
 | X-05 | Processing window (WIN-08) shown while the diagram PNG renders: transparent, undecorated, always on top, link-draw animation (AN-09) | Not started |
-| X-06 | Restrict writes to user-chosen locations                                                                                             | Not started |
-| X-07 | Export query to .sql (see Q-06)                                                                                                      | Not started |
-| X-08 | Debounced, guarded export actions                                                                                                    | Not started |
+| X-06 | Restrict writes to user-chosen locations                                                                                             | In progress |
+| X-07 | Export query to .sql (see Q-06)                                                                                                      | In progress |
+| X-08 | Debounced, guarded export actions                                                                                                    | In progress |
 
 ## V. Visual and motion parity (`UI_PARITY_SPEC.md`)
 
@@ -568,7 +568,7 @@ One row per spec item. These are checked side by side with the React build; a fe
 | EL-15 | Welcome screen                          | Not started |
 | EL-16 | Connection editor                       | Not started |
 | EL-17 | Vault / prompt / error / update windows | Not started |
-| EL-18 | Preferences modal                       | Not started |
+| EL-18 | Preferences modal                       | In progress |
 | EL-19 | Changelog and edit pane                 | Not started |
 | EL-20 | Table creator                           | Not started |
 | EL-21 | Loaders and processing window           | Not started |

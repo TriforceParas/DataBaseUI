@@ -32,6 +32,10 @@ impl EventEmitter<PreferencesEvent> for Preferences {}
 pub struct Preferences {
     section: Section,
     picker: Entity<ThemePicker>,
+    /// Measured boxes of the slider track and the preview, updated while painting.
+    track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    preview_box: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    dragging: bool,
 }
 
 /// "100%" style label of a zoom factor.
@@ -44,6 +48,9 @@ impl Preferences {
         Self {
             section: Section::Theme,
             picker: cx.new(|cx| ThemePicker::new(cx)),
+            track: Default::default(),
+            preview_box: Default::default(),
+            dragging: false,
         }
     }
 
@@ -60,6 +67,20 @@ impl Preferences {
         let zoom = (clamp_zoom(zoom) * 100.0).round() / 100.0;
         crate::app::change_zoom(cx, |prefs| prefs.zoom = zoom);
         cx.notify();
+    }
+
+    /// Sets the zoom from a pointer position over the slider track.
+    fn slide(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let bounds = self.track.get();
+        let width = f32::from(bounds.size.width);
+        if width <= 0.0 {
+            return;
+        }
+        let fraction = f32::from(x - bounds.origin.x) / width;
+        self.set_zoom(
+            crate::workspace::display_preview::slider_value(fraction, ZOOM_MIN, ZOOM_MAX),
+            cx,
+        );
     }
 
     pub fn set_export_path(&mut self, path: String, cx: &mut Context<Self>) {
@@ -196,7 +217,7 @@ impl Render for Preferences {
                     .gap(r(16.0))
                     .child(div().text_size(r(24.0)).child("Interface scale"))
                     .child(div().text_color(hsla(t.text_secondary)).child(
-                        "Make text and controls larger or smaller. Use the presets or the buttons.",
+                        "Make text and controls larger or smaller. The preview shows how much of the workspace fits at each size.",
                     ))
                     .child(
                         h_flex()
@@ -208,16 +229,75 @@ impl Render for Preferences {
                                 zoom > ZOOM_MIN + 1e-9,
                                 -ZOOM_STEP,
                             ))
-                            .child(
+                            .child({
+                                let (track, rect) = (self.track.clone(), self.track.clone());
+                                let fraction = ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) as f32;
                                 div()
+                                    .id("zoom-slider")
+                                    .relative()
                                     .w(r(260.0))
-                                    .h(r(6.0))
-                                    .rounded_full()
-                                    .bg(hsla(t.bg_tertiary))
-                                    .child(div().h_full().rounded_full().bg(accent).w(relative(
-                                        ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) as f32,
-                                    ))),
-                            )
+                                    .h(r(20.0))
+                                    .flex()
+                                    .items_center()
+                                    .cursor_pointer()
+                                    .child(
+                                        canvas(
+                                            move |bounds, _, _| track.set(bounds),
+                                            |_, _, _, _| {},
+                                        )
+                                        .absolute()
+                                        .size_full(),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .h(r(6.0))
+                                            .rounded_full()
+                                            .bg(hsla(t.bg_tertiary))
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .rounded_full()
+                                                    .bg(accent)
+                                                    .w(relative(fraction)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .top(r(2.0))
+                                            .left(relative(fraction))
+                                            .ml(r(-8.0))
+                                            .size(r(16.0))
+                                            .rounded_full()
+                                            .bg(accent)
+                                            .border_2()
+                                            .border_color(hsla(t.bg_primary)),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                            let _ = &rect;
+                                            this.dragging = true;
+                                            this.slide(event.position.x, cx);
+                                        }),
+                                    )
+                                    .on_mouse_move(cx.listener(
+                                        |this, event: &MouseMoveEvent, _, cx| {
+                                            if this.dragging && event.dragging() {
+                                                this.slide(event.position.x, cx);
+                                            }
+                                        },
+                                    ))
+                                    .on_mouse_up(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, _| this.dragging = false),
+                                    )
+                                    .on_mouse_up_out(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, _| this.dragging = false),
+                                    )
+                            })
                             .child(step_button(
                                 "zoom-in",
                                 AppIcon::RiZoomInLine,
@@ -271,6 +351,24 @@ impl Render for Preferences {
                             .text_color(hsla(t.text_muted))
                             .child("Shortcuts: Ctrl + / Ctrl − to adjust, Ctrl 0 to reset."),
                     )
+                    .child({
+                        let measure = self.preview_box.clone();
+                        let width = f32::from(self.preview_box.get().size.width)
+                            / (f32::from(window.rem_size()) / 16.0);
+                        div()
+                            .relative()
+                            .w_full()
+                            .child(
+                                canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {})
+                                    .absolute()
+                                    .size_full(),
+                            )
+                            .child(crate::workspace::display_preview::preview(
+                                &t,
+                                zoom,
+                                if width > 1.0 { width } else { 480.0 },
+                            ))
+                    })
                     .into_any_element()
             }
             Section::Directories => v_flex()

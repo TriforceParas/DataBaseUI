@@ -40,6 +40,7 @@ pub struct WorkspaceWindow {
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
     schema_grids: std::collections::HashMap<String, Entity<super::grid::view::DataGrid>>,
+    logs: Option<(String, Entity<super::logs_view::LogsView>)>,
     diagram: Option<(String, Entity<super::schema_diagram::SchemaDiagram>)>,
     creators: std::collections::HashMap<String, Entity<super::table_creator::TableCreator>>,
     manager: Option<Entity<super::database_manager::DatabaseManager>>,
@@ -110,6 +111,7 @@ impl WorkspaceWindow {
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
             schema_grids: std::collections::HashMap::new(),
+            logs: None,
             diagram: None,
             creators: std::collections::HashMap::new(),
             manager: None,
@@ -305,6 +307,17 @@ impl WorkspaceWindow {
                     .await;
             }
         });
+        if let Some((_, logs)) = &self.logs {
+            // The new event is stored in the background; reload shortly after.
+            let logs = logs.clone();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                logs.update(cx, |l, cx| l.refresh(cx));
+            })
+            .detach();
+        }
     }
 
     fn tab_title(&self, tab_id: &str, fallback: &str) -> String {
@@ -632,6 +645,9 @@ impl WorkspaceWindow {
         self.tabs.close(id);
         self.creators.remove(id);
         self.schema_grids.remove(id);
+        if self.logs.as_ref().is_some_and(|(tab, _)| tab == id) {
+            self.logs = None;
+        }
         if self.diagram.as_ref().is_some_and(|(tab, _)| tab == id) {
             self.diagram = None;
         }
@@ -864,6 +880,7 @@ impl WorkspaceWindow {
                 self.tabs.add_query();
             }
             NavbarEvent::OpenSchema => self.open_diagram(window, cx),
+            NavbarEvent::OpenLogs => self.open_logs(window, cx),
             NavbarEvent::NewTable if self.allow_write(super::model::Write::Schema, window, cx) => {
                 self.open_table_creator(cx);
             }
@@ -921,6 +938,14 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
+        let logs_view = match (&active_tab, &self.logs) {
+            (Some(tab), Some((id, view)))
+                if tab.kind == super::tabs::TabKind::Logs && tab.id == *id =>
+            {
+                Some(view.clone())
+            }
+            _ => None,
+        };
         let diagram = match (&active_tab, &self.diagram) {
             (Some(tab), Some((id, view)))
                 if tab.kind == super::tabs::TabKind::SchemaDiagram && tab.id == *id =>
@@ -929,7 +954,9 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
-        let content: AnyElement = if let Some(view) = diagram {
+        let content: AnyElement = if let Some(view) = logs_view {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(view) = diagram {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(view) = schema_grid {
             div().flex_1().min_h_0().child(view).into_any_element()

@@ -40,6 +40,7 @@ pub struct WorkspaceWindow {
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
     schema_grids: std::collections::HashMap<String, Entity<super::grid::view::DataGrid>>,
+    diagram: Option<(String, Entity<super::schema_diagram::SchemaDiagram>)>,
     creators: std::collections::HashMap<String, Entity<super::table_creator::TableCreator>>,
     manager: Option<Entity<super::database_manager::DatabaseManager>>,
     duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
@@ -109,6 +110,7 @@ impl WorkspaceWindow {
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
             schema_grids: std::collections::HashMap::new(),
+            diagram: None,
             creators: std::collections::HashMap::new(),
             manager: None,
             duplicate_dialog: None,
@@ -563,6 +565,10 @@ impl WorkspaceWindow {
         super::sidebar::model::all_tables(self.sidebar.read(cx).data())
     }
 
+    pub fn diagram(&self) -> Option<&Entity<super::schema_diagram::SchemaDiagram>> {
+        self.diagram.as_ref().map(|(_, d)| d)
+    }
+
     pub fn schema_grid(&self, tab_id: &str) -> Option<&Entity<super::grid::view::DataGrid>> {
         self.schema_grids.get(tab_id)
     }
@@ -626,6 +632,9 @@ impl WorkspaceWindow {
         self.tabs.close(id);
         self.creators.remove(id);
         self.schema_grids.remove(id);
+        if self.diagram.as_ref().is_some_and(|(tab, _)| tab == id) {
+            self.diagram = None;
+        }
         self.table_views.remove(id);
         self.sync_changes(cx);
         self.query_views.remove(id);
@@ -821,7 +830,7 @@ impl WorkspaceWindow {
         &mut self,
         _: &Entity<Navbar>,
         event: &NavbarEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -860,6 +869,7 @@ impl WorkspaceWindow {
             NavbarEvent::NewQuery => {
                 self.tabs.add_query();
             }
+            NavbarEvent::OpenSchema => self.open_diagram(window, cx),
             NavbarEvent::NewTable => {
                 self.open_table_creator(cx);
             }
@@ -917,7 +927,17 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
-        let content: AnyElement = if let Some(view) = schema_grid {
+        let diagram = match (&active_tab, &self.diagram) {
+            (Some(tab), Some((id, view)))
+                if tab.kind == super::tabs::TabKind::SchemaDiagram && tab.id == *id =>
+            {
+                Some(view.clone())
+            }
+            _ => None,
+        };
+        let content: AnyElement = if let Some(view) = diagram {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(view) = schema_grid {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(view) = creator {
             div().flex_1().min_h_0().child(view).into_any_element()

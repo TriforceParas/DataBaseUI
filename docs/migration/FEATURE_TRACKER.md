@@ -369,14 +369,14 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ID    | Feature                                                                              | Status      |
 | ----- | ------------------------------------------------------------------------------------ | ----------- |
 | SD-01 | "View schema" tab listing columns (name, type, nullable, key, default)               | In progress |
-| SD-02 | Diagram: table nodes with columns, PK/FK markers                                     | Not started |
-| SD-03 | Automatic layered layout (dagre replacement)                                         | Not started |
-| SD-04 | Relationship edges with stable colour per referenced PK (C-15) and labels            | Not started |
-| SD-05 | Pan, zoom, zoom controls, fit view                                                   | Not started |
-| SD-06 | Minimap (DG-09)                                                                      | Not started |
-| SD-07 | Focus/highlight a node and its relationships                                         | Not started |
-| SD-08 | Drag nodes                                                                           | Not started |
-| SD-09 | Click table → open its data                                                          | Not started |
+| SD-02 | Diagram: table nodes with columns, PK/FK markers                                     | In progress |
+| SD-03 | Automatic layered layout (dagre replacement)                                         | In progress |
+| SD-04 | Relationship edges with stable colour per referenced PK (C-15) and labels            | In progress |
+| SD-05 | Pan, zoom, zoom controls, fit view                                                   | In progress |
+| SD-06 | Minimap (DG-09)                                                                      | In progress |
+| SD-07 | Focus/highlight a node and its relationships                                         | In progress |
+| SD-08 | Drag nodes                                                                           | In progress |
+| SD-09 | Click table → open its data                                                          | In progress |
 | SD-10 | Save diagram as PNG to default directory; progress indicator; toast with open action | Not started |
 
 ### 7c. Table operations (`useTableOperations.ts`, `DuplicateTableModal.tsx`, `TableConfirmModal.tsx`)

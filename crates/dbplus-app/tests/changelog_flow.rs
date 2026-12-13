@@ -504,3 +504,39 @@ async fn view_schema_lists_the_columns_in_its_own_tab(cx: &mut TestAppContext) {
     assert!(rows.iter().any(|r| r[0] == "name"), "{rows:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_schema_diagram_lays_out_every_table_and_responds_to_focus_and_zoom(
+    cx: &mut TestAppContext,
+) {
+    let (session, dir) = setup(cx, "diagram");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    let w = workspace.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| !w.sidebar_tables(cx).is_empty())
+    })
+    .await;
+    workspace.update_in(cx, |w, window, cx| w.open_diagram(window, cx));
+    let w = workspace.clone();
+    wait_until(cx, move |cx| w.read_with(cx, |w, _| w.diagram().is_some())).await;
+    let diagram = workspace.read_with(cx, |w, _| w.diagram().cloned().unwrap());
+    diagram.read_with(cx, |d, _| {
+        assert!(d.position("users").is_some());
+        assert_eq!(d.focused(), None);
+    });
+    diagram.update(cx, |d, cx| {
+        d.toggle_focus("users", cx);
+        d.zoom_by(1.2, cx);
+    });
+    diagram.read_with(cx, |d, _| assert_eq!(d.focused(), Some("users")));
+    diagram.update(cx, |d, cx| d.toggle_focus("users", cx));
+    diagram.read_with(cx, |d, _| assert_eq!(d.focused(), None));
+    let _ = std::fs::remove_dir_all(dir);
+}

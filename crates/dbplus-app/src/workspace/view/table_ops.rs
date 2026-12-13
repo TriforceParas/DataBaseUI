@@ -26,6 +26,76 @@ pub fn confirm_text(drop: bool, table: &str) -> (&'static str, String, &'static 
 }
 
 impl WorkspaceWindow {
+    /// "Schema": loads every table's columns, then shows the relationship diagram.
+    pub fn open_diagram(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tables = self.sidebar_tables(cx);
+        let (id, db) = {
+            let c = self.session.read(cx).connection();
+            (c.id, c.database_name.clone())
+        };
+        let list = tables.clone();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let task = backend.call(move |s| async move {
+            let c = dbplus_core::ops::connection::get_connection_string(&s, id, db).await?;
+            let mut schemas = std::collections::HashMap::new();
+            for table in list {
+                // A table that cannot be read is left out, as in the React loop.
+                if let Ok(schema) =
+                    dbplus_core::ops::db_ops::get_table_schema(&s, c.clone(), table.clone()).await
+                {
+                    schemas.insert(table, schema);
+                }
+            }
+            Ok::<_, String>(schemas)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(schemas) = task.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                let database = crate::workspace::sidebar::model::current_database(
+                    this.session.read(cx).connection(),
+                );
+                let tab = this.tabs.open_singleton(
+                    crate::workspace::tabs::TabKind::SchemaDiagram,
+                    "Database Schema",
+                    database.as_deref(),
+                );
+                let diagram = match &this.diagram {
+                    Some((existing, d)) if *existing == tab => d.clone(),
+                    _ => {
+                        let d = cx.new(|_| crate::workspace::schema_diagram::SchemaDiagram::new());
+                        cx.subscribe_in(&d, window, |this, _, event, window, cx| match event {
+                            crate::workspace::schema_diagram::DiagramEvent::OpenTable(table) => {
+                                let table = table.clone();
+                                this.open_table(&table, cx);
+                            }
+                            crate::workspace::schema_diagram::DiagramEvent::SaveImage => {
+                                this.save_diagram_image(window, cx)
+                            }
+                        })
+                        .detach();
+                        d
+                    }
+                };
+                diagram.update(cx, |d, cx| d.set_data(tables, schemas, cx));
+                this.diagram = Some((tab, diagram));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Saving the diagram as a PNG is built in its own step.
+    pub(super) fn save_diagram_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::toasts::show(
+            window,
+            cx,
+            crate::toasts::ToastSpec::info(
+                "Not available yet",
+                "Saving the diagram image is still being built.",
+            ),
+        );
+    }
+
     /// "View schema": a tab listing the table's columns.
     pub fn view_schema(&mut self, table: &str, cx: &mut Context<Self>) -> String {
         let database =

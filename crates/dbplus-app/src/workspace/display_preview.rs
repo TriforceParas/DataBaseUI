@@ -124,6 +124,8 @@ pub fn preview(t: &Tokens, zoom: f64, width: f32) -> AnyElement {
 
     let sidebar = v_flex()
         .w(s(275.0))
+        .h_full()
+        .overflow_hidden()
         .flex_none()
         .gap(s(2.0))
         .p(s(12.0))
@@ -292,6 +294,7 @@ pub fn preview(t: &Tokens, zoom: f64, width: f32) -> AnyElement {
     };
     let grid = v_flex()
         .flex_1()
+        .min_h_0()
         .overflow_hidden()
         .child(
             h_flex().children(
@@ -308,6 +311,8 @@ pub fn preview(t: &Tokens, zoom: f64, width: f32) -> AnyElement {
         }));
     let main = v_flex()
         .flex_1()
+        .h_full()
+        .overflow_hidden()
         .min_w_0()
         .child(
             h_flex()

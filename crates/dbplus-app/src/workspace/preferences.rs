@@ -545,6 +545,7 @@ impl Render for Preferences {
                             .child(
                                 v_flex()
                                     .w(r(250.0))
+                                    .h_full()
                                     .flex_none()
                                     .p(r(20.0))
                                     .border_r_1()
@@ -578,6 +579,7 @@ impl Render for Preferences {
                                 div()
                                     .id("prefs-content")
                                     .flex_1()
+                                    .h_full()
                                     .min_w_0()
                                     .p(r(30.0))
                                     .overflow_y_scroll()

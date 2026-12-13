@@ -864,7 +864,7 @@ impl WorkspaceWindow {
                 self.tabs.add_query();
             }
             NavbarEvent::OpenSchema => self.open_diagram(window, cx),
-            NavbarEvent::NewTable => {
+            NavbarEvent::NewTable if self.allow_write(super::model::Write::Schema, window, cx) => {
                 self.open_table_creator(cx);
             }
             _ => {}

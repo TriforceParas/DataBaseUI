@@ -362,7 +362,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | TC-08 | Create table (`create_table`)                                                                        | In progress |
 | TC-09 | Edit existing table: prefill from schema, add/drop columns via ALTER (core, C-08)                    | In progress |
 | TC-10 | Creator state persists while switching tabs                                                          | In progress |
-| TC-11 | Gated by `schemaWrite` capability                                                                    | Not started |
+| TC-11 | Gated by `schemaWrite` capability                                                                    | In progress |
 
 ### 7b. Schema info and diagram (`useSchemaOperations.ts`, `editors/SchemaVisualizer.tsx`, `views/SchemaDiagramView.tsx`)
 

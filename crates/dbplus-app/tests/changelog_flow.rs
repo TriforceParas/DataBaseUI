@@ -166,3 +166,66 @@ async fn edits_are_listed_confirmed_and_discarded_through_the_changelog(cx: &mut
     view.read_with(cx, |v, cx| assert_eq!(v.rows(cx).len(), 5));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_edit_pane_follows_the_checked_rows_and_submits_json(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "pane");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update(cx, |w, cx| w.open_table("users", cx));
+    cx.run_until_parked();
+    let tab = workspace.read_with(cx, |w, _| w.tabs().active_id().unwrap().to_string());
+    let (w, t) = (workspace.clone(), tab.clone());
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.table_view(&t)
+                .is_some_and(|v| !v.read(cx).is_loading() && !v.read(cx).loaded_rows().is_empty())
+        })
+    })
+    .await;
+    let view = workspace.read_with(cx, |w, _| w.table_view(&tab).unwrap().clone());
+    let pane = workspace.read_with(cx, |w, _| w.edit_pane().clone());
+
+    let grid = view.read_with(cx, |v, _| v.grid().clone());
+    grid.update(cx, |g, cx| {
+        g.toggle_row(1, cx);
+        g.toggle_row(2, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        pane.read_with(cx, |p, _| p.selected_rows().to_vec()),
+        vec![1, 2]
+    );
+
+    // Editing the JSON and pressing Update queues exactly the differing value.
+    pane.update_in(cx, |p, window, cx| {
+        p.set_mode_json(true, cx);
+        p.set_json(
+            "[{\"id\":\"2\",\"name\":\"changed\",\"email\":\"u2@x.test\"},{\"id\":\"3\",\"name\":\"user003\",\"email\":\"u3@x.test\"}]",
+            window,
+            cx,
+        );
+        p.submit(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 1);
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx)[1][1], "changed"));
+
+    // Bad JSON is reported and queues nothing.
+    pane.update_in(cx, |p, window, cx| {
+        p.set_json("{oops", window, cx);
+        p.submit(cx);
+    });
+    assert_eq!(
+        pane.read_with(cx, |p, _| p.error().map(str::to_string)),
+        Some("Invalid JSON format".into())
+    );
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -214,3 +214,96 @@ impl WorkspaceWindow {
         .detach();
     }
 }
+
+pub(super) fn new_edit_pane(
+    window: &mut Window,
+    cx: &mut Context<WorkspaceWindow>,
+) -> Entity<crate::workspace::edit_pane::EditPane> {
+    let pane = cx.new(|_| crate::workspace::edit_pane::EditPane::new());
+    cx.subscribe_in(&pane, window, WorkspaceWindow::on_edit_pane)
+        .detach();
+    pane
+}
+
+impl WorkspaceWindow {
+    pub(super) fn toggle_edit_pane(&mut self, cx: &mut Context<Self>) {
+        let open = !self.edit_pane.read(cx).is_open();
+        self.set_edit_pane_open(open, cx);
+    }
+
+    pub(super) fn set_edit_pane_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.edit_pane.update(cx, |p, cx| p.set_open(open, cx));
+        let changelog = self.changelog.read(cx).is_open();
+        self.navbar
+            .update(cx, |n, cx| n.set_panes(changelog, open, cx));
+        self.sync_edit_pane(cx);
+        cx.notify();
+    }
+
+    /// Gives the edit pane the checked rows of the active table (nothing for other tabs).
+    pub(super) fn sync_edit_pane(&mut self, cx: &mut Context<Self>) {
+        let view = self
+            .tabs
+            .active()
+            .filter(|t| t.kind == crate::workspace::tabs::TabKind::Table)
+            .and_then(|t| self.table_views.get(&t.id))
+            .cloned();
+        let (columns, rows) = match view {
+            None => (Vec::new(), Vec::new()),
+            Some(view) => {
+                let view = view.read(cx);
+                let checked = view.checked_rows(cx);
+                let shown = view.rows(cx);
+                let loaded = view.loaded_rows();
+                let rows = checked
+                    .into_iter()
+                    .filter_map(|i| {
+                        let shown_row = shown.get(i)?.clone();
+                        Some((i, shown_row, loaded.get(i).cloned().unwrap_or_default()))
+                    })
+                    .collect();
+                (view.loaded_columns().to_vec(), rows)
+            }
+        };
+        self.edit_pane
+            .update(cx, |p, cx| p.offer_selection(columns, rows, cx));
+    }
+
+    pub(super) fn on_edit_pane(
+        &mut self,
+        _: &Entity<crate::workspace::edit_pane::EditPane>,
+        event: &crate::workspace::edit_pane::EditPaneEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::workspace::edit_pane::EditPaneEvent;
+        let Some(tab) = self.tabs.active().map(|t| t.id.clone()) else {
+            return;
+        };
+        match event {
+            EditPaneEvent::Close => self.set_edit_pane_open(false, cx),
+            EditPaneEvent::Edit { row, column, value } => {
+                let value = (value != crate::workspace::changes::NULL).then(|| value.clone());
+                self.on_edit_cell(&tab, *row, column.clone(), value, window, cx);
+            }
+            EditPaneEvent::AddRow => self.on_insert_row(&tab, window, cx),
+            EditPaneEvent::RemoveRow(row) => {
+                let Some(view) = self.table_views.get(&tab).cloned() else {
+                    return;
+                };
+                if *row >= view.read(cx).loaded_rows().len() {
+                    view.update(cx, |v, cx| v.queue_delete(&[*row], cx));
+                } else {
+                    view.update(cx, |v, cx| v.uncheck_row(*row, cx));
+                }
+            }
+            EditPaneEvent::Submit(changes) => {
+                for (row, column, value) in changes {
+                    let value = (value != crate::workspace::changes::NULL).then(|| value.clone());
+                    self.on_edit_cell(&tab, *row, column.clone(), value, window, cx);
+                }
+                self.set_edit_pane_open(false, cx);
+            }
+        }
+    }
+}

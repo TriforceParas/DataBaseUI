@@ -38,6 +38,7 @@ pub struct WorkspaceWindow {
     save_dialog: Option<(String, Entity<SaveDialog>)>,
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
+    edit_pane: Entity<super::edit_pane::EditPane>,
     error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
     /// Id of the running preview/apply, so it can be cancelled.
     change_op: Option<String>,
@@ -98,6 +99,7 @@ impl WorkspaceWindow {
             save_dialog: None,
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
+            edit_pane: editing::new_edit_pane(window, cx),
             error_summary: None,
             change_op: None,
             failed: Vec::new(),
@@ -536,6 +538,10 @@ impl WorkspaceWindow {
         &self.session
     }
 
+    pub fn edit_pane(&self) -> &Entity<super::edit_pane::EditPane> {
+        &self.edit_pane
+    }
+
     pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
         &self.changelog
     }
@@ -603,6 +609,7 @@ impl WorkspaceWindow {
     }
 
     fn sync_current_table(&mut self, cx: &mut Context<Self>) {
+        self.sync_edit_pane(cx);
         let table = self
             .tabs
             .active()
@@ -648,6 +655,7 @@ impl WorkspaceWindow {
                 }
                 TableViewEvent::RestoreRow(row) => view.update(cx, |v, cx| v.restore_row(*row, cx)),
                 TableViewEvent::ChangesChanged => this.sync_changes(cx),
+                TableViewEvent::SelectionChanged => this.sync_edit_pane(cx),
                 TableViewEvent::OpenFilter => {
                     crate::toasts::show(
                         window,
@@ -801,6 +809,7 @@ impl WorkspaceWindow {
                 self.preferences = Some(prefs);
             }
             NavbarEvent::ToggleChangelog => self.toggle_changelog(cx),
+            NavbarEvent::ToggleEditPane => self.toggle_edit_pane(cx),
             NavbarEvent::NewQuery => {
                 self.tabs.add_query();
             }
@@ -906,6 +915,13 @@ impl Render for WorkspaceWindow {
                 {
                     this.set_changelog_open(false, cx);
                 }
+                if event.keystroke.key == "escape"
+                    && this.edit_pane.read(cx).is_open()
+                    && this.preferences.is_none()
+                    && this.error_summary.is_none()
+                {
+                    this.set_edit_pane_open(false, cx);
+                }
             }))
             .bg(hsla(t.bg_primary))
             .text_color(hsla(t.text_primary))
@@ -932,7 +948,8 @@ impl Render for WorkspaceWindow {
                             ))
                             .child(content),
                     )
-                    .child(self.changelog.clone()),
+                    .child(self.changelog.clone())
+                    .child(self.edit_pane.clone()),
             )
             .children(self.preferences.clone())
             .children(

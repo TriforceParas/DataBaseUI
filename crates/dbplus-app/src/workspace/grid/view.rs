@@ -365,6 +365,7 @@ impl DataGrid {
         self.rows = rows;
         self.cells.clear();
         self.checked.clear();
+        cx.emit(GridEvent::Checked);
         cx.notify();
     }
 
@@ -393,6 +394,14 @@ impl DataGrid {
 
     pub fn check_row(&mut self, row: usize, cx: &mut Context<Self>) {
         if !self.checked.contains(row) {
+            self.checked.toggle(row);
+        }
+        cx.emit(GridEvent::Checked);
+        cx.notify();
+    }
+
+    pub fn uncheck_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if self.checked.contains(row) {
             self.checked.toggle(row);
         }
         cx.emit(GridEvent::Checked);

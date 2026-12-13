@@ -3,6 +3,8 @@
 pub mod changelog;
 pub mod changelog_model;
 pub mod changes;
+pub mod edit_pane;
+pub mod edit_pane_model;
 pub mod error_summary;
 pub mod export;
 pub mod grid;

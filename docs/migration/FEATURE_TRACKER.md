@@ -327,12 +327,12 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                             | Status      |
 | ----- | ----------------------------------------------------------------------------------- | ----------- |
-| EP-01 | Form mode: one form per selected row (edit) or new rows (insert); per-column inputs | Not started |
-| EP-02 | JSON mode: edit rows as JSON array                                                  | Not started |
-| EP-03 | Add row / remove row                                                                | Not started |
-| EP-04 | Submit → queued as pending changes (or applied directly when change log off)        | Not started |
-| EP-05 | Empty states: no table open / no rows selected / no columns                         | Not started |
-| EP-06 | Escape closes                                                                       | Not started |
+| EP-01 | Form mode: one form per selected row (edit) or new rows (insert); per-column inputs | In progress |
+| EP-02 | JSON mode: edit rows as JSON array                                                  | In progress |
+| EP-03 | Add row / remove row                                                                | In progress |
+| EP-04 | Submit → queued as pending changes (or applied directly when change log off)        | In progress |
+| EP-05 | Empty states: no table open / no rows selected / no columns                         | In progress |
+| EP-06 | Escape closes                                                                       | In progress |
 
 ### 6d. Grid editing (`datagrid/*`)
 

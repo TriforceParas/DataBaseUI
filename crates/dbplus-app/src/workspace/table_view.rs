@@ -36,6 +36,8 @@ pub enum TableViewEvent {
     },
     RestoreRow(usize),
     OpenFilter,
+    /// The checked rows changed (edit pane).
+    SelectionChanged,
     /// The set of pending changes changed (navbar badge, changelog panel).
     ChangesChanged,
     Export(Format, Vec<usize>),
@@ -120,7 +122,10 @@ impl TableView {
             &grid,
             |this: &mut Self, _, event: &GridEvent, cx| match event {
                 GridEvent::Sort(column) => this.sort_by(column, cx),
-                GridEvent::Checked => cx.notify(),
+                GridEvent::Checked => {
+                    cx.emit(TableViewEvent::SelectionChanged);
+                    cx.notify();
+                }
                 GridEvent::Edit { row, column, value } => cx.emit(TableViewEvent::EditCell {
                     row: *row,
                     column: column.clone(),
@@ -435,6 +440,10 @@ impl TableView {
     /// Ticks the row's checkbox (a newly added row starts selected).
     pub fn check_row(&mut self, row: usize, cx: &mut Context<Self>) {
         self.grid.update(cx, |g, cx| g.check_row(row, cx));
+    }
+
+    pub fn uncheck_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.grid.update(cx, |g, cx| g.uncheck_row(row, cx));
     }
 
     pub fn flash_row(&mut self, row: usize, cx: &mut Context<Self>) {

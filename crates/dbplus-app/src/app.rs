@@ -56,6 +56,7 @@ pub fn bind_global_keys(cx: &mut App) {
         KeyBinding::new(keys[2], ZoomOut, None),
         KeyBinding::new(keys[3], ZoomReset, None),
     ]);
+    crate::workspace::query::bind_keys(cx);
     cx.on_action(|_: &ZoomIn, cx| {
         change_zoom(cx, |prefs| prefs.zoom_by(dbplus_core::prefs::ZOOM_STEP))
     });

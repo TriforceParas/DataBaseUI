@@ -1,0 +1,1158 @@
+//! A query tab (port of `QueryView.tsx`, `QueryEditor.tsx` and `QueryResults.tsx`): toolbar, SQL
+//! editor, status bar and the resizable Results / Messages pane.
+
+use std::time::Instant;
+
+use dbplus_core::models::{Connection, QueryResult};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::model::{self, Cursor, Output, Severity, View};
+use crate::dialogs::{self, DialogOptions};
+use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
+use crate::services::Services;
+use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::icon_names::AppIcon;
+use crate::ui::{icon, r};
+use crate::workspace::grid::data_text::Format;
+use crate::workspace::grid::view::DataGrid;
+use crate::workspace::session::WorkspaceSession;
+
+const COLLAPSED_HEIGHT: f32 = 34.0;
+const MIN_HEIGHT: f32 = 120.0;
+const RELAX_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
+
+actions!(query_editor, [RunAll, SaveQuery, FormatSql]);
+
+const CONTEXT: &str = "QueryEditor";
+
+/// Keybindings of the query editor: Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+S and Shift+Alt+F. Ctrl/Cmd+Enter
+/// arrives as the editor's own `PressEnter { secondary }` event.
+pub fn bind_keys(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    let (run_all, save) = ("cmd-shift-enter", "cmd-s");
+    #[cfg(not(target_os = "macos"))]
+    let (run_all, save) = ("ctrl-shift-enter", "ctrl-s");
+    cx.bind_keys([
+        KeyBinding::new(run_all, RunAll, Some(CONTEXT)),
+        KeyBinding::new(save, SaveQuery, Some(CONTEXT)),
+        KeyBinding::new("shift-alt-f", FormatSql, Some(CONTEXT)),
+    ]);
+}
+
+pub enum QueryViewEvent {
+    /// Save as a new saved query (or update when `saved_query_id` is set); owner shows the modal.
+    Save {
+        text: String,
+    },
+    ExportSql {
+        text: String,
+    },
+    Export(Format, Vec<usize>, QueryResult),
+    RelaxLimits,
+    Logged {
+        query: String,
+        ok: bool,
+        error: Option<String>,
+        rows: usize,
+    },
+}
+
+impl EventEmitter<QueryViewEvent> for QueryView {}
+
+pub struct QueryView {
+    session: Entity<WorkspaceSession>,
+    editor: Entity<EditorState>,
+    grid: Entity<DataGrid>,
+    output: Output,
+    view: View,
+    cursor: Cursor,
+    statements: usize,
+    results_visible: bool,
+    results_height: f32,
+    resizing: Option<f32>,
+    saved_query_id: Option<i64>,
+    sequence: u64,
+    copy_menu: Entity<MenuButton>,
+    export_menu: Entity<MenuButton>,
+}
+
+fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
+    let hover = hsla(t.accent_primary.mix(55.0, t.border_color));
+    div()
+        .id(id)
+        .h(r(28.0))
+        .px(r(10.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(r(6.0))
+        .rounded(r(6.0))
+        .border_1()
+        .border_color(hsla(t.border_color))
+        .bg(hsla(t.bg_primary))
+        .text_color(hsla(t.text_primary))
+        .text_size(r(12.8))
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.border_color(hover))
+}
+
+impl QueryView {
+    pub fn new(
+        session: Entity<WorkspaceSession>,
+        text: String,
+        saved_query_id: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .language("sql")
+                .default_value(text)
+        });
+        cx.subscribe_in(
+            &editor,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => this.text_changed(cx),
+                InputEvent::PressEnter {
+                    secondary: true,
+                    shift,
+                } => {
+                    if *shift {
+                        this.run_all(window, cx);
+                    } else {
+                        this.run_current(window, cx);
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        let grid = cx.new(DataGrid::new);
+        let copy_menu = cx.new(|cx| {
+            MenuButton::new("results-copy", |_| div().into_any_element(), vec![], cx)
+                .align(Align::Right)
+        });
+        let export_menu = cx.new(|cx| {
+            MenuButton::new("results-export", |_| div().into_any_element(), vec![], cx)
+                .align(Align::Right)
+        });
+        let mut view = Self {
+            session,
+            editor,
+            grid,
+            output: Output::default(),
+            view: View::Set(0),
+            cursor: Cursor {
+                line: 1,
+                column: 1,
+                selected: 0,
+            },
+            statements: 0,
+            results_visible: true,
+            results_height: 300.0,
+            resizing: None,
+            saved_query_id,
+            sequence: 0,
+            copy_menu,
+            export_menu,
+        };
+        view.text_changed(cx);
+        view.rebuild_menus(cx);
+        view
+    }
+
+    fn request_save(&mut self, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        cx.emit(QueryViewEvent::Save { text });
+    }
+
+    pub fn text(&self, cx: &App) -> String {
+        self.editor.read(cx).value().to_string()
+    }
+
+    pub fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |e, cx| e.set_value(text, window, cx));
+    }
+
+    /// Selects the byte range `range` (a caret when empty).
+    pub fn set_selection(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        self.editor
+            .update(cx, |e, cx| e.set_selected_range(range, cx));
+        self.refresh_cursor(cx);
+        cx.notify();
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    pub fn saved_query_id(&self) -> Option<i64> {
+        self.saved_query_id
+    }
+
+    pub fn set_saved_query_id(&mut self, id: Option<i64>, cx: &mut Context<Self>) {
+        self.saved_query_id = id;
+        cx.notify();
+    }
+
+    pub fn output(&self) -> &Output {
+        &self.output
+    }
+
+    pub fn current_view(&self) -> View {
+        self.view
+    }
+
+    pub fn focus_editor(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.update(cx, |e, cx| e.focus(window, cx));
+    }
+
+    fn engine(&self, cx: &App) -> String {
+        self.session.read(cx).connection().db_type.clone()
+    }
+
+    fn connection(&self, cx: &App) -> Connection {
+        self.session.read(cx).connection().clone()
+    }
+
+    fn text_changed(&mut self, cx: &mut Context<Self>) {
+        let engine = self.engine(cx);
+        let text = self.text(cx);
+        self.statements = model::statement_count(&text, &engine);
+        self.refresh_cursor(cx);
+        cx.notify();
+    }
+
+    fn refresh_cursor(&mut self, cx: &mut Context<Self>) {
+        let (text, caret, range) = {
+            let state = self.editor.read(cx);
+            (
+                state.value().to_string(),
+                state.cursor(),
+                state.selected_range(),
+            )
+        };
+        let anchor = if caret == range.start {
+            range.end
+        } else {
+            range.start
+        };
+        self.cursor = model::cursor_info(&text, caret, anchor);
+    }
+
+    // ----- running -----
+
+    /// Ctrl+Enter: the selection, or the statement at the caret.
+    pub fn run_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, caret, range) = {
+            let state = self.editor.read(cx);
+            (
+                state.value().to_string(),
+                state.cursor(),
+                state.selected_range(),
+            )
+        };
+        let engine = self.engine(cx);
+        if let Some(query) =
+            model::statement_to_run(&text, caret, (range.start, range.end), &engine)
+        {
+            self.run(query, None, window, cx);
+        }
+    }
+
+    /// Ctrl+Shift+Enter: every statement in the editor.
+    pub fn run_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        if !text.trim().is_empty() {
+            self.run(text, None, window, cx);
+        }
+    }
+
+    pub fn run_relaxed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        if !text.trim().is_empty() {
+            self.run(text, Some(RELAX_CONFIRMATION.into()), window, cx);
+        }
+    }
+
+    pub fn run(
+        &mut self,
+        query: String,
+        budget_override: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if query.trim().is_empty() || self.output.loading {
+            return;
+        }
+        let Some(session_id) = self.session.read(cx).session_id().map(str::to_string) else {
+            return;
+        };
+        self.output = Output {
+            loading: true,
+            ..Output::default()
+        };
+        self.sequence += 1;
+        let sequence = self.sequence;
+        let started = Instant::now();
+        let backend = cx.global::<Services>().backend.clone();
+        let first = {
+            let (id, q, b) = (session_id.clone(), query.clone(), budget_override.clone());
+            backend.call(move |s| async move {
+                dbplus_core::ops::db_ops::execute_query(&s, id, q, b, None).await
+            })
+        };
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut result = first.await;
+            if let Err(error) = &result {
+                if let Some((phrase, reason)) = model::parse_safety_confirmation(error) {
+                    let ask = this.update_in(cx, |_, window, cx| {
+                        dialogs::typed_confirm(
+                            window,
+                            cx,
+                            DialogOptions::new("Confirm risky query", reason)
+                                .confirm_label("Run query")
+                                .danger(),
+                            phrase.clone(),
+                        )
+                    });
+                    let confirmed = match ask {
+                        Ok(ask) => ask.await,
+                        Err(_) => return,
+                    };
+                    result = if confirmed {
+                        let (id, q, b, p) = (
+                            session_id.clone(),
+                            query.clone(),
+                            budget_override.clone(),
+                            phrase,
+                        );
+                        backend
+                            .call(move |s| async move {
+                                dbplus_core::ops::db_ops::execute_query(&s, id, q, b, Some(p)).await
+                            })
+                            .await
+                    } else {
+                        Err(
+                            "Risky query cancelled because the confirmation phrase did not match."
+                                .to_string(),
+                        )
+                    };
+                }
+            }
+            let duration = started.elapsed().as_millis() as u64;
+            let _ = this.update(cx, |this, cx| {
+                if this.sequence != sequence {
+                    return;
+                }
+                let rows = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|sets| sets.last())
+                    .map_or(0, |set| set.rows.len());
+                let error = result.as_ref().err().cloned();
+                this.output = match result {
+                    Ok(sets) => Output {
+                        loading: false,
+                        sets,
+                        error: None,
+                        duration_ms: Some(duration),
+                    },
+                    Err(error) => Output {
+                        loading: false,
+                        sets: Vec::new(),
+                        error: Some(error),
+                        duration_ms: Some(duration),
+                    },
+                };
+                this.show_run(cx);
+                cx.emit(QueryViewEvent::Logged {
+                    query,
+                    ok: error.is_none(),
+                    error,
+                    rows,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_run(&mut self, cx: &mut Context<Self>) {
+        self.view = model::view_after_run(&self.output);
+        self.load_grid(cx);
+        self.rebuild_menus(cx);
+    }
+
+    fn load_grid(&mut self, cx: &mut Context<Self>) {
+        let set = match self.view {
+            View::Set(i) => self.output.sets.get(i).cloned(),
+            View::Messages => None,
+        };
+        let (columns, rows) = set.map_or((Vec::new(), Vec::new()), |s| (s.columns, s.rows));
+        self.grid
+            .update(cx, |g, cx| g.set_data(columns, rows, &[], &[], cx));
+    }
+
+    pub fn select_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.view = view;
+        self.load_grid(cx);
+        self.rebuild_menus(cx);
+        cx.notify();
+    }
+
+    fn current_set(&self) -> Option<&QueryResult> {
+        match self.view {
+            View::Set(i) => self.output.sets.get(i),
+            View::Messages => None,
+        }
+    }
+
+    fn rebuild_menus(&mut self, cx: &mut Context<Self>) {
+        let handle = cx.entity().downgrade();
+        for (menu, copy) in [(&self.copy_menu, true), (&self.export_menu, false)] {
+            let verb = if copy { "Copy" } else { "Export" };
+            let entries = [("CSV", Format::Csv), ("JSON", Format::Json)]
+                .into_iter()
+                .map(|(label, format)| {
+                    let h = handle.clone();
+                    Entry::Item(ItemSpec::new(
+                        format!("{verb} as {label}"),
+                        action(move |window, cx| {
+                            let _ = h.update(cx, |this, cx| {
+                                this.copy_or_export(copy, format, window, cx)
+                            });
+                        }),
+                    ))
+                })
+                .collect();
+            menu.update(cx, |m, cx| m.set_entries(entries, cx));
+        }
+    }
+
+    fn copy_or_export(
+        &mut self,
+        copy: bool,
+        format: Format,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(set) = self.current_set().cloned() else {
+            return;
+        };
+        if copy {
+            self.grid
+                .update(cx, |g, cx| g.copy_all_or_checked(format, window, cx));
+        } else {
+            let checked = self.grid.read(cx).checked_rows();
+            let indices = if checked.is_empty() {
+                (0..set.rows.len()).collect()
+            } else {
+                checked
+            };
+            cx.emit(QueryViewEvent::Export(format, indices, set));
+        }
+    }
+
+    pub fn format_sql(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        if text.trim().is_empty() {
+            return;
+        }
+        let formatted = dbplus_core::services::sql_format::format_sql(&text, 4);
+        if formatted != text {
+            self.set_text(formatted, window, cx);
+        }
+    }
+
+    pub fn toggle_results(&mut self, cx: &mut Context<Self>) {
+        self.results_visible = !self.results_visible;
+        cx.notify();
+    }
+
+    pub fn results_visible(&self) -> bool {
+        self.results_visible
+    }
+
+    pub fn results_height(&self) -> f32 {
+        self.results_height
+    }
+
+    fn drag_to(&mut self, y: f32, cx: &mut Context<Self>) {
+        if let Some(last) = self.resizing {
+            self.results_height = (self.results_height - (y - last)).clamp(100.0, 800.0);
+            self.resizing = Some(y);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for QueryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *cx.global::<AppTheme>().tokens();
+        let connection = self.connection(cx);
+        let accent = hsla(t.accent_primary);
+        let running = self.output.loading;
+        let mod_key = if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
+        };
+        let saved = self.saved_query_id.is_some();
+
+        let toolbar = h_flex()
+            .flex_none()
+            .min_h(r(42.0))
+            .px(r(10.0))
+            .gap(r(12.0))
+            .items_center()
+            .justify_between()
+            .overflow_hidden()
+            .bg(hsla(t.bg_tertiary))
+            .border_b_1()
+            .border_color(hsla(t.border_color))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(r(6.0))
+                    .child(
+                        toolbar_button(&t, "run")
+                            .pr(r(8.0))
+                            .bg(accent)
+                            .border_color(accent)
+                            .text_color(gpui_kit::white())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(running, |el| el.opacity(0.6).cursor_not_allowed())
+                            .child(if running {
+                                crate::ui::spinner::spinner(13.0, None, gpui_kit::white())
+                                    .into_any_element()
+                            } else {
+                                icon(AppIcon::RiPlayFill, 15.0, gpui_kit::white())
+                                    .into_any_element()
+                            })
+                            .child(if running { "Running…" } else { "Run" })
+                            .child(
+                                div()
+                                    .px(r(5.0))
+                                    .py(px(1.0))
+                                    .rounded(r(4.0))
+                                    .bg(gpui_kit::white().opacity(0.18))
+                                    .text_size(r(10.9))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(format!("{mod_key}↵")),
+                            )
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.run_current(window, cx)),
+                            ),
+                    )
+                    .child(
+                        toolbar_button(&t, "run-all")
+                            .when(running, |el| el.opacity(0.6).cursor_not_allowed())
+                            .child(icon(AppIcon::RiPlayListLine, 15.0, hsla(t.text_primary)))
+                            .child("Run all")
+                            .on_click(cx.listener(|this, _, window, cx| this.run_all(window, cx))),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(r(18.0))
+                            .mx(r(4.0))
+                            .bg(hsla(t.border_color)),
+                    )
+                    .child(
+                        toolbar_button(&t, "format")
+                            .child(icon(AppIcon::RiAlignLeft, 15.0, hsla(t.text_primary)))
+                            .child("Format")
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.format_sql(window, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(r(18.0))
+                            .mx(r(4.0))
+                            .bg(hsla(t.border_color)),
+                    )
+                    .child(
+                        toolbar_button(&t, "save")
+                            .child(icon(AppIcon::RiSaveLine, 15.0, hsla(t.text_primary)))
+                            .child(if saved { "Save" } else { "Save query" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let text = this.text(cx);
+                                cx.emit(QueryViewEvent::Save { text });
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("export-sql")
+                            .size(r(28.0))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .rounded(r(6.0))
+                            .border_1()
+                            .border_color(hsla(t.border_color))
+                            .bg(hsla(t.bg_primary))
+                            .cursor_pointer()
+                            .child(icon(AppIcon::RiDownloadLine, 15.0, hsla(t.text_primary)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let text = this.text(cx);
+                                cx.emit(QueryViewEvent::ExportSql { text });
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(r(6.0))
+                    .child(
+                        h_flex()
+                            .id("budget")
+                            .h(r(26.0))
+                            .px(r(9.0))
+                            .items_center()
+                            .gap(r(6.0))
+                            .rounded_full()
+                            .border_1()
+                            .border_dashed()
+                            .border_color(hsla(t.border_color))
+                            .text_size(r(11.84))
+                            .text_color(hsla(t.text_secondary))
+                            .whitespace_nowrap()
+                            .when(running, |el| el.cursor_not_allowed())
+                            .when(!running, |el| el.cursor_pointer())
+                            .child(icon(
+                                AppIcon::RiShieldFlashLine,
+                                14.0,
+                                hsla(t.text_secondary),
+                            ))
+                            .child(model::budget_label(&connection))
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(QueryViewEvent::RelaxLimits)),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .h(r(26.0))
+                            .px(r(10.0))
+                            .items_center()
+                            .gap(r(6.0))
+                            .rounded_full()
+                            .bg(hsla(t.bg_tertiary))
+                            .text_size(r(12.16))
+                            .text_color(hsla(t.text_secondary))
+                            .whitespace_nowrap()
+                            .child(icon(AppIcon::RiDatabase2Line, 14.0, accent))
+                            .child(connection.name.clone())
+                            .when_some(
+                                connection.database_name.clone().filter(|d| !d.is_empty()),
+                                |el, db| {
+                                    el.child(div().opacity(0.5).child("/")).child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(hsla(t.text_primary))
+                                            .child(db),
+                                    )
+                                },
+                            ),
+                    ),
+            );
+
+        let status = h_flex()
+            .flex_none()
+            .h(r(24.0))
+            .px(r(10.0))
+            .gap(r(14.0))
+            .items_center()
+            .overflow_hidden()
+            .bg(hsla(t.bg_secondary))
+            .border_t_1()
+            .border_color(hsla(t.border_color))
+            .text_size(r(11.52))
+            .text_color(hsla(t.text_secondary))
+            .whitespace_nowrap()
+            .child(format!(
+                "Ln {}, Col {}",
+                self.cursor.line, self.cursor.column
+            ))
+            .when(self.cursor.selected > 0, |el| {
+                el.child(format!(
+                    "{} selected",
+                    model::group(self.cursor.selected as i64)
+                ))
+            })
+            .child(model::statements_label(self.statements))
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap(r(6.0))
+                    .text_color(hsla(t.text_muted))
+                    .children(
+                        [
+                            (format!("{mod_key}↵"), "run"),
+                            (format!("{mod_key}⇧↵"), "run all"),
+                            ("⇧Alt F".to_string(), "format"),
+                        ]
+                        .into_iter()
+                        .map(|(keys, label)| {
+                            h_flex()
+                                .items_center()
+                                .gap(r(4.0))
+                                .child(
+                                    div()
+                                        .px(r(4.0))
+                                        .rounded(r(3.0))
+                                        .border_1()
+                                        .border_color(hsla(t.border_color))
+                                        .bg(hsla(t.bg_tertiary))
+                                        .text_size(r(10.56))
+                                        .text_color(hsla(t.text_secondary))
+                                        .child(keys),
+                                )
+                                .child(label)
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .px(r(8.0))
+                    .border_l_1()
+                    .border_color(hsla(t.border_color))
+                    .text_color(accent)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(model::dialect_label(&connection.db_type)),
+            );
+
+        let panel = self.results_panel(&t, window, cx);
+
+        v_flex()
+            .id("query-view")
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_all(window, cx)))
+            .on_action(cx.listener(|this, _: &SaveQuery, _, cx| this.request_save(cx)))
+            .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format_sql(window, cx)))
+            .size_full()
+            .bg(hsla(t.bg_primary))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.drag_to(f32::from(event.position.y), cx)
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.resizing = None),
+            )
+            .child(toolbar)
+            .child(
+                div().flex_1().min_h_0().overflow_hidden().child(
+                    Editor::new(&self.editor)
+                        .appearance(false)
+                        .bordered(false)
+                        .h(relative(1.0)),
+                ),
+            )
+            .child(status)
+            .child(panel)
+    }
+}
+
+impl QueryView {
+    fn results_panel(
+        &mut self,
+        t: &crate::theme::Tokens,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = *t;
+        let accent = hsla(t.accent_primary);
+        let visible = self.results_visible;
+        let output = self.output.clone();
+        let sets = output.sets.clone();
+        let view = self.view;
+        let has_run = output.has_run();
+        let selected = self.grid.read(cx).checked_rows().len();
+        let current = self.current_set().cloned();
+
+        let tab = |id: SharedString,
+                   glyph: AppIcon,
+                   label: String,
+                   active: bool,
+                   count: Option<String>,
+                   dot: bool| {
+            h_flex()
+                .id(id)
+                .flex_none()
+                .items_center()
+                .gap(r(6.0))
+                .px(r(12.0))
+                .text_size(r(12.8))
+                .text_color(if active {
+                    hsla(t.text_primary)
+                } else {
+                    hsla(t.text_secondary)
+                })
+                .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .border_b_2()
+                .border_color(if active {
+                    accent
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .cursor_pointer()
+                .child(icon(
+                    glyph,
+                    14.0,
+                    if active {
+                        hsla(t.text_primary)
+                    } else {
+                        hsla(t.text_secondary)
+                    },
+                ))
+                .child(label)
+                .when_some(count, |el, c| {
+                    el.child(
+                        div()
+                            .px(r(6.0))
+                            .rounded_full()
+                            .bg(hsla(t.bg_tertiary))
+                            .text_size(r(10.88))
+                            .text_color(hsla(t.text_secondary))
+                            .child(c),
+                    )
+                })
+                .when(dot, |el| {
+                    el.child(div().size(r(7.0)).rounded_full().bg(hsla(t.error)))
+                })
+        };
+
+        let mut tabs = h_flex().min_w_0().items_stretch().overflow_hidden();
+        if sets.is_empty() && output.error.is_none() {
+            tabs = tabs.child(tab(
+                "tab-results".into(),
+                AppIcon::RiTableLine,
+                "Results".into(),
+                view != View::Messages,
+                None,
+                false,
+            ));
+        } else {
+            for (i, set) in sets.iter().enumerate() {
+                let label = if sets.len() > 1 {
+                    format!("Result {}", i + 1)
+                } else {
+                    "Results".into()
+                };
+                tabs = tabs.child(
+                    tab(
+                        SharedString::from(format!("tab-result-{i}")),
+                        AppIcon::RiTableLine,
+                        label,
+                        view == View::Set(i),
+                        Some(model::group(set.rows.len() as i64)),
+                        false,
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select_view(View::Set(i), cx)),
+                    ),
+                );
+            }
+        }
+        tabs = tabs.child(
+            tab(
+                "tab-messages".into(),
+                AppIcon::RiTerminalBoxLine,
+                "Messages".into(),
+                view == View::Messages,
+                None,
+                output.error.is_some(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.select_view(View::Messages, cx))),
+        );
+
+        let meta: Option<AnyElement> = if output.loading {
+            Some(
+                h_flex()
+                    .items_center()
+                    .gap(r(6.0))
+                    .child(crate::ui::spinner::spinner(
+                        12.0,
+                        None,
+                        hsla(t.text_secondary),
+                    ))
+                    .child("Running…")
+                    .into_any_element(),
+            )
+        } else if has_run {
+            let mut text = String::new();
+            if let Some(set) = &current {
+                text.push_str(&model::plural(set.rows.len(), "row"));
+                if output.duration_ms.is_some() {
+                    text.push_str(" · ");
+                }
+            }
+            if let Some(ms) = output.duration_ms {
+                text.push_str(&format!("{} ms", model::group(ms as i64)));
+            }
+            Some(div().child(text).into_any_element())
+        } else {
+            None
+        };
+
+        let menu_button = |id: &'static str,
+                           glyph: AppIcon,
+                           label: &'static str,
+                           menu: &Entity<MenuButton>,
+                           disabled: bool| {
+            let m = menu.clone();
+            div()
+                .relative()
+                .child(
+                    h_flex()
+                        .id(id)
+                        .h(r(24.0))
+                        .px(r(8.0))
+                        .items_center()
+                        .gap(r(5.0))
+                        .rounded(r(5.0))
+                        .border_1()
+                        .border_color(hsla(t.border_color))
+                        .bg(hsla(t.bg_primary))
+                        .text_size(r(12.16))
+                        .text_color(hsla(t.text_primary))
+                        .when(disabled, |el| el.opacity(0.5).cursor_not_allowed())
+                        .when(!disabled, |el| el.cursor_pointer())
+                        .child(icon(glyph, 14.0, hsla(t.text_primary)))
+                        .child(label)
+                        .when(selected > 0, |el| {
+                            el.child(
+                                div()
+                                    .px(r(6.0))
+                                    .rounded_full()
+                                    .bg(hsla(t.bg_tertiary))
+                                    .text_size(r(10.88))
+                                    .text_color(hsla(t.text_secondary))
+                                    .child(selected.to_string()),
+                            )
+                        })
+                        .on_click(move |_, window, cx| {
+                            if !disabled {
+                                m.update(cx, |m, cx| m.open(window, cx));
+                            }
+                        }),
+                )
+                .child(menu.clone())
+        };
+        let no_columns = current.as_ref().is_none_or(|s| s.columns.is_empty());
+
+        let header = h_flex()
+            .id("results-header")
+            .flex_none()
+            .h(r(COLLAPSED_HEIGHT))
+            .pl(r(4.0))
+            .pr(r(8.0))
+            .gap(r(12.0))
+            .items_stretch()
+            .justify_between()
+            .bg(hsla(t.bg_secondary))
+            .when(visible, |el| {
+                el.border_b_1().border_color(hsla(t.border_color))
+            })
+            .child(tabs)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(r(6.0))
+                    .when_some(meta, |el, m| {
+                        el.child(
+                            div()
+                                .mr(r(4.0))
+                                .text_size(r(12.0))
+                                .text_color(hsla(t.text_secondary))
+                                .child(m),
+                        )
+                    })
+                    .when(visible, |el| {
+                        el.child(menu_button(
+                            "copy-results",
+                            AppIcon::RiFileCopyLine,
+                            "Copy",
+                            &self.copy_menu,
+                            no_columns,
+                        ))
+                        .child(menu_button(
+                            "export-results",
+                            AppIcon::RiDownloadLine,
+                            "Export",
+                            &self.export_menu,
+                            no_columns,
+                        ))
+                    })
+                    .child(
+                        div()
+                            .id("toggle-results")
+                            .size(r(26.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(r(5.0))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hsla(t.bg_tertiary)))
+                            .child(icon(
+                                if visible {
+                                    AppIcon::RiArrowDownSLine
+                                } else {
+                                    AppIcon::RiArrowUpSLine
+                                },
+                                16.0,
+                                hsla(t.text_secondary),
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_results(cx))),
+                    ),
+            );
+
+        let body: AnyElement = if !visible {
+            div().into_any_element()
+        } else if view == View::Messages {
+            let mut list = v_flex()
+                .id("messages")
+                .size_full()
+                .px(r(14.0))
+                .py(r(10.0))
+                .gap(r(6.0))
+                .overflow_y_scroll()
+                .text_size(r(12.8));
+            for message in model::messages(&output) {
+                list = list.child(match message.severity {
+                    Severity::Muted => div()
+                        .text_color(hsla(t.text_muted))
+                        .child(message.text)
+                        .into_any_element(),
+                    Severity::Ok => h_flex()
+                        .items_start()
+                        .gap(r(8.0))
+                        .text_color(hsla(t.text_primary))
+                        .child(icon(AppIcon::RiCheckboxCircleLine, 16.0, hsla(t.success)))
+                        .child(message.text)
+                        .into_any_element(),
+                    Severity::Error => h_flex()
+                        .items_start()
+                        .gap(r(8.0))
+                        .px(r(10.0))
+                        .py(r(8.0))
+                        .rounded(r(4.0))
+                        .border_l_2()
+                        .border_color(hsla(t.error))
+                        .bg(hsla(t.error.with_alpha(0.08)))
+                        .text_color(hsla(t.text_primary))
+                        .child(icon(AppIcon::RiErrorWarningLine, 16.0, hsla(t.error)))
+                        .child(div().flex_1().min_w_0().child(message.text))
+                        .into_any_element(),
+                });
+            }
+            list.into_any_element()
+        } else if let Some(set) = &current {
+            if set.columns.is_empty() {
+                empty_state(
+                    &t,
+                    AppIcon::RiCheckboxCircleLine,
+                    "Statement executed. It returned no rows.",
+                    None,
+                )
+            } else {
+                self.grid.clone().into_any_element()
+            }
+        } else if output.loading {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(crate::ui::spinner::spinner(
+                    22.0,
+                    None,
+                    hsla(t.accent_primary),
+                ))
+                .into_any_element()
+        } else {
+            empty_state(
+                &t,
+                AppIcon::RiTableLine,
+                "Run a query to see its results here.",
+                Some(format!(
+                    "{} Enter runs the statement at the cursor",
+                    if cfg!(target_os = "macos") {
+                        "⌘"
+                    } else {
+                        "Ctrl"
+                    }
+                )),
+            )
+        };
+
+        v_flex()
+            .relative()
+            .flex_none()
+            .h(r(if visible {
+                self.results_height
+            } else {
+                COLLAPSED_HEIGHT
+            }))
+            .when(visible, |el| el.min_h(r(MIN_HEIGHT)))
+            .bg(hsla(t.bg_primary))
+            .border_t_1()
+            .border_color(hsla(t.border_color))
+            .when(visible, |el| {
+                el.child(
+                    div()
+                        .id("results-resize")
+                        .absolute()
+                        .top(px(-3.0))
+                        .left_0()
+                        .right_0()
+                        .h(px(6.0))
+                        .cursor(CursorStyle::ResizeUpDown)
+                        .hover(move |s| s.bg(hsla(t.accent_primary.with_alpha(0.35))))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                this.resizing = Some(f32::from(event.position.y));
+                            }),
+                        ),
+                )
+            })
+            .child(header)
+            .child(div().flex_1().min_h_0().overflow_hidden().child(body))
+    }
+}
+
+fn empty_state(
+    t: &crate::theme::Tokens,
+    glyph: AppIcon,
+    text: &str,
+    hint: Option<String>,
+) -> AnyElement {
+    v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap(r(6.0))
+        .text_color(hsla(t.text_secondary))
+        .child(icon(glyph, 22.0, hsla(t.text_secondary)))
+        .child(text.to_string())
+        .when_some(hint, |el, h| {
+            el.child(div().text_color(hsla(t.text_muted)).child(h))
+        })
+        .into_any_element()
+}

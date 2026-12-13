@@ -6,6 +6,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::navbar::{Navbar, NavbarEvent};
+use super::query::relaxed_dialog::{RelaxedDialog, RelaxedEvent};
+use super::query::save_dialog::{SaveDialog, SaveDialogEvent};
+use super::query::{QueryView, QueryViewEvent};
 use super::session::WorkspaceSession;
 use super::sidebar::{Sidebar, SidebarEvent};
 use super::table_view::{TableView, TableViewEvent};
@@ -31,6 +34,9 @@ pub struct WorkspaceWindow {
     /// Saved queries to reopen once the sidebar has loaded them.
     pending_queries: Vec<i64>,
     preferences: Option<Entity<super::preferences::Preferences>>,
+    query_views: std::collections::HashMap<String, Entity<QueryView>>,
+    save_dialog: Option<(String, Entity<SaveDialog>)>,
+    relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
 }
 
 impl WorkspaceWindow {
@@ -80,6 +86,9 @@ impl WorkspaceWindow {
             remembered: Vec::new(),
             pending_queries: Vec::new(),
             preferences: None,
+            query_views: std::collections::HashMap::new(),
+            save_dialog: None,
+            relaxed_dialog: None,
         };
         this.load_saved_connections(window, cx);
         this.restore_tabs(cx);
@@ -119,6 +128,258 @@ impl WorkspaceWindow {
             self.tabs.activate(&first);
         }
         self.sync_current_table(cx);
+    }
+
+    /// The query view of a tab, created on first use. Saved queries start with their stored text.
+    fn ensure_query_view(
+        &mut self,
+        id: &str,
+        saved_query_id: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<QueryView> {
+        if let Some(view) = self.query_views.get(id) {
+            return view.clone();
+        }
+        let text = saved_query_id
+            .and_then(|qid| {
+                self.sidebar
+                    .read(cx)
+                    .queries()
+                    .iter()
+                    .find(|q| q.id == qid)
+                    .map(|q| q.query.clone())
+            })
+            .unwrap_or_default();
+        let session = self.session.clone();
+        let view = cx.new(|cx| QueryView::new(session, text, saved_query_id, window, cx));
+        let tab_id = id.to_string();
+        cx.subscribe_in(
+            &view,
+            window,
+            move |this, view, event: &QueryViewEvent, window, cx| {
+                this.on_query_event(&tab_id, view, event, window, cx)
+            },
+        )
+        .detach();
+        view.update(cx, |v, cx| v.focus_editor(window, cx));
+        self.query_views.insert(id.to_string(), view.clone());
+        view
+    }
+
+    fn on_query_event(
+        &mut self,
+        tab_id: &str,
+        view: &Entity<QueryView>,
+        event: &QueryViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            QueryViewEvent::Logged { .. } => {}
+            QueryViewEvent::Save { text } => {
+                if text.trim().is_empty() {
+                    return;
+                }
+                match view.read(cx).saved_query_id() {
+                    Some(id) => self.update_saved_query(tab_id, id, text.clone(), window, cx),
+                    None => {
+                        let dialog = cx.new(|cx| SaveDialog::new("", window, cx));
+                        let tab = tab_id.to_string();
+                        let text = text.clone();
+                        cx.subscribe_in(
+                            &dialog,
+                            window,
+                            move |this, _, event: &SaveDialogEvent, window, cx| {
+                                this.save_dialog = None;
+                                if let SaveDialogEvent::Saved(name) = event {
+                                    this.save_new_query(
+                                        &tab,
+                                        name.clone(),
+                                        text.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                cx.notify();
+                            },
+                        )
+                        .detach();
+                        self.save_dialog = Some((tab_id.to_string(), dialog));
+                    }
+                }
+            }
+            QueryViewEvent::RelaxLimits => {
+                let dialog = cx.new(|_| RelaxedDialog::default());
+                let tab = tab_id.to_string();
+                cx.subscribe_in(
+                    &dialog,
+                    window,
+                    move |this, _, event: &RelaxedEvent, window, cx| {
+                        this.relaxed_dialog = None;
+                        if let RelaxedEvent::Confirmed = event {
+                            if let Some(view) = this.query_views.get(&tab).cloned() {
+                                view.update(cx, |v, cx| v.run_relaxed(window, cx));
+                            }
+                        }
+                        cx.notify();
+                    },
+                )
+                .detach();
+                self.relaxed_dialog = Some((tab_id.to_string(), dialog));
+            }
+            QueryViewEvent::ExportSql { .. } | QueryViewEvent::Export(..) => {
+                crate::toasts::show(
+                    window,
+                    cx,
+                    ToastSpec::info(
+                        "Not available yet",
+                        "Export to file arrives with the export feature.",
+                    ),
+                );
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_new_query(
+        &mut self,
+        tab_id: &str,
+        name: String,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let connection = self.session.read(cx).connection().clone();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let (n, t) = (name.clone(), text);
+        let task = backend.call(move |s| async move {
+            dbplus_core::ops::saved::save_query(
+                &s,
+                n,
+                t,
+                connection.id,
+                connection.database_name.clone().filter(|d| !d.is_empty()),
+            )
+            .await
+        });
+        let tab = tab_id.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(id) => {
+                    this.tabs.set_saved(&tab, id, &name);
+                    if let Some(view) = this.query_views.get(&tab) {
+                        view.update(cx, |v, cx| v.set_saved_query_id(Some(id), cx));
+                    }
+                    this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+                    cx.notify();
+                }
+                Err(error) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::error("Could not save query", error),
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn update_saved_query(
+        &mut self,
+        tab_id: &str,
+        id: i64,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self
+            .tabs
+            .get(tab_id)
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let task = backend.call(move |s| async move {
+            dbplus_core::ops::saved::update_query(&s, id, name, text).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => this.sidebar.update(cx, |s, cx| s.refresh(true, cx)),
+                Err(error) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::error("Could not update query", error),
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens a saved query's tab and runs it straight away (sidebar ▶ / context menu).
+    fn run_saved_query(
+        &mut self,
+        query: &dbplus_core::models::SavedQuery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (id, _) = self.tabs.open_saved_query(query.id, &query.name);
+        let view = self.ensure_query_view(&id, Some(query.id), window, cx);
+        view.update(cx, |v, cx| v.run_all(window, cx));
+    }
+
+    fn delete_saved_query(
+        &mut self,
+        query: dbplus_core::models::SavedQuery,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ask = crate::dialogs::confirm(
+            window,
+            cx,
+            crate::dialogs::DialogOptions::new(
+                "Delete saved query?",
+                format!("\"{}\" will be permanently deleted.", query.name),
+            )
+            .confirm_label("Delete")
+            .danger(),
+        );
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            if !ask.await {
+                return;
+            }
+            let id = query.id;
+            let result = backend
+                .call(move |s| async move { dbplus_core::ops::saved::delete_query(&s, id).await })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    if let Some(tab) = this
+                        .tabs
+                        .all()
+                        .iter()
+                        .find(|t| t.saved_query_id == Some(id))
+                        .map(|t| t.id.clone())
+                    {
+                        this.close_tab(&tab, cx);
+                    }
+                    this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+                }
+                Err(error) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::error("Could not delete query", error),
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     fn open_pending_queries(&mut self, cx: &mut Context<Self>) {
@@ -223,6 +484,7 @@ impl WorkspaceWindow {
     pub(super) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.tabs.close(id);
         self.table_views.remove(id);
+        self.query_views.remove(id);
         self.sync_current_table(cx);
         cx.notify();
     }
@@ -333,6 +595,22 @@ impl WorkspaceWindow {
             SidebarEvent::OpenQuery(query) => {
                 self.tabs.open_saved_query(query.id, &query.name);
             }
+            SidebarEvent::RunQuery(query) => {
+                let query = query.clone();
+                self.run_saved_query(&query, window, cx);
+            }
+            SidebarEvent::DeleteQuery(id) => {
+                let query = self
+                    .sidebar
+                    .read(cx)
+                    .queries()
+                    .iter()
+                    .find(|q| q.id == *id)
+                    .cloned();
+                if let Some(query) = query {
+                    self.delete_saved_query(query, window, cx);
+                }
+            }
             SidebarEvent::Refreshed => {
                 self.open_pending_queries(cx);
                 self.navbar.update(cx, |n, cx| n.set_refreshing(false, cx));
@@ -442,7 +720,15 @@ impl Render for WorkspaceWindow {
         } else {
             session.error().map(str::to_string).unwrap_or_default()
         };
+        let query_view = match &active_tab {
+            Some(tab) if tab.kind == super::tabs::TabKind::Query => {
+                Some(self.ensure_query_view(&tab.id, tab.saved_query_id, window, cx))
+            }
+            _ => None,
+        };
         let content: AnyElement = if let Some(view) = table_view {
+            div().flex_1().min_h_0().child(view).into_any_element()
+        } else if let Some(view) = query_view {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(tab) = &active_tab {
             div()
@@ -514,6 +800,29 @@ impl Render for WorkspaceWindow {
                     ),
             )
             .children(self.preferences.clone())
+            .children(
+                self.save_dialog
+                    .as_ref()
+                    .map(|(_, d)| modal_backdrop(d.clone())),
+            )
+            .children(
+                self.relaxed_dialog
+                    .as_ref()
+                    .map(|(_, d)| modal_backdrop(d.clone())),
+            )
             .child(self.close_confirm.clone())
     }
+}
+
+/// A dimmed full-window layer centring `child` (the saved-query and relaxed-limits modals).
+fn modal_backdrop(child: impl IntoElement) -> impl IntoElement {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui_kit::black().opacity(0.5))
+        .occlude()
+        .child(child)
 }

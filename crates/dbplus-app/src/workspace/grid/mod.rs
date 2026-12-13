@@ -2,3 +2,4 @@
 
 pub mod data_text;
 pub mod model;
+pub mod view;

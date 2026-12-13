@@ -211,6 +211,14 @@ impl Tabs {
         }
     }
 
+    /// Marks a query tab as the saved query `query_id` (after Save) and names it.
+    pub fn set_saved(&mut self, id: &str, query_id: i64, name: &str) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            tab.saved_query_id = Some(query_id);
+            tab.title = name.to_string();
+        }
+    }
+
     pub fn rename(&mut self, id: &str, title: &str) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
             tab.title = title.to_string();

@@ -5,6 +5,7 @@ pub mod model;
 pub mod navbar;
 pub mod navbar_model;
 pub mod preferences;
+pub mod query;
 mod session;
 pub mod sidebar;
 mod tab_bar;

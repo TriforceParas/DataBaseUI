@@ -121,9 +121,9 @@ async fn a_table_view_pages_sorts_selects_and_copies(cx: &mut TestAppContext) {
         .unwrap();
     let v = view.clone();
     wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.is_loading())).await;
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.columns(), ["id", "name", "email"]);
-        assert_eq!(v.rows().len(), 200);
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.columns(cx), ["id", "name", "email"]);
+        assert_eq!(v.rows(cx).len(), 200);
         assert_eq!(v.total(), 450);
         assert_eq!(v.page(), 1);
         assert!(v.error().is_none());
@@ -132,43 +132,48 @@ async fn a_table_view_pages_sorts_selects_and_copies(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.go_to_page(3, cx));
     let v = view.clone();
     wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.is_loading())).await;
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.rows().len(), 50);
-        assert_eq!(v.rows()[0][1], "user401");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.rows(cx).len(), 50);
+        assert_eq!(v.rows(cx)[0][1], "user401");
     });
 
     view.update(cx, |v, cx| v.sort_by("name", cx));
     view.update(cx, |v, cx| v.sort_by("name", cx));
     let v = view.clone();
     wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.is_loading())).await;
-    view.read_with(cx, |v, _| {
+    view.read_with(cx, |v, cx| {
         assert_eq!(v.sort_state(), Some(("name", false)));
-        assert_eq!(v.rows()[0][1], "user050", "page 3 of the descending order");
+        assert_eq!(
+            v.rows(cx)[0][1],
+            "user050",
+            "page 3 of the descending order"
+        );
     });
 
     view.update(cx, |v, cx| v.set_page_size(500, cx));
     let v = view.clone();
     wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.is_loading())).await;
-    view.read_with(cx, |v, _| assert_eq!(v.rows().len(), 450));
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx).len(), 450));
 
+    let grid = view.read_with(cx, |v, _| v.grid().clone());
     let _ = window.update(cx, |_, window, cx| {
-        view.update(cx, |v, cx| {
-            v.press_cell(
+        grid.update(cx, |g, cx| {
+            g.press_cell(
                 dbplus_app::workspace::grid::model::Cell { row: 0, col: 1 },
                 false,
                 window,
                 cx,
             );
-            v.enter_cell(
+            g.enter_cell(
                 dbplus_app::workspace::grid::model::Cell { row: 1, col: 1 },
                 cx,
             );
-            v.toggle_row(2, cx);
+            g.toggle_row(2, cx);
         });
     });
-    view.read_with(cx, |v, _| {
-        assert_eq!(v.selection_text(), "user450\nuser449");
-        assert_eq!(v.checked_rows(), [2]);
+    grid.read_with(cx, |g, _| {
+        assert_eq!(g.selection_text(), "user450\nuser449");
+        assert_eq!(g.checked_rows(), [2]);
     });
     let _ = std::fs::remove_dir_all(dir);
 }

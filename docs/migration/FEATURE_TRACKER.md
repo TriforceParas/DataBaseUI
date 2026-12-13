@@ -228,39 +228,39 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID   | Feature                                                                                             | Notes                         | Status      |
 | ---- | --------------------------------------------------------------------------------------------------- | ----------------------------- | ----------- |
-| Q-01 | SQL syntax highlighting                                                                             | tree-sitter SQL               | Not started |
-| Q-02 | Run statement at cursor or selection (Ctrl/Cmd+Enter); highlight the statement that runs            | Uses splitter (C-10)          | Not started |
-| Q-03 | Run all statements (Ctrl/Cmd+Shift+Enter)                                                           |                               | Not started |
-| Q-04 | Save query (Ctrl/Cmd+S) → Save Query modal (name, Enter/Escape); update if already saved            | `SaveQueryModal.tsx`          | Not started |
-| Q-05 | Format SQL (Shift+Alt+F), dialect-aware                                                             | Open question in plan §8      | Not started |
+| Q-01 | SQL syntax highlighting                                                                             | tree-sitter SQL               | In progress |
+| Q-02 | Run statement at cursor or selection (Ctrl/Cmd+Enter); highlight the statement that runs            | Uses splitter (C-10)          | In progress |
+| Q-03 | Run all statements (Ctrl/Cmd+Shift+Enter)                                                           |                               | In progress |
+| Q-04 | Save query (Ctrl/Cmd+S) → Save Query modal (name, Enter/Escape); update if already saved            | `SaveQueryModal.tsx`          | In progress |
+| Q-05 | Format SQL (Shift+Alt+F), dialect-aware                                                             | Open question in plan §8      | In progress |
 | Q-06 | Export query as `.sql` file                                                                         |                               | Not started |
 | Q-07 | Autocomplete: keywords, dialect functions, tables, columns of referenced tables (lazy column fetch) | C-16                          | Not started |
-| Q-08 | Budget indicator; "Relax limits once…" modal (15 min / 100k rows / 100 MiB, acknowledge checkbox)   | `RelaxedLimitsModal.tsx`      | Not started |
-| Q-09 | Context label (connection + database the query runs against)                                        |                               | Not started |
-| Q-10 | Status bar: line, column, selected chars, shortcut hints                                            |                               | Not started |
-| Q-11 | Running state (spinner on Run button)                                                               |                               | Not started |
-| Q-12 | Destructive/production write typed confirmation (backend-issued phrase) then re-run                 | `useTableData.handleRunQuery` | Not started |
+| Q-08 | Budget indicator; "Relax limits once…" modal (15 min / 100k rows / 100 MiB, acknowledge checkbox)   | `RelaxedLimitsModal.tsx`      | In progress |
+| Q-09 | Context label (connection + database the query runs against)                                        |                               | In progress |
+| Q-10 | Status bar: line, column, selected chars, shortcut hints                                            |                               | In progress |
+| Q-11 | Running state (spinner on Run button)                                                               |                               | In progress |
+| Q-12 | Destructive/production write typed confirmation (backend-issued phrase) then re-run                 | `useTableData.handleRunQuery` | In progress |
 | Q-13 | Monaco-level editor features: see section 5d (ED-01 … ED-21)                                        | All required                  | Not started |
-| Q-14 | Editor text preserved per tab; saved-query tabs track `savedQueryId`                                |                               | Not started |
+| Q-14 | Editor text preserved per tab; saved-query tabs track `savedQueryId`                                |                               | In progress |
 
 ### 5b. Results (`layout/QueryResults.tsx`, `useResultsPane.ts`, `views/QueryView.tsx`)
 
 | ID   | Feature                                                                        | Status      |
 | ---- | ------------------------------------------------------------------------------ | ----------- |
-| R-01 | Resizable results pane (drag splitter), show/hide toggle                       | Not started |
-| R-02 | Results / Messages tabs; error dot on Messages                                 | Not started |
-| R-03 | Result grid with row selection                                                 | Not started |
-| R-04 | Copy / Export selected or all as CSV/JSON (with count)                         | Not started |
-| R-05 | States: not run yet, running, "returned no rows", rows affected, error message | Not started |
-| R-06 | Multiple statements: results of the last statement, messages for all           | Not started |
+| R-01 | Resizable results pane (drag splitter), show/hide toggle                       | In progress |
+| R-02 | Results / Messages tabs; error dot on Messages                                 | In progress |
+| R-03 | Result grid with row selection                                                 | In progress |
+| R-04 | Copy / Export selected or all as CSV/JSON (with count)                         | In progress |
+| R-05 | States: not run yet, running, "returned no rows", rows affected, error message | In progress |
+| R-06 | Multiple statements: results of the last statement, messages for all           | In progress |
 
 ### 5c. Saved queries (`useSavedItems.ts`, `usePersistenceActions.ts`)
 
 | ID    | Feature                                                 | Status      |
 | ----- | ------------------------------------------------------- | ----------- |
-| SQ-01 | List per connection + database                          | Not started |
-| SQ-02 | Save new, update existing, delete                       | Not started |
-| SQ-03 | Open in tab; run immediately (sidebar ▶ / context menu) | Not started |
+| SQ-01 | List per connection + database                          | In progress |
+| SQ-02 | Save new, update existing, delete                       | In progress |
+| SQ-03 | Open in tab; run immediately (sidebar ▶ / context menu) | In progress |
 | SQ-04 | Toasts for saved / failed                               | Not started |
 | SQ-05 | Search filter in sidebar                                | Not started |
 | SQ-06 | Logged as app events                                    | Not started |
@@ -288,8 +288,8 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | Not started |
 | ED-18 | Themed 10 px scrollbars                                                                                    | Not started |
 | ED-19 | Format document via sqlformat (Shift+Alt+F)                                                                | Not started |
-| ED-20 | Keybindings Ctrl/Cmd+Enter, +Shift+Enter, +S                                                               | Not started |
-| ED-21 | Auto-focus on open                                                                                         | Not started |
+| ED-20 | Keybindings Ctrl/Cmd+Enter, +Shift+Enter, +S                                                               | In progress |
+| ED-21 | Auto-focus on open                                                                                         | In progress |
 
 ## 6. Editing workflow
 

@@ -1,0 +1,278 @@
+//! The query tab against a throw-away SQLite file: running statements, results and errors.
+
+use dbplus_app::services::Services;
+use dbplus_app::startup::boot;
+use dbplus_app::theme::{gpui_theme, resolve};
+use dbplus_app::workspace::query::model::View;
+use dbplus_app::workspace::query::QueryView;
+use dbplus_app::workspace::WorkspaceSession;
+use gpui::{AppContext as _, Entity, TestAppContext};
+
+fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::path::PathBuf) {
+    sqlx::any::install_default_drivers();
+    cx.executor().allow_parking();
+    let dir = std::env::temp_dir().join(format!("dbplus-ws-test-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("sample.sqlite");
+    seed(&file);
+    let booted = boot(&dir.join("store")).expect("boot");
+    let state = booted.backend.state().clone();
+    let path = file.to_string_lossy().to_string();
+    let id = booted.backend.block_on(async move {
+        dbplus_core::ops::connection::save_connection(
+            &state,
+            "Sample".into(),
+            "sqlite".into(),
+            path,
+            0,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "key".into(),
+            "development".into(),
+            false,
+            10,
+            30,
+            1000,
+            10_485_760,
+            300,
+            10,
+            None,
+        )
+        .await
+        .expect("seed")
+    });
+    let connection = booted
+        .backend
+        .block_on({
+            let state = booted.backend.state().clone();
+            async move { dbplus_core::ops::connection::connection_by_id(&state, id).await }
+        })
+        .expect("load");
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(Services::new(booted));
+        gpui_theme::apply(resolve("midnight-blue"), cx);
+    });
+    let session = cx.new(|_| WorkspaceSession::new(connection, "k".into()));
+    (session, dir)
+}
+
+async fn wait_until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("timed out");
+}
+
+fn seed(file: &std::path::Path) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        use sqlx::Executor as _;
+        let url = format!("sqlite://{}?mode=rwc", file.display());
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect(&url)
+            .await
+            .unwrap();
+        pool.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
+            .await
+            .unwrap();
+        for i in 1..=450 {
+            sqlx::query("INSERT INTO users (id, name, email) VALUES (?, ?, ?)")
+                .bind(i)
+                .bind(format!("user{i:03}"))
+                .bind(format!("u{i}@x.test"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+    });
+}
+
+async fn open(
+    cx: &mut TestAppContext,
+    tag: &str,
+) -> (
+    gpui::WindowHandle<gpui::Empty>,
+    Entity<QueryView>,
+    std::path::PathBuf,
+) {
+    let (session, dir) = setup(cx, tag);
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let view = window
+        .update(cx, |_, window, cx| {
+            cx.new(|cx| QueryView::new(session, String::new(), None, window, cx))
+        })
+        .unwrap();
+    (window, view, dir)
+}
+
+async fn finish(cx: &mut TestAppContext, view: &Entity<QueryView>) {
+    let v = view.clone();
+    wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.output().loading)).await;
+}
+
+#[gpui::test]
+async fn running_all_statements_shows_the_last_result_and_every_message(cx: &mut TestAppContext) {
+    let (window, view, dir) = open(cx, "run").await;
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_text(
+                "select 1 as a; select id, name from users where id <= 3 order by id".into(),
+                window,
+                cx,
+            );
+            v.run_all(window, cx);
+        })
+    });
+    assert!(view.read_with(cx, |v, _| v.output().loading));
+    finish(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        let out = v.output();
+        assert!(out.error.is_none());
+        assert_eq!(out.sets.len(), 2);
+        assert_eq!(out.sets[1].rows.len(), 3);
+        assert_eq!(v.current_view(), View::Set(1));
+        assert!(out.duration_ms.is_some());
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn a_failing_statement_shows_the_error_in_messages(cx: &mut TestAppContext) {
+    let (window, view, dir) = open(cx, "error").await;
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_text("select * from missing_table".into(), window, cx);
+            v.run_all(window, cx);
+        })
+    });
+    finish(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        assert!(v
+            .output()
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("missing_table")));
+        assert_eq!(v.current_view(), View::Messages);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn run_current_runs_only_the_statement_at_the_caret(cx: &mut TestAppContext) {
+    let (window, view, dir) = open(cx, "current").await;
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_text("select 1 as first;\nselect 2 as second".into(), window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            let end = v.text(cx).len();
+            v.set_selection(end..end, cx);
+            assert_eq!((v.cursor().line, v.cursor().column), (2, 19));
+            v.run_current(window, cx)
+        })
+    });
+    finish(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        let out = v.output();
+        assert_eq!(out.sets.len(), 1, "{:?}", out.error);
+        assert_eq!(out.sets[0].columns, ["second"]);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn a_selection_runs_instead_of_the_statement_at_the_caret(cx: &mut TestAppContext) {
+    let (window, view, dir) = open(cx, "selection").await;
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_text("select 1 as first;\nselect 2 as second".into(), window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let _ = window.update(cx, |_, window, cx| {
+        view.update(cx, |v, cx| {
+            v.set_selection(0..8, cx);
+            assert_eq!(v.cursor().selected, 8);
+            v.run_current(window, cx)
+        })
+    });
+    finish(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.output().sets[0].columns, ["1"]);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn keyboard_shortcuts_run_the_statement_and_all_statements(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "keys");
+    cx.update(dbplus_app::app::bind_global_keys);
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        QueryView::new(
+            session,
+            "select 1 as first;\nselect 2 as second".into(),
+            None,
+            window,
+            cx,
+        )
+    });
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+    cx.update(|_, cx| view.update(cx, |v, cx| v.set_selection(0..0, cx)));
+    cx.simulate_keystrokes("ctrl-enter");
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| {
+            !v.output().loading && !v.output().sets.is_empty()
+        }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.output().sets.len(), 1);
+        assert_eq!(v.output().sets[0].columns, ["first"]);
+    });
+    cx.simulate_keystrokes("ctrl-shift-enter");
+    for _ in 0..3000 {
+        cx.run_until_parked();
+        if view.read_with(cx, |v, _| !v.output().loading && v.output().sets.len() == 2) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    view.read_with(cx, |v, _| assert_eq!(v.output().sets.len(), 2));
+    let _ = std::fs::remove_dir_all(dir);
+}

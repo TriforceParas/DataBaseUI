@@ -46,6 +46,8 @@ pub struct Navbar {
     show_changelog: bool,
     show_edit_pane: bool,
     total_changes: usize,
+    /// When the pending-changes sweep started turning (its phase).
+    sweep_start: Instant,
     change_log_enabled: bool,
     refreshing: bool,
     spin: RefreshSpin,
@@ -112,6 +114,7 @@ impl Navbar {
             show_changelog: false,
             show_edit_pane: false,
             total_changes: 0,
+            sweep_start: Instant::now(),
             change_log_enabled: true,
             refreshing: false,
             spin: RefreshSpin::default(),
@@ -460,9 +463,15 @@ impl Render for Navbar {
 
         let changes = (self.change_log_enabled).then(|| {
             let pending = self.total_changes > 0;
+            if pending {
+                // The amber sweep turns for as long as changes are pending.
+                window.request_animation_frame();
+            }
+            let rotation = model::sweep_rotation(now.saturating_duration_since(self.sweep_start));
             h_flex()
                 .id("changes")
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .relative()
                 .h(r(28.0))
                 .flex_none()
                 .items_center()
@@ -474,8 +483,13 @@ impl Render for Navbar {
                 .border_1()
                 .border_color(hsla(t.border_color))
                 .cursor_pointer()
-                .when(self.show_changelog, |el| el.bg(hsla(t.bg_tertiary)))
-                .hover(|s| s.bg(hsla(t.bg_tertiary)))
+                // Pending: the inner mask keeps the secondary background, whatever the state.
+                .when(pending, |el| el.bg(hsla(t.bg_secondary)))
+                .when(!pending && self.show_changelog, |el| {
+                    el.bg(hsla(t.bg_tertiary))
+                })
+                .when(!pending, |el| el.hover(|s| s.bg(hsla(t.bg_tertiary))))
+                .when(pending, |el| el.child(changes_sweep(rotation)))
                 .child(
                     div()
                         .text_size(r(13.6))
@@ -563,4 +577,41 @@ impl Render for Navbar {
             cx,
         )
     }
+}
+
+/// The rotating amber gradient just inside the Changes button's border (`.changesBtnPending`):
+/// a 1 px ring whose opacity follows the turning conic gradient.
+fn changes_sweep(rotation: f32) -> impl IntoElement {
+    let amber = hsla(crate::theme::Color::parse("#f59e0b").expect("colour"));
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let unit = f32::from(window.rem_size()) / 16.0;
+            let (w, h) = (
+                f32::from(bounds.size.width) - 1.0,
+                f32::from(bounds.size.height) - 1.0,
+            );
+            if w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            for (x, y) in model::rounded_outline(w, h, 6.0 * unit - 1.0, 1.0) {
+                let alpha = model::sweep_alpha(x - cx, y - cy, rotation);
+                if alpha <= 0.01 {
+                    continue;
+                }
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                        size(px(1.0), px(1.0)),
+                    ),
+                    amber.opacity(alpha),
+                ));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }

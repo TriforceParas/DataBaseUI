@@ -263,7 +263,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | SQ-03 | Open in tab; run immediately (sidebar ▶ / context menu) | In progress |
 | SQ-04 | Toasts for saved / failed                               | Not started |
 | SQ-05 | Search filter in sidebar                                | Not started |
-| SQ-06 | Logged as app events                                    | Not started |
+| SQ-06 | Logged as app events                                    | In progress |
 
 ### 5d. Editor parity (`UI_PARITY_SPEC.md` §6)
 
@@ -283,7 +283,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-12 | Folding                                                                                                    | In progress |
 | ED-13 | Find / replace widget                                                                                      | In progress |
 | ED-14 | Command palette (F1)                                                                                       | Not started |
-| ED-15 | Editor context menu with Run / Run All                                                                     | Not started |
+| ED-15 | Editor context menu with Run / Run All                                                                     | In progress |
 | ED-16 | Multi-cursor, column selection, undo/redo, standard keybindings                                            | Not started |
 | ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | Not started |
 | ED-18 | Themed 10 px scrollbars                                                                                    | In progress |

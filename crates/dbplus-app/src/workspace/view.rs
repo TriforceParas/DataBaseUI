@@ -178,7 +178,14 @@ impl WorkspaceWindow {
         cx: &mut Context<Self>,
     ) {
         match event {
-            QueryViewEvent::Logged { .. } => {}
+            QueryViewEvent::Logged {
+                query,
+                ok,
+                error,
+                rows,
+            } => {
+                self.record_run(query, *ok, false, error.as_deref(), *rows, cx);
+            }
             QueryViewEvent::Save { text } => {
                 if text.trim().is_empty() {
                     return;
@@ -244,6 +251,31 @@ impl WorkspaceWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Stores a redacted activity event for a run (no SQL, names, values or error text).
+    fn record_run(
+        &self,
+        query: &str,
+        ok: bool,
+        has_table: bool,
+        error: Option<&str>,
+        rows: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let event =
+            dbplus_core::ops::logging::event_for_run(query, ok, has_table, error, Some(rows));
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        backend.spawn_detached({
+            let backend = backend.clone();
+            async move {
+                let _ = backend
+                    .call(move |s| async move {
+                        dbplus_core::ops::logging::record_app_event(&s, event).await
+                    })
+                    .await;
+            }
+        });
     }
 
     fn tab_title(&self, tab_id: &str, fallback: &str) -> String {
@@ -577,7 +609,14 @@ impl WorkspaceWindow {
             &view,
             window,
             |this, view, event: &TableViewEvent, window, cx| match event {
-                TableViewEvent::Logged { .. } => {}
+                TableViewEvent::Logged {
+                    query,
+                    ok,
+                    error,
+                    rows,
+                } => {
+                    this.record_run(query, *ok, true, error.as_deref(), *rows, cx);
+                }
                 TableViewEvent::InsertRow
                 | TableViewEvent::DeleteRows(_)
                 | TableViewEvent::OpenFilter => {

@@ -135,6 +135,81 @@ pub async fn record_event_internal(
     .map_err(|_| "Failed to read stored application event".to_string())
 }
 
+/// Error class stored for a failure; the raw message never reaches the log (`classifyError`).
+pub fn classify_error(raw: Option<&str>) -> &'static str {
+    let value = raw.unwrap_or("").to_lowercase();
+    if value.is_empty() {
+        "none"
+    } else if value.contains("cancel") {
+        "cancelled"
+    } else if value.contains("timeout") || value.contains("timed out") {
+        "timeout"
+    } else if value.contains("constraint")
+        || value.contains("foreign key")
+        || value.contains("unique")
+    {
+        "constraint"
+    } else if value.contains("permission")
+        || value.contains("denied")
+        || value.contains("read-only")
+    {
+        "authorization"
+    } else if value.contains("connect") || value.contains("session") || value.contains("network") {
+        "connection"
+    } else {
+        "unknown"
+    }
+}
+
+/// Event and component for a statement, from its first keyword only (`classifyOperation`).
+pub fn classify_operation(statement: &str, has_table: bool) -> (&'static str, &'static str) {
+    let keyword = statement
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_uppercase();
+    let grid_or_editor = if has_table {
+        "data_grid"
+    } else {
+        "query_editor"
+    };
+    match keyword.as_str() {
+        "SELECT" | "SHOW" | "PRAGMA" | "EXPLAIN" | "DESCRIBE" => ("data.read", grid_or_editor),
+        "CREATE" | "ALTER" | "DROP" | "TRUNCATE" | "RENAME" => ("schema.change", "schema_editor"),
+        "INSERT" | "UPDATE" | "DELETE" | "SET" | "BATCH" => ("data.change", grid_or_editor),
+        _ => ("query.execute", "query_editor"),
+    }
+}
+
+/// The redacted event for one run: no SQL, identifiers, values or error text.
+pub fn event_for_run(
+    statement: &str,
+    ok: bool,
+    has_table: bool,
+    error: Option<&str>,
+    rows: Option<usize>,
+) -> StructuredEventInput {
+    let (event, component) = classify_operation(statement, has_table);
+    let code = classify_error(error);
+    StructuredEventInput {
+        correlation_id: Uuid::new_v4().to_string(),
+        level: if ok { "info" } else { "error" }.into(),
+        event: event.into(),
+        component: component.into(),
+        outcome: if ok {
+            "success"
+        } else if code == "cancelled" {
+            "cancelled"
+        } else {
+            "error"
+        }
+        .into(),
+        duration_ms: None,
+        rows_affected: rows.map(|r| r as i64),
+        error_code: Some(code.into()),
+    }
+}
+
 pub async fn record_app_event(
     state: &AppState,
     event: StructuredEventInput,
@@ -170,7 +245,9 @@ pub async fn clear_app_events(state: &AppState) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::StructuredEventInput;
+    use super::{
+        classify_error, classify_operation, event_for_run, validate_event, StructuredEventInput,
+    };
 
     #[test]
     fn rejects_sql_and_secret_shaped_unknown_fields() {
@@ -191,5 +268,48 @@ mod tests {
         }"#;
         let event = serde_json::from_str::<StructuredEventInput>(payload).unwrap();
         assert_eq!(event.event, "query.execute");
+    }
+
+    #[test]
+    fn runs_are_classified_without_keeping_sql_or_error_text() {
+        let event = event_for_run("  select * from secrets", true, false, None, Some(3));
+        assert_eq!(
+            (event.event.as_str(), event.component.as_str()),
+            ("data.read", "query_editor")
+        );
+        assert_eq!(event.rows_affected, Some(3));
+        validate_event(&event).expect("within the allowlist");
+
+        let failed = event_for_run(
+            "DROP TABLE x",
+            false,
+            false,
+            Some("Query failed: permission denied for table x"),
+            None,
+        );
+        assert_eq!(failed.event, "schema.change");
+        assert_eq!(failed.outcome, "error");
+        assert_eq!(failed.error_code.as_deref(), Some("authorization"));
+        validate_event(&failed).expect("within the allowlist");
+
+        let cancelled = event_for_run(
+            "update t set a=1",
+            false,
+            true,
+            Some("cancelled by user"),
+            None,
+        );
+        assert_eq!(
+            (cancelled.component.as_str(), cancelled.outcome.as_str()),
+            ("data_grid", "cancelled")
+        );
+        assert_eq!(
+            classify_error(Some("Query timed out after 30 seconds")),
+            "timeout"
+        );
+        assert_eq!(
+            classify_operation("vacuum", false),
+            ("query.execute", "query_editor")
+        );
     }
 }

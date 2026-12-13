@@ -27,7 +27,7 @@ const COLLAPSED_HEIGHT: f32 = 34.0;
 const MIN_HEIGHT: f32 = 120.0;
 const RELAX_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
 
-actions!(query_editor, [RunAll, SaveQuery, FormatSql]);
+actions!(query_editor, [RunStatement, RunAll, SaveQuery, FormatSql]);
 
 const CONTEXT: &str = "QueryEditor";
 
@@ -825,6 +825,9 @@ impl Render for QueryView {
         v_flex()
             .id("query-view")
             .key_context(CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &RunStatement, window, cx| this.run_current(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_all(window, cx)))
             .on_action(cx.listener(|this, _: &SaveQuery, _, cx| this.request_save(cx)))
             .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format_sql(window, cx)))

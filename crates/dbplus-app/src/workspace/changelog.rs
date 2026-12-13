@@ -146,7 +146,7 @@ fn kind_color(kind: Kind) -> (Color, Color) {
                 a: 51,
             },
         ),
-        Kind::Insert => (
+        Kind::Insert | Kind::AddColumn => (
             Color {
                 r: 34,
                 g: 197,
@@ -160,7 +160,7 @@ fn kind_color(kind: Kind) -> (Color, Color) {
                 a: 51,
             },
         ),
-        Kind::Delete => (
+        Kind::Delete | Kind::DropColumn => (
             Color {
                 r: 255,
                 g: 77,
@@ -425,6 +425,7 @@ impl Changelog {
         let key = (group.tab_id.clone(), item.index);
         let selected = self.selected.contains(&key);
         let (tab, index, row) = (group.tab_id.clone(), item.index, item.row);
+        let schema = item.kind.is_schema();
         let (tab_toggle, tab_revert) = (tab.clone(), tab.clone());
         let line = |sign: &'static str, color: Color, text: String| {
             h_flex()
@@ -450,6 +451,17 @@ impl Changelog {
         let detail = match item.kind {
             Kind::Insert => v_flex().child(line("+", green, "New Row".into())),
             Kind::Delete => v_flex().child(line("-", red, "Deleted Row".into())),
+            Kind::AddColumn | Kind::DropColumn => v_flex().child(
+                div()
+                    .italic()
+                    .text_size(r(12.0))
+                    .text_color(hsla(t.text_secondary))
+                    .child(if item.kind == Kind::AddColumn {
+                        "New Column"
+                    } else {
+                        "Drop Column"
+                    }),
+            ),
             Kind::Update => v_flex()
                 .child(
                     div()
@@ -527,20 +539,31 @@ impl Changelog {
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(group.table.clone()),
                             )
-                            .child(
-                                div()
-                                    .ml(r(8.0))
-                                    .opacity(0.7)
-                                    .child(format!("Row {}", item.row + 1)),
-                            )
-                            .when_some(item.column.clone(), |el, column| {
+                            .when(!item.kind.is_schema(), |el| {
                                 el.child(
                                     div()
                                         .ml(r(8.0))
                                         .opacity(0.7)
-                                        .italic()
-                                        .child(format!("({column})")),
+                                        .child(format!("Row {}", item.row + 1)),
                                 )
+                                .when_some(
+                                    item.column.clone(),
+                                    |el, column| {
+                                        el.child(
+                                            div()
+                                                .ml(r(8.0))
+                                                .opacity(0.7)
+                                                .italic()
+                                                .child(format!("({column})")),
+                                        )
+                                    },
+                                )
+                            })
+                            .when(item.kind.is_schema(), |el| {
+                                el.child(div().ml(r(8.0)).opacity(0.7).child(format!(
+                                    "Column: {}",
+                                    item.column.clone().unwrap_or_default()
+                                )))
                             }),
                     )
                     .child(
@@ -564,7 +587,9 @@ impl Changelog {
             )
             .child(div().text_size(r(13.6)).child(detail))
             .on_click(cx.listener(move |_, _, _, cx| {
-                cx.emit(ChangelogEvent::Navigate(tab.clone(), row));
+                if !schema {
+                    cx.emit(ChangelogEvent::Navigate(tab.clone(), row));
+                }
             }))
             .into_any_element()
     }

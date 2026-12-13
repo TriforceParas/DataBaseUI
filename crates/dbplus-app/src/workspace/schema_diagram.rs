@@ -388,7 +388,7 @@ fn parse_color(css: &str) -> Hsla {
 
 type Tokens = crate::theme::Tokens;
 
-fn tint(rgb: u32, alpha: f32) -> Hsla {
+pub(crate) fn tint(rgb: u32, alpha: f32) -> Hsla {
     Hsla::from(gpui_kit::rgb(rgb)).opacity(alpha)
 }
 

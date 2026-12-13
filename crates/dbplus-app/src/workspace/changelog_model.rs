@@ -9,14 +9,24 @@ pub enum Kind {
     Update,
     Insert,
     Delete,
+    /// A column added in the table designer (edit mode).
+    AddColumn,
+    /// A column dropped in the table designer (edit mode).
+    DropColumn,
 }
 
 impl Kind {
+    pub fn is_schema(self) -> bool {
+        matches!(self, Kind::AddColumn | Kind::DropColumn)
+    }
+
     pub fn badge(self) -> &'static str {
         match self {
             Kind::Update => "U",
             Kind::Insert => "I",
             Kind::Delete => "D",
+            Kind::AddColumn => "+C",
+            Kind::DropColumn => "-C",
         }
     }
 }
@@ -91,6 +101,27 @@ pub fn items(table: &str, set: &ChangeSet, loaded: usize) -> Vec<Item> {
                 new: None,
                 sql: "DELETE...".into(),
             },
+        })
+        .collect()
+}
+
+/// Rows of a designer tab's pending `ALTER TABLE`s.
+pub fn schema_items(changes: &[dbplus_core::features::table_creator::SchemaChange]) -> Vec<Item> {
+    use dbplus_core::features::table_creator::SchemaChangeKind;
+    changes
+        .iter()
+        .enumerate()
+        .map(|(index, change)| Item {
+            index,
+            kind: match change.kind {
+                SchemaChangeKind::AddColumn => Kind::AddColumn,
+                SchemaChangeKind::DropColumn => Kind::DropColumn,
+            },
+            row: 0,
+            column: Some(change.column.clone()),
+            old: None,
+            new: None,
+            sql: change.sql.clone(),
         })
         .collect()
 }

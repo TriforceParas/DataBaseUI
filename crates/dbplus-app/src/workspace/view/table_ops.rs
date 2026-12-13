@@ -174,15 +174,84 @@ impl WorkspaceWindow {
                 cx,
             )
         });
-        let tab = tab_id.to_string();
-        cx.subscribe_in(&creator, window, move |this, _, event, _, cx| {
-            let crate::workspace::table_creator::CreatorEvent::Created(_) = event;
-            this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
-            this.close_tab(&tab, cx);
-        })
-        .detach();
+        self.watch_creator(tab_id, &creator, window, cx);
         self.creators.insert(tab_id.to_string(), creator.clone());
         creator
+    }
+
+    pub fn creator_tabs(&self) -> Vec<String> {
+        self.creators.keys().cloned().collect()
+    }
+
+    fn watch_creator(
+        &mut self,
+        tab_id: &str,
+        creator: &Entity<crate::workspace::table_creator::TableCreator>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::workspace::table_creator::CreatorEvent;
+        let tab = tab_id.to_string();
+        cx.subscribe_in(creator, window, move |this, _, event, _, cx| match event {
+            CreatorEvent::Created(_) => {
+                this.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+                this.close_tab(&tab, cx);
+            }
+            CreatorEvent::SchemaChanged => {
+                this.sync_changes(cx);
+                if this
+                    .creators
+                    .get(&tab)
+                    .is_some_and(|c| !c.read(cx).pending().is_empty())
+                {
+                    this.set_changelog_open(true, cx);
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// "Edit schema": loads the table's columns into a new designer tab.
+    pub fn edit_schema(&mut self, table: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, db, engine) = {
+            let c = self.session.read(cx).connection();
+            (c.id, c.database_name.clone(), c.db_type.clone())
+        };
+        let name = table.to_string();
+        let backend = cx.global::<crate::services::Services>().backend.clone();
+        let (cdb, cname) = (db.clone(), name.clone());
+        let task = backend.call(move |s| async move {
+            let c = dbplus_core::ops::connection::get_connection_string(&s, id, cdb).await?;
+            dbplus_core::ops::db_ops::get_table_schema(&s, c, cname).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(schema) => {
+                    let database = crate::workspace::sidebar::model::current_database(
+                        this.session.read(cx).connection(),
+                    );
+                    let tab = this.tabs.add_table_editor(&name, db.clone());
+                    let creator = cx.new(|cx| {
+                        crate::workspace::table_creator::TableCreator::new_edit(
+                            &engine, id, database, &name, &schema, window, cx,
+                        )
+                    });
+                    this.watch_creator(&tab, &creator, window, cx);
+                    this.creators.insert(tab, creator);
+                    cx.notify();
+                }
+                Err(error) => {
+                    let alert = dialogs::alert(
+                        window,
+                        cx,
+                        DialogOptions::new("Could not load table schema", error).danger(),
+                    );
+                    cx.spawn(async move |_, _| alert.await).detach();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Opens the database manager (the sidebar menu only offers it where the engine allows).

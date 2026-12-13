@@ -360,7 +360,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | TC-06 | Add / delete / recover column                                                                        | In progress |
 | TC-07 | Foreign keys: column, ref table, ref column (lazy loaded), ON DELETE / ON UPDATE                     | In progress |
 | TC-08 | Create table (`create_table`)                                                                        | In progress |
-| TC-09 | Edit existing table: prefill from schema, add/drop columns via ALTER (core, C-08)                    | Not started |
+| TC-09 | Edit existing table: prefill from schema, add/drop columns via ALTER (core, C-08)                    | In progress |
 | TC-10 | Creator state persists while switching tabs                                                          | In progress |
 | TC-11 | Gated by `schemaWrite` capability                                                                    | Not started |
 

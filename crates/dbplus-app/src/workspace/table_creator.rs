@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use dbplus_core::features::defaults::{default_value_options, CUSTOM_DEFAULT_VALUE};
 use dbplus_core::features::table_creator::{
-    blank_column, column_types, edit_column, foreign_key_inputs, initial_state, schema_columns,
-    takes_length, ColumnEdit, CreatorState, ForeignKeyDef,
+    blank_column, column_from_schema, column_types, edit_column, foreign_key_inputs, initial_state,
+    schema_changes, schema_columns, takes_length, ColumnDef, ColumnEdit, CreatorState,
+    ForeignKeyDef, SchemaChange,
 };
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -18,10 +19,13 @@ use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
+use crate::workspace::schema_diagram::tint;
 
 pub enum CreatorEvent {
     /// The table was created.
     Created(String),
+    /// Edit mode: the pending `ALTER TABLE`s changed (the changelog should be shown).
+    SchemaChanged,
 }
 
 impl EventEmitter<CreatorEvent> for TableCreator {}
@@ -62,6 +66,10 @@ pub struct TableCreator {
     ref_columns: HashMap<String, Vec<String>>,
     columns: Vec<ColumnWidgets>,
     keys: Vec<ForeignKeyWidgets>,
+    /// Edit mode: the columns as loaded, the ones marked for dropping, and the pending ALTERs.
+    original: Option<Vec<ColumnDef>>,
+    deleted: std::collections::HashSet<String>,
+    pending: Vec<SchemaChange>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,10 +101,126 @@ impl TableCreator {
             ref_columns: HashMap::new(),
             columns: Vec::new(),
             keys: Vec::new(),
+            original: None,
+            deleted: Default::default(),
+            pending: Vec::new(),
             _subscriptions: vec![subscription],
         };
         creator.fetch_tables(cx);
         creator
+    }
+
+    /// The designer for an existing table ("Edit: name"), prefilled from its schema.
+    pub fn new_edit(
+        engine: &str,
+        connection_id: i64,
+        database: Option<String>,
+        table: &str,
+        schema: &[dbplus_core::models::ColumnSchema],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut creator = Self::new(engine, connection_id, database, window, cx);
+        let columns: Vec<ColumnDef> = schema.iter().map(column_from_schema).collect();
+        creator.state.table_name = table.to_string();
+        creator.state.columns = columns.clone();
+        creator.original = Some(columns);
+        let name = table.to_string();
+        creator
+            .name
+            .update(cx, |s, cx| s.set_value(name, window, cx));
+        creator
+    }
+
+    pub fn is_edit(&self) -> bool {
+        self.original.is_some()
+    }
+
+    pub fn table(&self) -> &str {
+        &self.state.table_name
+    }
+
+    pub fn pending(&self) -> &[SchemaChange] {
+        &self.pending
+    }
+
+    pub fn is_deleted(&self, name: &str) -> bool {
+        self.deleted.contains(name)
+    }
+
+    /// Edit mode: turns the edits into pending `ALTER TABLE`s (shown in the changelog).
+    pub fn save_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(original) = &self.original else {
+            return;
+        };
+        let changes = schema_changes(
+            &self.engine,
+            &self.state.table_name,
+            original,
+            &self.state.columns,
+            &self.deleted,
+        );
+        self.error = changes
+            .is_empty()
+            .then(|| "No changes detected".to_string());
+        self.pending = changes;
+        cx.emit(CreatorEvent::SchemaChanged);
+        cx.notify();
+    }
+
+    pub fn discard_pending(&mut self, cx: &mut Context<Self>) {
+        self.pending.clear();
+        cx.emit(CreatorEvent::SchemaChanged);
+        cx.notify();
+    }
+
+    pub fn revert_pending(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.pending.len() {
+            self.pending.remove(index);
+            cx.emit(CreatorEvent::SchemaChanged);
+            cx.notify();
+        }
+    }
+
+    /// After the changelog ran some of the ALTERs: forget them and reload the table's columns so
+    /// the designer shows the new baseline.
+    pub fn schema_applied(&mut self, indices: &[usize], cx: &mut Context<Self>) {
+        let mut sorted = indices.to_vec();
+        sorted.sort_unstable_by(|a, b| b.cmp(a));
+        for i in sorted {
+            if i < self.pending.len() {
+                self.pending.remove(i);
+            }
+        }
+        cx.emit(CreatorEvent::SchemaChanged);
+        let (id, database, table) = (
+            self.connection_id,
+            self.database.clone(),
+            self.state.table_name.clone(),
+        );
+        let backend = cx.global::<Services>().backend.clone();
+        let task = backend.call(move |s| async move {
+            let c = dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            dbplus_core::ops::db_ops::get_table_schema(&s, c, table).await
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(schema) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    let columns: Vec<ColumnDef> = schema.iter().map(column_from_schema).collect();
+                    this.state.columns = columns.clone();
+                    this.original = Some(columns);
+                    this.deleted.clear();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn recover_column(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.deleted.remove(name);
+        cx.notify();
     }
 
     pub fn state(&self) -> &CreatorState {
@@ -128,10 +252,20 @@ impl TableCreator {
     }
 
     pub fn remove_column(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.state.columns.len() {
+        let Some(column) = self.state.columns.get(index) else {
+            return;
+        };
+        // An existing column is only marked for dropping; a new one is just removed.
+        if self
+            .original
+            .as_ref()
+            .is_some_and(|o| o.iter().any(|c| c.name == column.name))
+        {
+            self.deleted.insert(column.name.clone());
+        } else {
             self.state.columns.remove(index);
-            cx.notify();
         }
+        cx.notify();
     }
 
     pub fn add_foreign_key(&mut self, cx: &mut Context<Self>) {
@@ -207,6 +341,10 @@ impl TableCreator {
 
     /// Creates the table from the designer (`handleCreate`, create mode).
     pub fn create(&mut self, cx: &mut Context<Self>) {
+        if self.is_edit() {
+            self.save_changes(cx);
+            return;
+        }
         if self.busy {
             return;
         }
@@ -613,13 +751,34 @@ impl TableCreator {
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.edit(index, make(!on), cx)))
         };
+        let is_new = self
+            .original
+            .as_ref()
+            .is_some_and(|o| !o.iter().any(|c| c.name == column.name));
+        let is_deleted = self.is_edit() && self.deleted.contains(&column.name);
+        let strip = if is_deleted {
+            Some(gpui_kit::rgb(0xef4444))
+        } else if is_new {
+            Some(gpui_kit::rgb(0x22c55e))
+        } else {
+            None
+        };
         h_flex()
             .gap(r(12.0))
-            .px(r(16.0))
+            .pr(r(16.0))
+            .pl(r(13.0))
             .py(r(8.0))
             .items_center()
             .border_b_1()
             .border_color(hsla(t.border_color))
+            .when(is_deleted, |el| el.bg(tint(0xef4444, 0.15)).opacity(0.7))
+            .when(is_new, |el| el.bg(tint(0x22c55e, 0.15)))
+            .child(
+                div()
+                    .w(r(3.0))
+                    .h(r(24.0))
+                    .bg(strip.map_or(gpui_kit::transparent_black(), Hsla::from)),
+            )
             .child(
                 div()
                     .w(r(40.0))
@@ -662,7 +821,21 @@ impl TableCreator {
                         cx,
                     )),
             )
-            .child(
+            .child(if is_deleted {
+                let name = column.name.clone();
+                div()
+                    .id(SharedString::from(format!("recover-col-{index}")))
+                    .w(r(50.0))
+                    .flex()
+                    .justify_center()
+                    .cursor_pointer()
+                    .child(icon(
+                        AppIcon::RiRefreshLine,
+                        16.0,
+                        Hsla::from(gpui_kit::rgb(0x22c55e)),
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| this.recover_column(&name, cx)))
+            } else {
                 div()
                     .id(SharedString::from(format!("rm-col-{index}")))
                     .w(r(50.0))
@@ -670,8 +843,8 @@ impl TableCreator {
                     .justify_center()
                     .cursor_pointer()
                     .child(icon(AppIcon::RiDeleteBinLine, 16.0, hsla(t.text_secondary)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.remove_column(index, cx))),
-            )
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_column(index, cx)))
+            })
             .into_any_element()
     }
 
@@ -732,8 +905,20 @@ impl Render for TableCreator {
             .font_weight(FontWeight::MEDIUM)
             .when(self.busy, |el| el.opacity(0.6))
             .cursor_pointer()
-            .child(icon(AppIcon::RiAddLine, 14.0, gpui_kit::white()))
-            .child("Create Table")
+            .child(icon(
+                if self.is_edit() {
+                    AppIcon::RiSaveLine
+                } else {
+                    AppIcon::RiAddLine
+                },
+                14.0,
+                gpui_kit::white(),
+            ))
+            .child(if self.is_edit() {
+                "Save Changes"
+            } else {
+                "Create Table"
+            })
             .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
         let mut name_block = v_flex().mb(r(32.0)).child(heading(&t, "Table Name")).child(
             h_flex()
@@ -756,6 +941,7 @@ impl Render for TableCreator {
             .px(r(16.0))
             .py(r(8.0))
             .items_center()
+            .child(div().w(r(3.0)))
             .child(header_cell(&t, "#").w(r(40.0)))
             .child(header_cell(&t, "Name").flex_1())
             .child(header_cell(&t, "Type").flex_1())

@@ -93,6 +93,20 @@ impl Tabs {
         id
     }
 
+    /// "Edit schema": a designer tab for an existing table.
+    pub fn add_table_editor(&mut self, table: &str, database: Option<String>) -> String {
+        let id = unique("edit-table");
+        self.push(Tab {
+            id: id.clone(),
+            kind: TabKind::CreateTable,
+            title: format!("Edit: {table}"),
+            preview: false,
+            saved_query_id: None,
+            database,
+        });
+        id
+    }
+
     /// Opens a saved query, reusing its tab when already open.
     pub fn open_saved_query(&mut self, query_id: i64, name: &str) -> (String, bool) {
         if let Some(existing) = self

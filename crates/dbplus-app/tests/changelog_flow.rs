@@ -540,3 +540,52 @@ async fn the_schema_diagram_lays_out_every_table_and_responds_to_focus_and_zoom(
     diagram.read_with(cx, |d, _| assert_eq!(d.focused(), None));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn editing_a_schema_queues_alters_that_the_changelog_applies(cx: &mut TestAppContext) {
+    use dbplus_core::features::table_creator::ColumnEdit;
+    let (session, dir) = setup(cx, "editschema");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update_in(cx, |w, window, cx| w.edit_schema("users", window, cx));
+    let w = workspace.clone();
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, _| !w.creator_tabs().is_empty())
+    })
+    .await;
+    let tab = workspace.read_with(cx, |w, _| w.creator_tabs().remove(0));
+    let creator = workspace.read_with(cx, |w, _| w.creator(&tab).cloned().unwrap());
+    creator.update(cx, |c, cx| {
+        assert!(c.is_edit());
+        c.add_column(cx);
+        let last = c.state().columns.len() - 1;
+        c.edit(last, ColumnEdit::Name("nickname".into()), cx);
+        c.save_changes(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 1);
+    let changelog = workspace.read_with(cx, |w, _| w.changelog().clone());
+    assert_eq!(changelog.read_with(cx, |c, _| c.total()), 1);
+    // Applying runs the ALTER behind the risky-statement confirmation (a typed phrase), which
+    // needs the dialog host; the undo path is checked here instead.
+    changelog.update(cx, |_, cx| {
+        cx.emit(dbplus_app::workspace::changelog::ChangelogEvent::Revert(
+            tab.clone(),
+            0,
+        ))
+    });
+    cx.run_until_parked();
+    assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 0);
+    creator.update(cx, |c, cx| {
+        c.remove_column(c.state().columns.len() - 1, cx);
+        c.save_changes(cx);
+        assert_eq!(c.error(), Some("No changes detected"));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

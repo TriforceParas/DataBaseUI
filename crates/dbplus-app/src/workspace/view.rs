@@ -808,17 +808,11 @@ impl WorkspaceWindow {
                 let table = table.clone();
                 self.confirm_table_op(&table, true, window, cx);
             }
-            SidebarEvent::EditSchema(_)
+            SidebarEvent::EditSchema(table)
                 if self.allow_write(super::model::Write::Schema, window, cx) =>
             {
-                crate::toasts::show(
-                    window,
-                    cx,
-                    ToastSpec::info(
-                        "Not available yet",
-                        "Schema changes arrive with the schema workflow.",
-                    ),
-                );
+                let table = table.clone();
+                self.edit_schema(&table, window, cx);
             }
             _ => {}
         }

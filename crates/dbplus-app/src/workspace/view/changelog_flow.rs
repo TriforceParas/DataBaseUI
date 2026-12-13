@@ -6,7 +6,9 @@ use dbplus_core::ops::crud::BatchChange;
 use super::*;
 use crate::dialogs::{self, DialogOptions};
 use crate::workspace::changelog::{Changelog, ChangelogEvent};
-use crate::workspace::changelog_model::{confirm_message, describe, discard_message, items, Group};
+use crate::workspace::changelog_model::{
+    confirm_message, describe, discard_message, items, schema_items, Group,
+};
 use crate::workspace::changes::{is_foreign_key_error, Change};
 use crate::workspace::error_summary::{ErrorRow, ErrorSummary, ErrorSummaryEvent};
 use crate::workspace::model::Write;
@@ -60,7 +62,52 @@ impl WorkspaceWindow {
                 items: items(view.table(), view.changes(), view.loaded_rows().len()),
             });
         }
+        for tab in self.tabs.all() {
+            let Some(creator) = self.creators.get(&tab.id) else {
+                continue;
+            };
+            let creator = creator.read(cx);
+            if creator.pending().is_empty() {
+                continue;
+            }
+            groups.push(Group {
+                tab_id: tab.id.clone(),
+                table: creator.table().to_string(),
+                items: schema_items(creator.pending()),
+            });
+        }
         self.changelog.update(cx, |c, cx| c.set_groups(groups, cx));
+    }
+
+    /// Runs the pending `ALTER TABLE`s of designer tabs (all, or the selection) one by one.
+    /// Returns what failed as (tab, index, description, error).
+    fn schema_jobs(
+        &self,
+        selection: Option<&[(String, Vec<usize>)]>,
+        cx: &App,
+    ) -> Vec<(
+        String,
+        Vec<(usize, dbplus_core::features::table_creator::SchemaChange)>,
+    )> {
+        let mut jobs = Vec::new();
+        for tab in self.tabs.all() {
+            let Some(creator) = self.creators.get(&tab.id) else {
+                continue;
+            };
+            let pending = creator.read(cx).pending().to_vec();
+            let picked: Vec<(usize, _)> = pending
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| match selection {
+                    None => true,
+                    Some(sel) => sel.iter().any(|(t, idx)| *t == tab.id && idx.contains(i)),
+                })
+                .collect();
+            if !picked.is_empty() {
+                jobs.push((tab.id.clone(), picked));
+            }
+        }
+        jobs
     }
 
     pub(super) fn toggle_changelog(&mut self, cx: &mut Context<Self>) {
@@ -170,6 +217,13 @@ impl WorkspaceWindow {
             }
             ChangelogEvent::DiscardSelected(selection) => {
                 for (tab, indices) in selection {
+                    if let Some(creator) = self.creators.get(tab).cloned() {
+                        creator.update(cx, |c, cx| {
+                            for i in indices.iter().rev() {
+                                c.revert_pending(*i, cx);
+                            }
+                        });
+                    }
                     if let Some(view) = self.table_views.get(tab).cloned() {
                         view.update(cx, |v, cx| {
                             v.remove_changes(indices, cx);
@@ -179,6 +233,9 @@ impl WorkspaceWindow {
                 }
             }
             ChangelogEvent::Revert(tab, index) => {
+                if let Some(creator) = self.creators.get(tab).cloned() {
+                    creator.update(cx, |c, cx| c.revert_pending(*index, cx));
+                }
                 if let Some(view) = self.table_views.get(tab).cloned() {
                     view.update(cx, |v, cx| v.revert_change(*index, cx));
                 }
@@ -212,6 +269,11 @@ impl WorkspaceWindow {
     }
 
     fn discard_all(&mut self, cx: &mut Context<Self>) {
+        for creator in self.creators.values().cloned().collect::<Vec<_>>() {
+            if !creator.read(cx).pending().is_empty() {
+                creator.update(cx, |c, cx| c.discard_pending(cx));
+            }
+        }
         for view in self.table_views.values().cloned().collect::<Vec<_>>() {
             if !view.read(cx).changes().is_empty() {
                 view.update(cx, |v, cx| {
@@ -236,11 +298,78 @@ impl WorkspaceWindow {
         };
         let everything = selection.is_none();
         let jobs = self.jobs(selection.as_deref(), cx);
-        if jobs.is_empty() || self.change_op.is_some() {
+        let schema = self.schema_jobs(selection.as_deref(), cx);
+        if (jobs.is_empty() && schema.is_empty()) || self.change_op.is_some() {
             return;
         }
         let backend = cx.global::<crate::services::Services>().backend.clone();
         cx.spawn_in(window, async move |this, cx| {
+            // Designer changes run first, statement by statement, each on its own.
+            let mut schema_failures: Vec<(String, String)> = Vec::new();
+            for (tab, picked) in schema {
+                let mut done = Vec::new();
+                for (index, change) in picked {
+                    let run = |confirmation: Option<String>| {
+                        let (sid, sql) = (session_id.clone(), change.sql.clone());
+                        backend.call(move |s| async move {
+                            dbplus_core::ops::db_ops::execute_query(&s, sid, sql, None, confirmation)
+                                .await
+                        })
+                    };
+                    let mut result = run(None).await;
+                    if let Err(error) = &result {
+                        if let Some((phrase, reason)) =
+                            crate::workspace::query::model::parse_safety_confirmation(error)
+                        {
+                            let ask = this.update_in(cx, |_, window, cx| {
+                                dialogs::typed_confirm(
+                                    window,
+                                    cx,
+                                    DialogOptions::new("Confirm risky query", reason)
+                                        .confirm_label("Run query")
+                                        .danger(),
+                                    phrase.clone(),
+                                )
+                            });
+                            let confirmed = match ask {
+                                Ok(ask) => ask.await,
+                                Err(_) => return,
+                            };
+                            result = if confirmed {
+                                run(Some(phrase)).await
+                            } else {
+                                Err("Risky query cancelled because the confirmation phrase did not match.".to_string())
+                            };
+                        }
+                    }
+                    let statement = change.sql.clone();
+                    match result {
+                        Ok(_) => {
+                            done.push(index);
+                            let _ = this.update(cx, |this, cx| {
+                                this.record_run(&statement, true, true, None, 1, cx)
+                            });
+                        }
+                        Err(error) => {
+                            let what = match change.kind {
+                                dbplus_core::features::table_creator::SchemaChangeKind::AddColumn => {
+                                    format!("Add column \"{}\" to \"{}\"", change.column, change.table)
+                                }
+                                _ => format!("Drop column \"{}\" from \"{}\"", change.column, change.table),
+                            };
+                            let _ = this.update(cx, |this, cx| {
+                                this.record_run(&statement, false, true, Some(&error), 0, cx)
+                            });
+                            schema_failures.push((what, error));
+                        }
+                    }
+                }
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(creator) = this.creators.get(&tab).cloned() {
+                        creator.update(cx, |c, cx| c.schema_applied(&done, cx));
+                    }
+                });
+            }
             for job in &jobs {
                 let id = uuid::Uuid::new_v4().to_string();
                 let _ = this.update(cx, |this, cx| this.set_change_op(Some(id.clone()), cx));
@@ -306,7 +435,7 @@ impl WorkspaceWindow {
                 }
             }
             let _ = this.update_in(cx, |this, window, cx| {
-                this.finish_confirm(applied, failed, everything, window, cx)
+                this.finish_confirm(applied, failed, schema_failures, everything, window, cx)
             });
         })
         .detach();
@@ -316,6 +445,7 @@ impl WorkspaceWindow {
         &mut self,
         applied: Vec<(String, Vec<usize>, usize)>,
         failed: Vec<Failed>,
+        schema_failures: Vec<(String, String)>,
         everything: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -328,17 +458,23 @@ impl WorkspaceWindow {
                 });
             }
         }
-        if failed.is_empty() {
+        if failed.is_empty() && schema_failures.is_empty() {
             if everything {
                 self.set_changelog_open(false, cx);
             }
             return;
         }
-        self.show_errors(failed, window, cx);
+        self.show_errors(failed, schema_failures, window, cx);
     }
 
-    fn show_errors(&mut self, failed: Vec<Failed>, window: &mut Window, cx: &mut Context<Self>) {
-        let rows: Vec<ErrorRow> = failed
+    fn show_errors(
+        &mut self,
+        failed: Vec<Failed>,
+        schema_failures: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut rows: Vec<ErrorRow> = failed
             .iter()
             .map(|f| ErrorRow {
                 description: describe(&f.change, &f.table),
@@ -346,6 +482,16 @@ impl WorkspaceWindow {
                 foreign_key: is_foreign_key_error(&f.error),
             })
             .collect();
+        // Schema failures follow the row failures; they cannot be retried without integrity checks.
+        rows.extend(
+            schema_failures
+                .into_iter()
+                .map(|(description, error)| ErrorRow {
+                    description,
+                    error,
+                    foreign_key: false,
+                }),
+        );
         let mysql = self.session.read(cx).connection().db_type == "mysql";
         let summary = cx.new(|_| ErrorSummary::new(rows, mysql));
         cx.subscribe_in(
@@ -427,7 +573,7 @@ impl WorkspaceWindow {
                         }
                     }
                     if !still_failing.is_empty() {
-                        this.show_errors(still_failing, window, cx);
+                        this.show_errors(still_failing, Vec::new(), window, cx);
                     }
                 }
             });

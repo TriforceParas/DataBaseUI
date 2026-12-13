@@ -16,10 +16,17 @@ impl WorkspaceWindow {
 
     /// Pending changes across every open table tab.
     pub fn pending_total(&self, cx: &App) -> usize {
-        self.table_views
+        let rows: usize = self
+            .table_views
             .values()
             .map(|v| v.read(cx).changes().len())
-            .sum()
+            .sum();
+        let schema: usize = self
+            .creators
+            .values()
+            .map(|c| c.read(cx).pending().len())
+            .sum();
+        rows + schema
     }
 
     /// Pushes the pending count and the change-log switch to the navbar.

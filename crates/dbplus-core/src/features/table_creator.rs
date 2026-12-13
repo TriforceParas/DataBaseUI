@@ -303,6 +303,141 @@ pub fn foreign_key_inputs(keys: &[ForeignKeyDef]) -> Vec<ForeignKeyInput> {
         .collect()
 }
 
+/// Whether editing an existing table adds or drops a column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaChangeKind {
+    AddColumn,
+    DropColumn,
+}
+
+/// A pending `ALTER TABLE` from the designer in edit mode.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchemaChange {
+    pub kind: SchemaChangeKind,
+    pub table: String,
+    pub column: String,
+    pub sql: String,
+}
+
+fn quote(engine: &str) -> char {
+    if engine == "mysql" {
+        '`'
+    } else {
+        '"'
+    }
+}
+
+fn default_literal(value: &str) -> String {
+    let numeric = value.trim().parse::<f64>().is_ok();
+    let keyword = [
+        "CURRENT_DATE",
+        "CURRENT_TIME",
+        "CURRENT_TIMESTAMP",
+        "NULL",
+        "TRUE",
+        "FALSE",
+        "gen_random_uuid()",
+    ]
+    .contains(&value);
+    if numeric || keyword {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "''"))
+    }
+}
+
+/// One column definition as the table designer writes it (`buildColumnDef`).
+pub fn column_sql(engine: &str, column: &ColumnDef) -> String {
+    let q = quote(engine);
+    let mut sql = format!("{q}{}{q} {}", column.name, type_with_length(column));
+    if column.is_primary_key {
+        sql.push_str(" PRIMARY KEY");
+        if column.default_value == "AUTO_INCREMENT" {
+            if engine == "mysql" {
+                sql.push_str(" AUTO_INCREMENT");
+            } else if engine == "sqlite" && column.type_name == "INTEGER" {
+                sql.push_str(" AUTOINCREMENT");
+            }
+        }
+    }
+    if !column.is_nullable && !column.is_primary_key {
+        sql.push_str(" NOT NULL");
+    }
+    if column.is_unique && !column.is_primary_key {
+        sql.push_str(" UNIQUE");
+    }
+    if !column.default_value.trim().is_empty() && column.default_value != "AUTO_INCREMENT" {
+        sql.push_str(&format!(
+            " DEFAULT {}",
+            default_literal(&column.default_value)
+        ));
+    }
+    sql
+}
+
+/// A backend column as designer state (`handleEditTableSchema`): length split from the type.
+pub fn column_from_schema(column: &ColumnSchema) -> ColumnDef {
+    let upper = column.type_name.to_uppercase();
+    let (base, length) = match upper.find('(') {
+        Some(open) => {
+            let inner = upper[open + 1..].split(')').next().unwrap_or("");
+            let digits: String = inner.chars().take_while(char::is_ascii_digit).collect();
+            (upper[..open].trim().to_string(), digits)
+        }
+        None => (upper, String::new()),
+    };
+    ColumnDef {
+        name: column.name.clone(),
+        type_name: base,
+        length,
+        default_value: column.default_value.clone().unwrap_or_default(),
+        is_nullable: column.is_nullable,
+        is_primary_key: column.is_primary_key,
+        is_auto_increment: column.is_auto_increment,
+        is_unique: column.is_unique,
+    }
+}
+
+/// The `ALTER TABLE` statements for an edit: drops of marked original columns first, then adds
+/// of columns that were not there originally.
+pub fn schema_changes(
+    engine: &str,
+    table: &str,
+    original: &[ColumnDef],
+    current: &[ColumnDef],
+    deleted: &std::collections::HashSet<String>,
+) -> Vec<SchemaChange> {
+    let q = quote(engine);
+    let mut out = Vec::new();
+    for column in original.iter().filter(|c| deleted.contains(&c.name)) {
+        out.push(SchemaChange {
+            kind: SchemaChangeKind::DropColumn,
+            table: table.to_string(),
+            column: column.name.clone(),
+            sql: format!(
+                "ALTER TABLE {q}{table}{q} DROP COLUMN {q}{}{q}",
+                column.name
+            ),
+        });
+    }
+    for column in current
+        .iter()
+        .filter(|c| !original.iter().any(|o| o.name == c.name) && !deleted.contains(&c.name))
+    {
+        let definition = column_sql(engine, column)
+            .replace(" PRIMARY KEY", "")
+            .replace(" AUTO_INCREMENT", "")
+            .replace(" AUTOINCREMENT", "");
+        out.push(SchemaChange {
+            kind: SchemaChangeKind::AddColumn,
+            table: table.to_string(),
+            column: column.name.clone(),
+            sql: format!("ALTER TABLE {q}{table}{q} ADD COLUMN {definition}"),
+        });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -408,5 +543,70 @@ mod tests {
             assert!(column_types(e).contains(&initial_id_type(e)) || e == "oracle");
             assert!(column_types(e).contains(&new_column_type(e)));
         }
+    }
+
+    #[test]
+    fn column_sql_follows_the_designer_rules() {
+        let id = initial_state("mysql").columns.remove(0);
+        assert_eq!(
+            column_sql("mysql", &id),
+            "`id` INT PRIMARY KEY AUTO_INCREMENT"
+        );
+        let mut name = blank_column("postgres");
+        name.name = "name".into();
+        name.type_name = "VARCHAR".into();
+        name.length = "40".into();
+        name.is_nullable = false;
+        name.is_unique = true;
+        name.default_value = "o'neil".into();
+        assert_eq!(
+            column_sql("postgres", &name),
+            "\"name\" VARCHAR(40) NOT NULL UNIQUE DEFAULT 'o''neil'"
+        );
+        name.default_value = "CURRENT_TIMESTAMP".into();
+        assert!(column_sql("postgres", &name).ends_with("DEFAULT CURRENT_TIMESTAMP"));
+        name.default_value = "7".into();
+        assert!(column_sql("postgres", &name).ends_with("DEFAULT 7"));
+    }
+
+    #[test]
+    fn backend_columns_become_designer_columns() {
+        let schema = ColumnSchema {
+            name: "email".into(),
+            type_name: "varchar(255)".into(),
+            is_nullable: false,
+            is_primary_key: false,
+            is_auto_increment: false,
+            is_unique: true,
+            default_value: Some("x".into()),
+            foreign_key: None,
+        };
+        let c = column_from_schema(&schema);
+        assert_eq!(
+            (c.type_name.as_str(), c.length.as_str()),
+            ("VARCHAR", "255")
+        );
+        assert_eq!(c.default_value, "x");
+    }
+
+    #[test]
+    fn edits_become_drops_then_adds() {
+        let mut original = vec![blank_column("sqlite"), blank_column("sqlite")];
+        original[0].name = "a".into();
+        original[1].name = "b".into();
+        let mut current = original.clone();
+        let mut added = blank_column("sqlite");
+        added.name = "c".into();
+        added.is_primary_key = true;
+        current.push(added);
+        let deleted: std::collections::HashSet<String> = ["b".to_string()].into();
+        let changes = schema_changes("sqlite", "t", &original, &current, &deleted);
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].kind, SchemaChangeKind::DropColumn);
+        assert_eq!(changes[0].sql, "ALTER TABLE \"t\" DROP COLUMN \"b\"");
+        assert_eq!(changes[1].sql, "ALTER TABLE \"t\" ADD COLUMN \"c\" TEXT");
+        assert!(
+            schema_changes("sqlite", "t", &original, &original, &Default::default()).is_empty()
+        );
     }
 }

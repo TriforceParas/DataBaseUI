@@ -9,8 +9,9 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::changes::{Change, ChangeSet, RowMark};
 use super::grid::data_text::Format;
-use super::grid::view::{DataGrid, GridEvent};
+use super::grid::view::{DataGrid, GridEvent, Marks};
 use super::session::WorkspaceSession;
 use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
@@ -27,7 +28,16 @@ pub enum TableViewEvent {
     /// Toolbar actions that belong to the editing workflow (phase 6) or file export (phase 8).
     InsertRow,
     DeleteRows(Vec<usize>),
+    /// A cell was edited in the grid (`None` = NULL); the workspace queues or applies it.
+    EditCell {
+        row: usize,
+        column: String,
+        value: Option<String>,
+    },
+    RestoreRow(usize),
     OpenFilter,
+    /// The set of pending changes changed (navbar badge, changelog panel).
+    ChangesChanged,
     Export(Format, Vec<usize>),
     /// A query was run for the activity log.
     Logged {
@@ -59,6 +69,10 @@ pub struct TableView {
     copy_menu: Entity<MenuButton>,
     export_menu: Entity<MenuButton>,
     sequence: u64,
+    /// The page as loaded and the edits waiting to be applied on top of it.
+    loaded_columns: Vec<String>,
+    loaded_rows: Vec<Vec<String>>,
+    changes: ChangeSet,
 }
 
 fn text_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
@@ -107,6 +121,13 @@ impl TableView {
             |this: &mut Self, _, event: &GridEvent, cx| match event {
                 GridEvent::Sort(column) => this.sort_by(column, cx),
                 GridEvent::Checked => cx.notify(),
+                GridEvent::Edit { row, column, value } => cx.emit(TableViewEvent::EditCell {
+                    row: *row,
+                    column: column.clone(),
+                    value: value.clone(),
+                }),
+                GridEvent::DeleteRow(row) => cx.emit(TableViewEvent::DeleteRows(vec![*row])),
+                GridEvent::RestoreRow(row) => cx.emit(TableViewEvent::RestoreRow(*row)),
             },
         )
         .detach();
@@ -129,7 +150,11 @@ impl TableView {
             copy_menu,
             export_menu,
             sequence: 0,
+            loaded_columns: Vec::new(),
+            loaded_rows: Vec::new(),
+            changes: ChangeSet::default(),
         };
+        view.grid.update(cx, |g, _| g.set_editable(true));
         view.rebuild_menus(window, cx);
         view.reload(cx);
         view
@@ -267,9 +292,12 @@ impl TableView {
                         let rows = response.data.rows;
                         this.has_columns = !columns.is_empty();
                         this.has_rows = !rows.is_empty();
+                        this.loaded_columns = columns.clone();
+                        this.loaded_rows = rows.clone();
                         this.grid.update(cx, |g, cx| {
                             g.set_data(columns, rows, &primary, &foreign, cx)
                         });
+                        this.refresh_display(cx);
                         cx.emit(TableViewEvent::Logged {
                             query,
                             ok: true,
@@ -291,6 +319,126 @@ impl TableView {
             });
         })
         .detach();
+    }
+
+    // ----- pending changes -----
+
+    pub fn changes(&self) -> &ChangeSet {
+        &self.changes
+    }
+
+    pub fn schema(&self) -> &[ColumnSchema] {
+        &self.schema
+    }
+
+    pub fn loaded_columns(&self) -> &[String] {
+        &self.loaded_columns
+    }
+
+    pub fn loaded_rows(&self) -> &[Vec<String>] {
+        &self.loaded_rows
+    }
+
+    /// Shows the loaded page with the pending edits applied and highlighted.
+    fn refresh_display(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.loaded_rows.len();
+        let mut rows = self.loaded_rows.clone();
+        let mut marks = Marks::default();
+        for change in self.changes.changes() {
+            match change {
+                Change::Update { row, column, .. } => {
+                    if let Some(col) = self.loaded_columns.iter().position(|c| c == column) {
+                        if let Some(value) = self.changes.cell(&self.loaded_rows, *row, col, column)
+                        {
+                            if let Some(cell) = rows.get_mut(*row).and_then(|r| r.get_mut(col)) {
+                                *cell = value.to_string();
+                            }
+                        }
+                        marks.updated.insert((*row, col));
+                    }
+                }
+                Change::Delete { row, .. } => {
+                    marks.rows.insert(*row, RowMark::Deleted);
+                }
+                Change::Insert { values } => {
+                    marks.rows.insert(rows.len(), RowMark::Inserted);
+                    rows.push(values.clone());
+                }
+            }
+        }
+        debug_assert_eq!(rows.len(), self.changes.display_rows(loaded));
+        self.grid.update(cx, |g, cx| g.set_display(rows, marks, cx));
+        cx.notify();
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.refresh_display(cx);
+        cx.emit(TableViewEvent::ChangesChanged);
+    }
+
+    pub fn queue_edit(
+        &mut self,
+        row: usize,
+        column: &str,
+        value: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.changes.edit_cell(
+            row,
+            column,
+            value,
+            &self.loaded_columns,
+            &self.loaded_rows,
+            &self.schema,
+        ) {
+            self.changed(cx);
+        }
+    }
+
+    /// Queues an empty row and returns its index in the grid.
+    pub fn queue_insert(&mut self, cx: &mut Context<Self>) -> usize {
+        let index = self
+            .changes
+            .insert_row(self.loaded_columns.len(), self.loaded_rows.len());
+        self.changed(cx);
+        index
+    }
+
+    pub fn queue_delete(&mut self, rows: &[usize], cx: &mut Context<Self>) {
+        self.changes
+            .delete_rows(rows, &self.loaded_columns, &self.loaded_rows, &self.schema);
+        self.grid.update(cx, |g, cx| g.clear_checked(cx));
+        self.changed(cx);
+    }
+
+    pub fn restore_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.changes.restore_row(row);
+        self.changed(cx);
+    }
+
+    pub fn revert_change(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.changes.revert(index);
+        self.changed(cx);
+    }
+
+    /// Drops the changes at `indices` (confirmed or discarded).
+    pub fn remove_changes(&mut self, indices: &[usize], cx: &mut Context<Self>) {
+        self.changes.remove(indices);
+        self.changed(cx);
+    }
+
+    pub fn discard_changes(&mut self, cx: &mut Context<Self>) {
+        self.changes.clear();
+        self.changed(cx);
+    }
+
+    /// Ticks the row's checkbox (a newly added row starts selected).
+    pub fn check_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.grid.update(cx, |g, cx| g.check_row(row, cx));
+    }
+
+    pub fn flash_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.grid.update(cx, |g, cx| g.flash_row(row, cx));
     }
 
     pub fn go_to_page(&mut self, page: i64, cx: &mut Context<Self>) {

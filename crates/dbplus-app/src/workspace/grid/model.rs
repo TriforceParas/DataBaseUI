@@ -173,6 +173,11 @@ impl RowSelection {
         self.0 = (0..rows).collect();
     }
 
+    /// Forgets rows at or past `count` (the row list got shorter).
+    pub fn retain_below(&mut self, count: usize) {
+        self.0.retain(|r| *r < count);
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }

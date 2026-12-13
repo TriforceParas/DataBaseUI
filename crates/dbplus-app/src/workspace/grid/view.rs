@@ -2,6 +2,10 @@
 //! `GridRow.tsx`, `GridCell.tsx`): sticky header with PK/FK icons and sort arrows, row checkboxes,
 //! cell selection by click, drag and keys, and protected copy.
 
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -9,10 +13,12 @@ use gpui_kit::*;
 use super::data_text::{self, Format};
 use super::model::{self, Cell, CellSelection, Move, RowSelection};
 use crate::dialogs::{self, DialogOptions};
+use crate::menu::{action, show_context_menu, Entry, ItemSpec};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
+use crate::workspace::changes::RowMark;
 
 pub const ROW_HEIGHT: f32 = 31.0;
 pub const CHECK_WIDTH: f32 = 36.0;
@@ -22,6 +28,34 @@ pub enum GridEvent {
     Sort(String),
     /// The set of checked rows changed.
     Checked,
+    /// A cell was edited (`None` = NULL). Only emitted by editable grids.
+    Edit {
+        row: usize,
+        column: String,
+        value: Option<String>,
+    },
+    /// "Delete row" / "Remove new row" from the context menu.
+    DeleteRow(usize),
+    /// "Restore row" from the context menu.
+    RestoreRow(usize),
+}
+
+/// Pending-change highlighting (`GridRow` / `GridCell`): updated cells and inserted or deleted rows.
+#[derive(Clone, Debug, Default)]
+pub struct Marks {
+    pub updated: HashSet<(usize, usize)>,
+    pub rows: HashMap<usize, RowMark>,
+}
+
+/// How long a flashed row fades (`highlightFade`).
+pub const FLASH: Duration = Duration::from_secs(2);
+
+/// The floating cell editor (`CellEditor.tsx`).
+struct CellEditor {
+    row: usize,
+    col: usize,
+    text: Entity<TextareaState>,
+    _subscription: Subscription,
 }
 
 impl EventEmitter<GridEvent> for DataGrid {}
@@ -39,6 +73,10 @@ pub struct DataGrid {
     focus: FocusHandle,
     list: UniformListScrollHandle,
     h_scroll: ScrollHandle,
+    editable: bool,
+    marks: Marks,
+    editor: Option<CellEditor>,
+    flash: Option<(usize, Instant)>,
 }
 
 impl DataGrid {
@@ -56,7 +94,242 @@ impl DataGrid {
             focus: cx.focus_handle(),
             list: UniformListScrollHandle::new(),
             h_scroll: ScrollHandle::new(),
+            editable: false,
+            marks: Marks::default(),
+            editor: None,
+            flash: None,
         }
+    }
+
+    /// Table tabs are editable; query results are not.
+    pub fn set_editable(&mut self, editable: bool) {
+        self.editable = editable;
+    }
+
+    /// Replaces the shown rows (loaded rows with pending edits applied, plus inserted rows) and the
+    /// highlighting, keeping selection and scroll.
+    pub fn set_display(&mut self, rows: Vec<Vec<String>>, marks: Marks, cx: &mut Context<Self>) {
+        self.rows = rows;
+        self.marks = marks;
+        let count = self.rows.len();
+        self.checked.retain_below(count);
+        self.editor = None;
+        cx.notify();
+    }
+
+    /// Briefly highlights a row after it was changed (`flashRow`).
+    pub fn flash_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        self.flash = Some((row, Instant::now()));
+        cx.notify();
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    /// The cell the editor is open on.
+    pub fn editing_cell(&self) -> Option<Cell> {
+        self.editor.as_ref().map(|e| Cell {
+            row: e.row,
+            col: e.col,
+        })
+    }
+
+    /// Text in the open editor.
+    pub fn editor_text(&self, cx: &App) -> Option<String> {
+        self.editor
+            .as_ref()
+            .map(|e| e.text.read(cx).value().to_string())
+    }
+
+    pub fn set_editor_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            let text = text.to_string();
+            editor
+                .text
+                .update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+    }
+
+    /// Opens the editor over a cell (double-click, Enter, "Edit cell").
+    pub fn start_edit(&mut self, cell: Cell, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable {
+            return;
+        }
+        let Some(value) = self
+            .rows
+            .get(cell.row)
+            .and_then(|r| r.get(cell.col))
+            .cloned()
+        else {
+            return;
+        };
+        let text = cx.new(|cx| TextareaState::new(window, cx).submit_on_enter(true));
+        let end = value.len();
+        text.update(cx, |state, cx| {
+            state.set_value(value, window, cx);
+            state.set_selected_range(end..end, cx);
+        });
+        let subscription = cx.subscribe_in(
+            &text,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    this.finish_edit(true, window, cx)
+                }
+                _ => cx.notify(),
+            },
+        );
+        let focus = text.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.cells.press(cell, false);
+        self.editor = Some(CellEditor {
+            row: cell.row,
+            col: cell.col,
+            text,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
+
+    /// Saves or abandons the open editor; always returns focus to the grid.
+    pub fn finish_edit(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.take() else {
+            return;
+        };
+        if save {
+            let value = editor.text.read(cx).value().to_string();
+            if let Some(column) = self.columns.get(editor.col) {
+                cx.emit(GridEvent::Edit {
+                    row: editor.row,
+                    column: column.clone(),
+                    value: if model::is_null(&value) {
+                        None
+                    } else {
+                        Some(value)
+                    },
+                });
+            }
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Ctrl+V: pastes a tab/newline separated block starting at the last selected cell.
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if !self.editable {
+            return;
+        }
+        let Some(start) = self.cells.last() else {
+            return;
+        };
+        for (ri, line) in text.split('\n').enumerate() {
+            let row = start.row + ri;
+            if row >= self.rows.len() {
+                break;
+            }
+            for (ci, value) in line.split('\t').enumerate() {
+                let col = start.col + ci;
+                let Some(column) = self.columns.get(col) else {
+                    break;
+                };
+                cx.emit(GridEvent::Edit {
+                    row,
+                    column: column.clone(),
+                    value: (!value.is_empty()).then(|| value.to_string()),
+                });
+            }
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+            self.paste_text(&text, cx);
+        }
+    }
+
+    fn cell_menu(
+        &mut self,
+        cell: Cell,
+        window: &mut Window,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.cells.contains(cell.row, cell.col) {
+            self.cells.press(cell, false);
+        }
+        let this = cx.entity();
+        let mac = cfg!(target_os = "macos");
+        let mut entries: Vec<Entry<crate::menu::Action>> = Vec::new();
+        entries.push(Entry::Item(
+            ItemSpec::new("Copy", {
+                let this = this.clone();
+                action(move |window, cx| this.update(cx, |g, cx| g.copy_selection(window, cx)))
+            })
+            .icon(AppIcon::RiFileCopyLine)
+            .hint(if mac { "⌘C" } else { "Ctrl+C" }),
+        ));
+        if self.editable {
+            entries.push(Entry::Item(
+                ItemSpec::new("Edit cell", {
+                    let this = this.clone();
+                    action(move |window, cx| {
+                        this.update(cx, |g, cx| g.start_edit(cell, window, cx))
+                    })
+                })
+                .icon(AppIcon::RiPencilLine)
+                .hint("Enter"),
+            ));
+        }
+        let checked = self.checked.contains(cell.row);
+        entries.push(Entry::Item(
+            ItemSpec::new(
+                if checked {
+                    "Deselect row"
+                } else {
+                    "Select row"
+                },
+                {
+                    let this = this.clone();
+                    action(move |_, cx| this.update(cx, |g, cx| g.toggle_row(cell.row, cx)))
+                },
+            )
+            .icon(AppIcon::RiCursorLine),
+        ));
+        if self.editable {
+            let mark = self.marks.rows.get(&cell.row).copied();
+            entries.push(Entry::Separator);
+            if mark == Some(RowMark::Deleted) {
+                entries.push(Entry::Item(
+                    ItemSpec::new("Restore row", {
+                        let this = this.clone();
+                        action(move |_, cx| {
+                            this.update(cx, |_, cx| cx.emit(GridEvent::RestoreRow(cell.row)))
+                        })
+                    })
+                    .icon(AppIcon::RiRefreshLine),
+                ));
+            } else {
+                entries.push(Entry::Item(
+                    ItemSpec::new(
+                        if mark == Some(RowMark::Inserted) {
+                            "Remove new row"
+                        } else {
+                            "Delete row"
+                        },
+                        {
+                            let this = this.clone();
+                            action(move |_, cx| {
+                                this.update(cx, |_, cx| cx.emit(GridEvent::DeleteRow(cell.row)))
+                            })
+                        },
+                    )
+                    .danger()
+                    .icon(AppIcon::RiDeleteBinLine),
+                ));
+            }
+        }
+        show_context_menu(window, cx, position, entries);
     }
 
     /// Replaces the data and clears both selections. `keys` names the primary and foreign key
@@ -114,6 +387,14 @@ impl DataGrid {
 
     pub fn clear_checked(&mut self, cx: &mut Context<Self>) {
         self.checked.clear();
+        cx.emit(GridEvent::Checked);
+        cx.notify();
+    }
+
+    pub fn check_row(&mut self, row: usize, cx: &mut Context<Self>) {
+        if !self.checked.contains(row) {
+            self.checked.toggle(row);
+        }
         cx.emit(GridEvent::Checked);
         cx.notify();
     }
@@ -256,10 +537,22 @@ impl DataGrid {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.is_some() {
+            if event.keystroke.key == "escape" {
+                self.finish_edit(false, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
         let key = event.keystroke.key.as_str();
         let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
         match (key, ctrl) {
             ("c", true) => self.copy_selection(window, cx),
+            ("v", true) => self.paste(cx),
+            ("enter", false) => match self.cells.last() {
+                Some(cell) if self.editable => self.start_edit(cell, window, cx),
+                _ => return,
+            },
             ("escape", _) => {
                 self.cells.clear();
                 cx.notify();
@@ -286,8 +579,15 @@ impl DataGrid {
 }
 
 impl Render for DataGrid {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
+        if let Some((_, started)) = self.flash {
+            if started.elapsed() >= FLASH {
+                self.flash = None;
+            } else {
+                window.request_animation_frame();
+            }
+        }
         self.grid(&t, cx)
     }
 }
@@ -437,6 +737,7 @@ impl DataGrid {
 
         div()
             .id("grid")
+            .relative()
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
@@ -463,6 +764,121 @@ impl DataGrid {
                             .child(body),
                     ),
             )
+            .children(self.editor_overlay(&t, cx))
+    }
+
+    /// The floating editor, two columns wide and three rows tall, kept inside the grid.
+    fn editor_overlay(
+        &self,
+        t: &crate::theme::Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let editor = self.editor.as_ref()?;
+        let t = *t;
+        let cell_w = self.widths.get(editor.col).copied().unwrap_or(120.0);
+        let left_of_cell: f32 = CHECK_WIDTH + self.widths[..editor.col].iter().sum::<f32>();
+        let scroll_x: f32 = self.h_scroll.offset().x.into();
+        let scroll_y: f32 = self.list.0.borrow().base_handle.offset().y.into();
+        let view = self.h_scroll.bounds().size;
+        let (view_w, view_h): (f32, f32) = (view.width.into(), view.height.into());
+        let cell_left = left_of_cell + scroll_x;
+        let cell_top = ROW_HEIGHT + editor.row as f32 * ROW_HEIGHT + scroll_y;
+        let width = (cell_w * 2.0).max(280.0).min((view_w - 16.0).max(120.0));
+        let height = (ROW_HEIGHT * 3.0)
+            .max(96.0)
+            .min((view_h - 16.0 - 28.0).max(60.0));
+        let left = cell_left.min(view_w - 8.0 - width).max(8.0);
+        let top = cell_top.min(view_h - 8.0 - height - 28.0).max(8.0);
+        let value = editor.text.read(cx).value().to_string();
+        let lines = value.split('\n').count();
+        let count = format!(
+            "{}{} chars",
+            if lines > 1 {
+                format!("{lines} lines · ")
+            } else {
+                String::new()
+            },
+            group(value.chars().count())
+        );
+        let key = |label: &'static str| {
+            div()
+                .mr(r(3.0))
+                .px(r(4.0))
+                .text_size(r(10.88))
+                .text_color(hsla(t.text_primary))
+                .bg(hsla(t.bg_tertiary))
+                .border_1()
+                .border_color(hsla(t.border_color))
+                .rounded(r(3.0))
+                .child(label)
+        };
+        let hint = |keys: Vec<&'static str>, text: &'static str| {
+            h_flex()
+                .items_center()
+                .children(keys.into_iter().map(key))
+                .child(text)
+        };
+        Some(
+            div()
+                .id("cell-editor")
+                .absolute()
+                .left(r(left))
+                .top(r(top))
+                .w(r(width))
+                .flex()
+                .flex_col()
+                .overflow_hidden()
+                .bg(hsla(t.bg_primary))
+                .border_2()
+                .border_color(hsla(t.accent_primary))
+                .rounded(r(8.0))
+                .shadow(vec![BoxShadow {
+                    color: hsla(Color {
+                        r: 0,
+                        g: 0,
+                        b: 0,
+                        a: 71,
+                    }),
+                    offset: point(px(0.0), px(14.0)),
+                    blur_radius: px(36.0),
+                    spread_radius: px(0.0),
+                    inset: false,
+                }])
+                .occlude()
+                .child(
+                    div()
+                        .h(r(height))
+                        .px(r(4.0))
+                        .py(r(4.0))
+                        .text_size(r(13.12))
+                        .child(
+                            Textarea::new(&editor.text)
+                                .appearance(false)
+                                .bordered(false)
+                                .h(relative(1.0)),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .h(r(28.0))
+                        .flex_none()
+                        .px(r(10.0))
+                        .gap(r(12.0))
+                        .items_center()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(r(11.52))
+                        .text_color(hsla(t.text_secondary))
+                        .bg(hsla(t.bg_secondary))
+                        .border_t_1()
+                        .border_color(hsla(t.border_color))
+                        .child(hint(vec!["Enter"], "save"))
+                        .child(hint(vec!["Shift", "Enter"], "new line"))
+                        .child(hint(vec!["Esc"], "cancel"))
+                        .child(div().ml_auto().child(count)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_row(
@@ -475,6 +891,12 @@ impl DataGrid {
         let checked = self.checked.contains(row);
         let accent = hsla(t.accent_primary);
         let values = &self.rows[row];
+        let row_mark = self.marks.rows.get(&row).copied();
+        let flash = self.flash.filter(|(r, _)| *r == row).map(|(_, started)| {
+            let f = (started.elapsed().as_secs_f32() / FLASH.as_secs_f32()).clamp(0.0, 1.0);
+            0.4 * (1.0 - crate::ui::easing::ease_out(f))
+        });
+        let editing = self.editing_cell();
         h_flex()
             .id(SharedString::from(format!("row-{row}")))
             .group("row")
@@ -506,6 +928,8 @@ impl DataGrid {
                 let active = self.cells.is_active(row, col);
                 let null = model::is_null(value);
                 let border = hsla(t.border_color.with_alpha(0.7));
+                let updated = self.marks.updated.contains(&(row, col));
+                let being_edited = editing == Some(Cell { row, col });
                 div()
                     .id(SharedString::from(format!("cell-{row}-{col}")))
                     .w(r(self.widths.get(col).copied().unwrap_or(120.0)))
@@ -532,11 +956,58 @@ impl DataGrid {
                     .when(!checked, |el| {
                         el.group_hover("row", move |s| s.bg(hsla(t.bg_tertiary.with_alpha(0.45))))
                     })
+                    .when(row_mark == Some(RowMark::Deleted), |el| {
+                        el.bg(hsla(Color {
+                            r: 255,
+                            g: 77,
+                            b: 77,
+                            a: 38,
+                        }))
+                    })
+                    .when(row_mark == Some(RowMark::Inserted), |el| {
+                        el.bg(hsla(Color {
+                            r: 255,
+                            g: 230,
+                            b: 0,
+                            a: 38,
+                        }))
+                    })
+                    .when(updated, |el| {
+                        el.bg(hsla(Color {
+                            r: 255,
+                            g: 230,
+                            b: 0,
+                            a: 51,
+                        }))
+                    })
+                    .when_some(flash, |el, alpha| {
+                        el.bg(hsla(Color {
+                            r: 245,
+                            g: 158,
+                            b: 11,
+                            a: (alpha * 255.0) as u8,
+                        }))
+                    })
                     .when(selected, |el| {
                         el.bg(hsla(t.accent_primary.with_alpha(0.16)))
                     })
                     .when(active, |el| el.border_2().border_color(accent))
-                    .child(model::display(value).to_string())
+                    .child(if being_edited {
+                        String::new()
+                    } else {
+                        model::display(value).to_string()
+                    })
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.click_count() >= 2 {
+                            this.start_edit(Cell { row, col }, window, cx);
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.cell_menu(Cell { row, col }, window, event.position, cx);
+                        }),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -554,6 +1025,18 @@ impl DataGrid {
             }))
             .into_any_element()
     }
+}
+
+fn group(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn checkbox(t: &crate::theme::Tokens, checked: bool, indeterminate: bool) -> impl IntoElement {

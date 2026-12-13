@@ -9,19 +9,19 @@ use std::time::Duration;
 
 use crate::db::AppState;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RowIdentifier {
     pub columns: Vec<String>,
     pub values: Vec<Option<String>>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CellUpdate {
     pub column: String,
     pub value: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BatchChange {
     pub operation: String, // "INSERT", "UPDATE", "DELETE"
     pub table_name: String,

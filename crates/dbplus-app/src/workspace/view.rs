@@ -39,6 +39,8 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
 }
 
+mod editing;
+
 impl WorkspaceWindow {
     pub fn new(
         session: Entity<WorkspaceSession>,
@@ -566,6 +568,7 @@ impl WorkspaceWindow {
     pub(super) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.tabs.close(id);
         self.table_views.remove(id);
+        self.sync_changes(cx);
         self.query_views.remove(id);
         self.sync_current_table(cx);
         cx.notify();
@@ -605,10 +608,11 @@ impl WorkspaceWindow {
         let session = self.session.clone();
         let table = table.to_string();
         let view = cx.new(|cx| TableView::new(session, table, window, cx));
+        let tab = id.to_string();
         cx.subscribe_in(
             &view,
             window,
-            |this, view, event: &TableViewEvent, window, cx| match event {
+            move |this, view, event: &TableViewEvent, window, cx| match event {
                 TableViewEvent::Logged {
                     query,
                     ok,
@@ -617,15 +621,22 @@ impl WorkspaceWindow {
                 } => {
                     this.record_run(query, *ok, true, error.as_deref(), *rows, cx);
                 }
-                TableViewEvent::InsertRow
-                | TableViewEvent::DeleteRows(_)
-                | TableViewEvent::OpenFilter => {
+                TableViewEvent::InsertRow => this.on_insert_row(&tab, window, cx),
+                TableViewEvent::DeleteRows(rows) => {
+                    this.on_delete_rows(&tab, rows.clone(), window, cx)
+                }
+                TableViewEvent::EditCell { row, column, value } => {
+                    this.on_edit_cell(&tab, *row, column.clone(), value.clone(), window, cx)
+                }
+                TableViewEvent::RestoreRow(row) => view.update(cx, |v, cx| v.restore_row(*row, cx)),
+                TableViewEvent::ChangesChanged => this.sync_changes(cx),
+                TableViewEvent::OpenFilter => {
                     crate::toasts::show(
                         window,
                         cx,
                         ToastSpec::info(
                             "Not available yet",
-                            "Row editing and filters arrive with the editing workflow.",
+                            "Filters arrive with the advanced filter (phase 7).",
                         ),
                     );
                 }
@@ -674,6 +685,7 @@ impl WorkspaceWindow {
                 let (_, dropped) = self.tabs.preview_table(&database, table);
                 if let Some(old) = dropped {
                     self.table_views.remove(&old);
+                    self.sync_changes(cx);
                 }
             }
             SidebarEvent::TableDoubleClick(table) => {
@@ -763,6 +775,7 @@ impl WorkspaceWindow {
                     &prefs,
                     |this, _, _: &super::preferences::PreferencesEvent, cx| {
                         this.preferences = None;
+                        this.sync_changes(cx);
                         cx.notify();
                     },
                 )

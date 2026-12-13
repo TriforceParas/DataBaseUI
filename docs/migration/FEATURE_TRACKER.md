@@ -297,19 +297,19 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                                                  | Status      |
 | ----- | -------------------------------------------------------------------------------------------------------- | ----------- |
-| CM-01 | Pending change model per tab: UPDATE (per cell), INSERT (new row), DELETE (row)                          | Not started |
-| CM-02 | Grid highlights: updated cell (yellow), inserted row (green), deleted row (red)                          | Not started |
-| CM-03 | Revert a single change; restore deleted row from context menu                                            | Not started |
-| CM-04 | Row identity via primary key (or full-row match), using row identifiers (C-17)                           | Not started |
+| CM-01 | Pending change model per tab: UPDATE (per cell), INSERT (new row), DELETE (row)                          | In progress |
+| CM-02 | Grid highlights: updated cell (yellow), inserted row (green), deleted row (red)                          | In progress |
+| CM-03 | Revert a single change; restore deleted row from context menu                                            | In progress |
+| CM-04 | Row identity via primary key (or full-row match), using row identifiers (C-17)                           | In progress |
 | CM-05 | Confirm all: impact preview (`preview_batch_changes`) then apply (`apply_batch_changes`) in batch        | Not started |
 | CM-06 | Confirm selected subset; unselected stay pending                                                         | Not started |
 | CM-07 | Cancel an active preview/apply operation                                                                 | Not started |
 | CM-08 | Discard all / discard selected                                                                           | Not started |
 | CM-09 | Error summary modal: per-change errors, successful changes kept, retry selection with FK checks disabled | Not started |
 | CM-10 | Flash affected rows after apply; refresh tab data                                                        | Not started |
-| CM-11 | Change log disabled mode: edits/deletes apply immediately with confirm dialogs                           | Not started |
-| CM-12 | Total pending count feeds navbar badge                                                                   | Not started |
-| CM-13 | Capability/read-only gate on every write path                                                            | Not started |
+| CM-11 | Change log disabled mode: edits/deletes apply immediately with confirm dialogs                           | In progress |
+| CM-12 | Total pending count feeds navbar badge                                                                   | In progress |
+| CM-13 | Capability/read-only gate on every write path                                                            | In progress |
 
 ### 6b. Changelog panel (`layout/ChangelogSidebar.tsx`)
 
@@ -338,13 +338,13 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID    | Feature                                                                                  | Status      |
 | ----- | ---------------------------------------------------------------------------------------- | ----------- |
-| GE-01 | Inline cell editor overlay anchored to cell; Enter save, Shift+Enter newline, Esc cancel | Not started |
-| GE-02 | Double-click or Enter starts edit; Escape clears selection                               | Not started |
-| GE-03 | Paste (Ctrl+V) tab/newline-separated block into selected cells as updates                | Not started |
-| GE-04 | Grid context menu: Copy (Ctrl+C), Edit cell (Enter), Delete row(s), Restore row          | Not started |
-| GE-05 | Delete selected rows (with confirm)                                                      | Not started |
-| GE-06 | Insert row (new empty pending row)                                                       | Not started |
-| GE-07 | Sensitive-column copy guard (warn, then clear clipboard after 60 s if unchanged)         | Not started |
+| GE-01 | Inline cell editor overlay anchored to cell; Enter save, Shift+Enter newline, Esc cancel | In progress |
+| GE-02 | Double-click or Enter starts edit; Escape clears selection                               | In progress |
+| GE-03 | Paste (Ctrl+V) tab/newline-separated block into selected cells as updates                | In progress |
+| GE-04 | Grid context menu: Copy (Ctrl+C), Edit cell (Enter), Delete row(s), Restore row          | In progress |
+| GE-05 | Delete selected rows (with confirm)                                                      | In progress |
+| GE-06 | Insert row (new empty pending row)                                                       | In progress |
+| GE-07 | Sensitive-column copy guard (warn, then clear clipboard after 60 s if unchanged)         | In progress |
 
 ## 7. Schema and database management
 

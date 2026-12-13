@@ -17,6 +17,9 @@ use crate::ui::{easing, icon, r};
 
 pub const WIDTH: f32 = 400.0;
 
+/// A selected grid row: its number, the values shown, and the stored values.
+pub type SelectedRow = (usize, Vec<String>, Vec<String>);
+
 pub enum EditPaneEvent {
     Close,
     /// A form field changed (applied live).
@@ -53,7 +56,7 @@ pub struct EditPane {
     fields: Vec<Vec<Entity<InputState>>>,
     json: Option<Entity<TextareaState>>,
     error: Option<String>,
-    pending: Option<(Vec<String>, Vec<(usize, Vec<String>, Vec<String>)>)>,
+    pending: Option<(Vec<String>, Vec<SelectedRow>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -113,7 +116,7 @@ impl EditPane {
     pub fn offer_selection(
         &mut self,
         columns: Vec<String>,
-        rows: Vec<(usize, Vec<String>, Vec<String>)>,
+        rows: Vec<SelectedRow>,
         cx: &mut Context<Self>,
     ) {
         self.pending = Some((columns, rows));
@@ -125,7 +128,7 @@ impl EditPane {
     pub fn set_selection(
         &mut self,
         columns: Vec<String>,
-        rows: Vec<(usize, Vec<String>, Vec<String>)>,
+        rows: Vec<SelectedRow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

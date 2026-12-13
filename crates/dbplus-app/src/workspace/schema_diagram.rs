@@ -12,6 +12,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::diagram_export::{SnapshotCard, SnapshotLine, SnapshotRow};
 use super::diagram_model::{self as model, Relationship, HEADER_HEIGHT, NODE_WIDTH, ROW_HEIGHT};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::icon_names::AppIcon;
@@ -345,6 +346,70 @@ impl SchemaDiagram {
     }
 
     /// The (x, y) of a relationship end: the card edge at the row of its column.
+    /// The diagram as it is now (positions, expanded cards, lines) for the PNG export.
+    pub fn snapshot(&self) -> (Vec<SnapshotCard>, Vec<SnapshotLine>) {
+        let cards = self
+            .tables
+            .iter()
+            .filter_map(|table| {
+                let (x, y) = *self.positions.get(table)?;
+                let columns = self.schemas.get(table).map(Vec::as_slice).unwrap_or(&[]);
+                let connected = self.connected.get(table).map(Vec::as_slice).unwrap_or(&[]);
+                let expanded = self.expanded.contains(table);
+                let (rows, hidden) = model::visible_columns(columns, expanded, connected);
+                let colors = self.colors.get(table);
+                let rows = rows
+                    .iter()
+                    .map(|&i| {
+                        let c = &columns[i];
+                        let referenced = colors.and_then(|m| m.get(&c.name.to_lowercase()));
+                        let tint = if let Some(color) = referenced {
+                            Some((color.clone(), 0.15))
+                        } else if c.is_primary_key {
+                            Some(("#eab308".to_string(), 0.15))
+                        } else if c.foreign_key.is_some() {
+                            Some(("#3b82f6".to_string(), 0.15))
+                        } else {
+                            None
+                        };
+                        SnapshotRow {
+                            name: c.name.clone(),
+                            type_name: c.type_name.clone(),
+                            primary: c.is_primary_key,
+                            foreign: c.foreign_key.is_some(),
+                            tint,
+                        }
+                    })
+                    .collect();
+                let more = if hidden > 0 {
+                    Some(format!("{hidden} More Columns"))
+                } else if expanded {
+                    Some("Show Less".to_string())
+                } else {
+                    None
+                };
+                Some(SnapshotCard {
+                    x,
+                    y,
+                    title: table.clone(),
+                    rows,
+                    more,
+                })
+            })
+            .collect();
+        let lines = self
+            .relationships
+            .iter()
+            .filter_map(|rel| {
+                Some(SnapshotLine {
+                    points: self.line(rel)?,
+                    color: rel.color.clone(),
+                })
+            })
+            .collect();
+        (cards, lines)
+    }
+
     fn endpoint(&self, table: &str, column: &str, right: bool) -> Option<(f32, f32)> {
         let (x, y) = *self.positions.get(table)?;
         let columns = self.schemas.get(table)?;

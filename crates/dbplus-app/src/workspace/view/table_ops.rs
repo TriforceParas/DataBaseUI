@@ -84,16 +84,38 @@ impl WorkspaceWindow {
         .detach();
     }
 
-    /// Saving the diagram as a PNG is built in its own step.
+    /// "Save Image": the diagram as a 2x PNG in `Pictures/SQL-UI`.
     pub(super) fn save_diagram_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::toasts::show(
-            window,
-            cx,
-            crate::toasts::ToastSpec::info(
-                "Not available yet",
-                "Saving the diagram image is still being built.",
-            ),
+        use crate::workspace::diagram_export as export;
+        let Some((_, diagram)) = &self.diagram else {
+            return;
+        };
+        let (cards, lines) = diagram.read(cx).snapshot();
+        let tokens = *cx.global::<crate::theme::gpui_theme::AppTheme>().tokens();
+        let name = format!(
+            "schema-diagram-{}.png",
+            chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
         );
+        let task = cx.background_spawn(async move {
+            let (svg, _, _) = export::svg(&cards, &lines, &tokens, 40.0);
+            let bytes = export::png(&svg, 2.0)?;
+            export::write(&export::pictures_directory()?, &name, &bytes)
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| {
+                let spec = match result {
+                    Ok(path) => crate::toasts::ToastSpec::new(
+                        "Image saved",
+                        format!("Saved to {}", path.display()),
+                    )
+                    .file(path),
+                    Err(error) => crate::toasts::ToastSpec::error("Could not save image", error),
+                };
+                crate::toasts::show(window, cx, spec);
+            });
+        })
+        .detach();
     }
 
     /// "View schema": a tab listing the table's columns.

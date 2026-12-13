@@ -377,7 +377,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | SD-07 | Focus/highlight a node and its relationships                                         | In progress |
 | SD-08 | Drag nodes                                                                           | In progress |
 | SD-09 | Click table → open its data                                                          | In progress |
-| SD-10 | Save diagram as PNG to default directory; progress indicator; toast with open action | Not started |
+| SD-10 | Save diagram as PNG to default directory; progress indicator; toast with open action | In progress |
 
 ### 7c. Table operations (`useTableOperations.ts`, `DuplicateTableModal.tsx`, `TableConfirmModal.tsx`)
 

@@ -4,6 +4,7 @@ pub mod changelog;
 pub mod changelog_model;
 pub mod changes;
 pub mod database_manager;
+pub mod diagram_export;
 pub mod diagram_model;
 pub mod duplicate_dialog;
 pub mod edit_pane;

@@ -7,6 +7,8 @@ pub mod edit_pane;
 pub mod edit_pane_model;
 pub mod error_summary;
 pub mod export;
+pub mod filter_edit;
+pub mod filter_modal;
 pub mod grid;
 pub mod model;
 pub mod navbar;

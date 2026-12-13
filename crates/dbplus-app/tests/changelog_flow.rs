@@ -229,3 +229,85 @@ async fn the_edit_pane_follows_the_checked_rows_and_submits_json(cx: &mut TestAp
     assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_filter_builder_narrows_the_table_and_is_remembered(cx: &mut TestAppContext) {
+    use dbplus_core::ops::filter::FilterNode;
+    let (session, dir) = setup(cx, "filter");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    workspace.update(cx, |w, cx| w.open_table("users", cx));
+    cx.run_until_parked();
+    let tab = workspace.read_with(cx, |w, _| w.tabs().active_id().unwrap().to_string());
+    let (w, t) = (workspace.clone(), tab.clone());
+    wait_until(cx, move |cx| {
+        w.read_with(cx, |w, cx| {
+            w.table_view(&t)
+                .is_some_and(|v| !v.read(cx).is_loading() && !v.read(cx).loaded_rows().is_empty())
+        })
+    })
+    .await;
+    let view = workspace.read_with(cx, |w, _| w.table_view(&tab).unwrap().clone());
+    view.update(cx, |_, cx| cx.emit(TableViewEvent::OpenFilter));
+    cx.run_until_parked();
+    let modal = workspace
+        .read_with(cx, |w, _| w.filter_modal().cloned())
+        .expect("the builder opens with a blank condition");
+    let id = modal.read_with(cx, |m, _| match &m.filter().children[0] {
+        FilterNode::Condition(c) => c.id.clone(),
+        _ => unreachable!(),
+    });
+    modal.update(cx, |m, cx| {
+        m.set_column(&id, "name", cx);
+        m.set_operator(&id, "equals", cx);
+        m.set_value(&id, "user003", cx);
+        m.apply(cx);
+    });
+    let v = view.clone();
+    wait_until(cx, move |cx| {
+        v.read_with(cx, |v, cx| !v.is_loading() && v.rows(cx).len() == 1)
+    })
+    .await;
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.rows(cx)[0][1], "user003");
+        assert_eq!(v.filter_count(), 1);
+    });
+    assert!(workspace.read_with(cx, |w, _| w.filter_modal().is_none()));
+    // It was saved for this connection and table.
+    let (connection, backend) = (
+        session.read_with(cx, |s, _| s.connection().clone()),
+        cx.update(|_, cx| cx.global::<Services>().backend.clone()),
+    );
+    let mut saved = 0;
+    for _ in 0..200 {
+        let c = connection.clone();
+        let loaded = backend
+            .call(move |s| async move {
+                dbplus_core::ops::filter::get_table_filters(
+                    &s,
+                    c.id,
+                    c.database_name
+                        .clone()
+                        .filter(|d| !d.is_empty())
+                        .unwrap_or(c.name),
+                    "users".into(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        saved = loaded.children.len();
+        if saved > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(saved, 1);
+    let _ = std::fs::remove_dir_all(dir);
+}

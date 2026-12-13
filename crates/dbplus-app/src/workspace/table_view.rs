@@ -211,6 +211,10 @@ impl TableView {
         self.reload(cx);
     }
 
+    pub fn filters(&self) -> &FilterGroup {
+        &self.filters
+    }
+
     pub fn filter_count(&self) -> usize {
         dbplus_core::features::filter_model::count_enabled_conditions(&self.filters)
     }

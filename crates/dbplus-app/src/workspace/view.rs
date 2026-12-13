@@ -39,6 +39,7 @@ pub struct WorkspaceWindow {
     relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
+    filter_modal: Option<(String, Entity<super::filter_modal::FilterModal>)>,
     error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
     /// Id of the running preview/apply, so it can be cancelled.
     change_op: Option<String>,
@@ -47,6 +48,7 @@ pub struct WorkspaceWindow {
 
 mod changelog_flow;
 mod editing;
+mod filtering;
 
 impl WorkspaceWindow {
     pub fn new(
@@ -100,6 +102,7 @@ impl WorkspaceWindow {
             relaxed_dialog: None,
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
+            filter_modal: None,
             error_summary: None,
             change_op: None,
             failed: Vec::new(),
@@ -542,6 +545,10 @@ impl WorkspaceWindow {
         &self.edit_pane
     }
 
+    pub fn filter_modal(&self) -> Option<&Entity<super::filter_modal::FilterModal>> {
+        self.filter_modal.as_ref().map(|(_, m)| m)
+    }
+
     pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
         &self.changelog
     }
@@ -656,16 +663,7 @@ impl WorkspaceWindow {
                 TableViewEvent::RestoreRow(row) => view.update(cx, |v, cx| v.restore_row(*row, cx)),
                 TableViewEvent::ChangesChanged => this.sync_changes(cx),
                 TableViewEvent::SelectionChanged => this.sync_edit_pane(cx),
-                TableViewEvent::OpenFilter => {
-                    crate::toasts::show(
-                        window,
-                        cx,
-                        ToastSpec::info(
-                            "Not available yet",
-                            "Filters arrive with the advanced filter (phase 7).",
-                        ),
-                    );
-                }
+                TableViewEvent::OpenFilter => this.open_filter(&tab, window, cx),
                 TableViewEvent::Export(format, indices) => {
                     let (columns, rows, title) = {
                         let v = view.read(cx);
@@ -678,6 +676,7 @@ impl WorkspaceWindow {
         )
         .detach();
         self.table_views.insert(id.to_string(), view.clone());
+        self.load_saved_filters(id, cx);
         view
     }
 
@@ -951,6 +950,13 @@ impl Render for WorkspaceWindow {
                     .child(self.changelog.clone())
                     .child(self.edit_pane.clone()),
             )
+            .children(self.filter_modal.as_ref().map(|(_, m)| {
+                div()
+                    .absolute()
+                    .top(r(80.0))
+                    .right(r(32.0))
+                    .child(m.clone())
+            }))
             .children(self.preferences.clone())
             .children(
                 self.error_summary

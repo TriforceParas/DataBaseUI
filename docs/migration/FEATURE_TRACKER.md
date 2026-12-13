@@ -405,10 +405,10 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 | ID   | Feature                                                                                  | Status      |
 | ---- | ---------------------------------------------------------------------------------------- | ----------- |
-| F-01 | Nested groups with ALL (AND) / ANY (OR); add/remove group                                | Not started |
-| F-02 | Conditions: column, operator (allowlisted), value(s), BETWEEN lower/upper, enable toggle | Not started |
-| F-03 | Parameterized predicate preview                                                          | Not started |
-| F-04 | Apply / Cancel; filters persisted per connection/database/table; cleared when empty      | Not started |
+| F-01 | Nested groups with ALL (AND) / ANY (OR); add/remove group                                | In progress |
+| F-02 | Conditions: column, operator (allowlisted), value(s), BETWEEN lower/upper, enable toggle | In progress |
+| F-03 | Parameterized predicate preview                                                          | In progress |
+| F-04 | Apply / Cancel; filters persisted per connection/database/table; cleared when empty      | In progress |
 
 ### 7f. Diagram parity (`UI_PARITY_SPEC.md` §7)
 

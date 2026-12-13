@@ -1,11 +1,13 @@
 //! The workspace window: title bar, status and the area the navbar, sidebar, tabs and views
 //! fill in the following phase-4 steps.
 
-use gpui_kit::component::v_flex;
+use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::navbar::{Navbar, NavbarEvent};
 use super::session::WorkspaceSession;
+use super::sidebar::{Sidebar, SidebarEvent};
 use super::tabs::Tabs;
 use crate::chrome::CloseConfirm;
 use crate::theme::gpui_theme::{hsla, AppTheme};
@@ -13,6 +15,7 @@ use crate::theme::gpui_theme::{hsla, AppTheme};
 pub struct WorkspaceWindow {
     session: Entity<WorkspaceSession>,
     navbar: Entity<Navbar>,
+    sidebar: Entity<Sidebar>,
     close_confirm: Entity<CloseConfirm>,
     tabs: Tabs,
     sidebar_open: bool,
@@ -34,6 +37,8 @@ impl WorkspaceWindow {
         let connection = session.read(cx).connection().clone();
         let navbar = cx.new(|cx| Navbar::new(connection, window, cx));
         cx.subscribe_in(&navbar, window, Self::on_navbar).detach();
+        let sidebar = cx.new(|cx| Sidebar::new(session.clone(), cx));
+        cx.subscribe_in(&sidebar, window, Self::on_sidebar).detach();
         cx.observe(&session, |this, session, cx| {
             let (health, reconnecting) = {
                 let s = session.read(cx);
@@ -54,6 +59,7 @@ impl WorkspaceWindow {
         let this = Self {
             session,
             navbar,
+            sidebar,
             close_confirm,
             tabs: Tabs::default(),
             sidebar_open: true,
@@ -95,6 +101,49 @@ impl WorkspaceWindow {
         .detach();
     }
 
+    fn current_database_name(&self, cx: &App) -> String {
+        super::sidebar::model::current_database(self.session.read(cx).connection())
+            .unwrap_or_default()
+    }
+
+    fn sync_current_table(&mut self, cx: &mut Context<Self>) {
+        let table = self
+            .tabs
+            .active()
+            .filter(|t| t.kind == super::tabs::TabKind::Table)
+            .map(|t| t.title.clone());
+        self.sidebar
+            .update(cx, |s, cx| s.set_current_table(table, cx));
+    }
+
+    fn on_sidebar(
+        &mut self,
+        _: &Entity<Sidebar>,
+        event: &SidebarEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let database = self.current_database_name(cx);
+        match event {
+            SidebarEvent::TableClick(table) => {
+                self.tabs.preview_table(&database, table);
+            }
+            SidebarEvent::TableDoubleClick(table) => {
+                self.tabs.pin_table(&database, table);
+            }
+            SidebarEvent::OpenQuery(query) => {
+                self.tabs.open_saved_query(query.id, &query.name);
+            }
+            SidebarEvent::SwitchDatabase(db) => {
+                let db = db.clone();
+                self.session.update(cx, |s, cx| s.start(Some(db), cx));
+            }
+            _ => {}
+        }
+        self.sync_current_table(cx);
+        cx.notify();
+    }
+
     fn on_navbar(
         &mut self,
         _: &Entity<Navbar>,
@@ -108,7 +157,17 @@ impl WorkspaceWindow {
                 let open = self.sidebar_open;
                 self.navbar.update(cx, |n, cx| n.set_sidebar_open(open, cx));
             }
-            NavbarEvent::SearchChanged(text) => self.search = text.clone(),
+            NavbarEvent::SearchChanged(text) => {
+                self.search = text.clone();
+                let text = text.clone();
+                self.sidebar.update(cx, |s, cx| s.set_search(text, cx));
+            }
+            NavbarEvent::Refresh => {
+                self.sidebar.update(cx, |s, cx| s.refresh(true, cx));
+            }
+            NavbarEvent::SwitchConnection(connection) => {
+                crate::shell::switch_connection(connection.as_ref().clone(), cx);
+            }
             NavbarEvent::NewQuery => {
                 self.tabs.add_query();
             }
@@ -118,6 +177,7 @@ impl WorkspaceWindow {
             }
             _ => {}
         }
+        self.sync_current_table(cx);
         cx.notify();
     }
 }
@@ -138,13 +198,19 @@ impl Render for WorkspaceWindow {
             .text_color(hsla(t.text_primary))
             .child(self.navbar.clone())
             .child(
-                div()
+                h_flex()
                     .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(hsla(t.text_secondary))
-                    .child(status),
+                    .min_h_0()
+                    .when(self.sidebar_open, |el| el.child(self.sidebar.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(hsla(t.text_secondary))
+                            .child(status),
+                    ),
             )
             .child(self.close_confirm.clone())
     }

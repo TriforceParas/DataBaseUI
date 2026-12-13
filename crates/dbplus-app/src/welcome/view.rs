@@ -566,6 +566,13 @@ impl WelcomeScreen {
         self.connect(connection, window, cx);
     }
 
+    /// Starts the connect flow for a saved connection by id (switching from a workspace).
+    pub fn start_connect(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(connection) = self.connections.iter().find(|c| c.id == id).cloned() {
+            self.connect(connection, window, cx);
+        }
+    }
+
     fn connect(&mut self, connection: Connection, window: &mut Window, cx: &mut Context<Self>) {
         if self.connecting {
             return;

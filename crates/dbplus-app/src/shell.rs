@@ -252,3 +252,24 @@ pub fn forget_workspace(handle: AnyWindowHandle, cx: &mut App) {
             .retain(|(_, h)| *h != handle);
     }
 }
+
+/// Switching connection from inside a workspace opens (or focuses) that connection's window.
+/// Writable production profiles and profiles without a stored credential go through the welcome
+/// flow, which owns the confirmation and the credential prompt.
+pub fn switch_connection(connection: dbplus_core::models::Connection, cx: &mut App) {
+    let welcome = cx.default_global::<Open>().welcome.clone();
+    let needs_flow = (connection.environment == "production" && !connection.read_only)
+        || (connection.credential_id.is_none() && connection.db_type != "sqlite");
+    if needs_flow {
+        if let Some((handle, weak)) = welcome {
+            let _ = handle.update(cx, |_, window, cx| {
+                window.activate_window();
+                if let Some(screen) = weak.upgrade() {
+                    screen.update(cx, |s, cx| s.start_connect(connection.id, window, cx));
+                }
+            });
+            return;
+        }
+    }
+    open_workspace(connection, None, cx);
+}

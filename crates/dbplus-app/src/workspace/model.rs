@@ -37,41 +37,45 @@ pub fn failed(connection: &Connection, message: String) -> SessionHealth {
     }
 }
 
+/// A fully populated connection for tests.
+#[cfg(test)]
+pub(crate) fn test_connection(db_type: &str, credential: Option<&str>) -> Connection {
+    Connection {
+        id: 1,
+        name: "c".into(),
+        db_type: db_type.into(),
+        host: "h".into(),
+        port: 1,
+        database_name: None,
+        credential_id: credential.map(str::to_string),
+        ssl_mode: None,
+        tls_certificate_id: None,
+        ssh_enabled: false,
+        ssh_host: None,
+        ssh_port: None,
+        ssh_username: None,
+        ssh_key_id: None,
+        ssh_host_key_policy: None,
+        ssh_auth_method: "key".into(),
+        environment: "development".into(),
+        read_only: false,
+        connect_timeout_seconds: 10,
+        query_timeout_seconds: 30,
+        query_row_limit: 1000,
+        query_result_limit_bytes: 0,
+        idle_timeout_seconds: 0,
+        ssh_timeout_seconds: 10,
+        cloud_provider: None,
+        last_opened_at: None,
+        created_at: String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn connection(db_type: &str, credential: Option<&str>) -> Connection {
-        Connection {
-            id: 1,
-            name: "c".into(),
-            db_type: db_type.into(),
-            host: "h".into(),
-            port: 1,
-            database_name: None,
-            credential_id: credential.map(str::to_string),
-            ssl_mode: None,
-            tls_certificate_id: None,
-            ssh_enabled: false,
-            ssh_host: None,
-            ssh_port: None,
-            ssh_username: None,
-            ssh_key_id: None,
-            ssh_host_key_policy: None,
-            ssh_auth_method: "key".into(),
-            environment: "development".into(),
-            read_only: false,
-            connect_timeout_seconds: 10,
-            query_timeout_seconds: 30,
-            query_row_limit: 1000,
-            query_result_limit_bytes: 0,
-            idle_timeout_seconds: 0,
-            ssh_timeout_seconds: 10,
-            cloud_provider: None,
-            last_opened_at: None,
-            created_at: String::new(),
-        }
-    }
+    use super::test_connection as connection;
 
     #[test]
     fn only_silent_connections_reconnect() {

@@ -1,13 +1,11 @@
 //! Application bootstrap: startup, globals, keymap, the first window.
 
-use gpui_kit::component::v_flex;
 use gpui_kit::*;
 
 use crate::services::Services;
 use crate::startup;
-use crate::theme::gpui_theme::{self, hsla, AppTheme};
+use crate::theme::gpui_theme::{self};
 use crate::theme::resolve;
-use crate::windows::WindowKind;
 
 actions!(dbplus, [ZoomIn, ZoomOut, ZoomReset, Quit]);
 
@@ -39,7 +37,7 @@ pub fn run() {
                     cx.set_global(Services::new(booted));
                     gpui_theme::apply(theme, cx);
                     bind_global_keys(cx);
-                    open_main_window(cx);
+                    crate::shell::open_main_window(cx);
                 }
             }
             cx.activate(true);
@@ -87,48 +85,6 @@ fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Prefs)
 pub fn apply_zoom(window: &mut Window, cx: &App) {
     let zoom = cx.global::<Services>().prefs.zoom;
     window.set_rem_size(px(BASE_REM * zoom as f32));
-}
-
-fn open_main_window(cx: &mut App) {
-    let options = WindowKind::Main.options(None, cx);
-    gpui_kit::open_window(options, cx, |window, cx| {
-        apply_zoom(window, cx);
-        cx.new(|_| MainPlaceholder)
-    })
-    .detach_and_log_err(cx);
-}
-
-/// Stands in for the welcome screen until Phase 3.
-struct MainPlaceholder;
-
-impl Render for MainPlaceholder {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.global::<AppTheme>();
-        let t = theme.tokens();
-        v_flex()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(hsla(t.bg_primary))
-            .text_color(hsla(t.text_primary))
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("DB+ SQL Manager"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(hsla(t.text_secondary))
-                    .child(format!(
-                        "{} · theme {}",
-                        env!("CARGO_PKG_VERSION"),
-                        theme.0.name
-                    )),
-            )
-    }
 }
 
 /// Fail-closed startup: the app store could not be opened, so only this window exists.

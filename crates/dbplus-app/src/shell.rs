@@ -1,0 +1,198 @@
+//! Window roots and cross-window wiring: every window is its content plus the per-window hosts
+//! (dialogs, toasts, loader, context menu), and the welcome/editor/vault/prompt events open and
+//! close each other's windows.
+
+use gpui_kit::*;
+
+use crate::aux_windows::{open_error_window, CredentialPrompt, CredentialPromptEvent};
+use crate::connection_editor::{ConnectionEditor, EditorEvent};
+use crate::dialogs::DialogHost;
+use crate::menu::ContextMenuHost;
+use crate::toasts::{ToastHost, ToastSpec};
+use crate::ui::loader::LoaderHost;
+use crate::vault::{VaultEvent, VaultWindow};
+use crate::welcome::{WelcomeEvent, WelcomeScreen};
+use crate::windows::WindowKind;
+
+/// A window's content with the shared hosts layered on top.
+pub struct WindowRoot {
+    content: AnyView,
+    hosts: (
+        Entity<DialogHost>,
+        Entity<ToastHost>,
+        Entity<LoaderHost>,
+        Entity<ContextMenuHost>,
+    ),
+}
+
+impl WindowRoot {
+    pub fn new(content: impl Into<AnyView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            content: content.into(),
+            hosts: (
+                cx.new(|cx| DialogHost::new(window, cx)),
+                cx.new(|cx| ToastHost::new(window, cx)),
+                cx.new(|cx| LoaderHost::new(window, cx)),
+                cx.new(|cx| ContextMenuHost::new(window, cx)),
+            ),
+        }
+    }
+}
+
+impl Render for WindowRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .relative()
+            .child(self.content.clone())
+            .child(self.hosts.3.clone())
+            .child(self.hosts.0.clone())
+            .child(self.hosts.1.clone())
+            .child(self.hosts.2.clone())
+    }
+}
+
+#[derive(Default)]
+struct Open {
+    vault: Option<(AnyWindowHandle, WeakEntity<VaultWindow>)>,
+    welcome: Option<(AnyWindowHandle, WeakEntity<WelcomeScreen>)>,
+    editors: Vec<(AnyWindowHandle, WeakEntity<ConnectionEditor>)>,
+}
+
+impl Global for Open {}
+
+pub fn open_main_window(cx: &mut App) {
+    cx.set_global(Open::default());
+    let options = WindowKind::Main.options(None, cx);
+    gpui_kit::open_window(options, cx, |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let welcome = cx.new(|cx| WelcomeScreen::new(window, cx));
+        cx.global_mut::<Open>().welcome = Some((window.window_handle(), welcome.downgrade()));
+        window
+            .subscribe(&welcome, cx, |_, event: &WelcomeEvent, window, cx| {
+                on_welcome(event, window, cx)
+            })
+            .detach();
+        cx.new(|cx| WindowRoot::new(welcome, window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
+fn on_welcome(event: &WelcomeEvent, window: &mut Window, cx: &mut App) {
+    match event {
+        WelcomeEvent::NewConnection => open_editor(None, cx),
+        WelcomeEvent::EditConnection(id) => open_editor(Some(*id), cx),
+        WelcomeEvent::OpenVault => open_vault(cx),
+        WelcomeEvent::PromptCredential { id, name } => open_prompt(*id, name.clone(), cx),
+        WelcomeEvent::Connect(connection) => {
+            // The workspace window arrives in Phase 4.
+            crate::toasts::show(
+                window,
+                cx,
+                ToastSpec::info(
+                    "Workspace",
+                    format!("Opening {} is not available yet.", connection.name),
+                ),
+            );
+        }
+        WelcomeEvent::CheckForUpdates => {}
+    }
+}
+
+fn refresh_welcome(cx: &mut App) {
+    let Some((handle, weak)) = cx.try_global::<Open>().and_then(|o| o.welcome.clone()) else {
+        return;
+    };
+    let _ = handle.update(cx, |_, window, cx| {
+        if let Some(welcome) = weak.upgrade() {
+            welcome.update(cx, |w, cx| w.reload(window, cx));
+        }
+    });
+}
+
+pub fn open_editor(id: Option<i64>, cx: &mut App) {
+    let title = if id.is_some() {
+        "Edit Connection"
+    } else {
+        "New Connection"
+    };
+    let options = WindowKind::ConnectionEditor.options(Some(title), cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let editor = cx.new(|cx| ConnectionEditor::new(id, window, cx));
+        cx.global_mut::<Open>()
+            .editors
+            .push((window.window_handle(), editor.downgrade()));
+        window
+            .subscribe(
+                &editor,
+                cx,
+                |_, event: &EditorEvent, window, cx| match event {
+                    EditorEvent::Close => {
+                        refresh_welcome(cx);
+                        window.remove_window();
+                    }
+                    EditorEvent::ShowError { title, message } => {
+                        open_error_window(cx, title.clone(), message.clone())
+                    }
+                    EditorEvent::OpenVault => open_vault(cx),
+                },
+            )
+            .detach();
+        cx.new(|cx| WindowRoot::new(editor, window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
+/// The vault is a singleton: a second request focuses the open one.
+pub fn open_vault(cx: &mut App) {
+    if let Some((handle, _)) = cx.try_global::<Open>().and_then(|o| o.vault.clone()) {
+        if handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
+            return;
+        }
+    }
+    let options = WindowKind::Vault.options(None, cx);
+    gpui_kit::open_window(options, cx, |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let vault = cx.new(|cx| VaultWindow::new(window, cx));
+        cx.global_mut::<Open>().vault = Some((window.window_handle(), vault.downgrade()));
+        window
+            .subscribe(&vault, cx, |_, _: &VaultEvent, _, cx| {
+                let editors = cx.global::<Open>().editors.clone();
+                for (handle, editor) in editors {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        if let Some(editor) = editor.upgrade() {
+                            editor.update(cx, |e, cx| e.refresh_vault(window, cx));
+                        }
+                    });
+                }
+            })
+            .detach();
+        cx.new(|cx| WindowRoot::new(vault, window, cx))
+    })
+    .detach_and_log_err(cx);
+}
+
+pub fn open_prompt(id: i64, name: String, cx: &mut App) {
+    let options = WindowKind::CredentialPrompt.options(None, cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let prompt = cx.new(|cx| CredentialPrompt::new(id, Some(name), window, cx));
+        window
+            .subscribe(
+                &prompt,
+                cx,
+                |_, event: &CredentialPromptEvent, window, _| {
+                    // The workspace opener arrives in Phase 4; the verified credentials stop here.
+                    let CredentialPromptEvent::Verified { .. } = event;
+                    window.remove_window();
+                },
+            )
+            .detach();
+        cx.new(|cx| WindowRoot::new(prompt, window, cx))
+    })
+    .detach_and_log_err(cx);
+}

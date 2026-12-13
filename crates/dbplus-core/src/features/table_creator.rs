@@ -319,16 +319,26 @@ pub struct SchemaChange {
     pub sql: String,
 }
 
-fn quote(engine: &str) -> char {
+/// `name` quoted for `engine`, with embedded quote characters doubled.
+fn ident(engine: &str, name: &str) -> String {
     if engine == "mysql" {
-        '`'
+        format!("`{}`", name.replace('`', "``"))
     } else {
-        '"'
+        format!("\"{}\"", name.replace('"', "\"\""))
     }
 }
 
+/// A plain decimal number (`f64::from_str` also takes `inf` and `NaN`, which are not SQL).
+fn is_number(value: &str) -> bool {
+    let v = value.trim();
+    !v.is_empty()
+        && v.parse::<f64>().is_ok()
+        && v.chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'))
+}
+
 fn default_literal(value: &str) -> String {
-    let numeric = value.trim().parse::<f64>().is_ok();
+    let numeric = is_number(value);
     let keyword = [
         "CURRENT_DATE",
         "CURRENT_TIME",
@@ -348,8 +358,11 @@ fn default_literal(value: &str) -> String {
 
 /// One column definition as the table designer writes it (`buildColumnDef`).
 pub fn column_sql(engine: &str, column: &ColumnDef) -> String {
-    let q = quote(engine);
-    let mut sql = format!("{q}{}{q} {}", column.name, type_with_length(column));
+    let mut sql = format!(
+        "{} {}",
+        ident(engine, &column.name),
+        type_with_length(column)
+    );
     if column.is_primary_key {
         sql.push_str(" PRIMARY KEY");
         if column.default_value == "AUTO_INCREMENT" {
@@ -407,7 +420,7 @@ pub fn schema_changes(
     current: &[ColumnDef],
     deleted: &std::collections::HashSet<String>,
 ) -> Vec<SchemaChange> {
-    let q = quote(engine);
+    let table_sql = ident(engine, table);
     let mut out = Vec::new();
     for column in original.iter().filter(|c| deleted.contains(&c.name)) {
         out.push(SchemaChange {
@@ -415,8 +428,8 @@ pub fn schema_changes(
             table: table.to_string(),
             column: column.name.clone(),
             sql: format!(
-                "ALTER TABLE {q}{table}{q} DROP COLUMN {q}{}{q}",
-                column.name
+                "ALTER TABLE {table_sql} DROP COLUMN {}",
+                ident(engine, &column.name)
             ),
         });
     }
@@ -432,7 +445,7 @@ pub fn schema_changes(
             kind: SchemaChangeKind::AddColumn,
             table: table.to_string(),
             column: column.name.clone(),
-            sql: format!("ALTER TABLE {q}{table}{q} ADD COLUMN {definition}"),
+            sql: format!("ALTER TABLE {table_sql} ADD COLUMN {definition}"),
         });
     }
     out
@@ -567,6 +580,10 @@ mod tests {
         assert!(column_sql("postgres", &name).ends_with("DEFAULT CURRENT_TIMESTAMP"));
         name.default_value = "7".into();
         assert!(column_sql("postgres", &name).ends_with("DEFAULT 7"));
+        name.default_value = "inf".into();
+        assert!(column_sql("postgres", &name).ends_with("DEFAULT 'inf'"));
+        name.name = "a\"b".into();
+        assert!(column_sql("postgres", &name).starts_with("\"a\"\"b\" "));
     }
 
     #[test]

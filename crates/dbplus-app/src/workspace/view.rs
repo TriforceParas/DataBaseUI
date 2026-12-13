@@ -63,6 +63,8 @@ pub struct WorkspaceWindow {
     error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
     /// Id of the running preview/apply, so it can be cancelled.
     change_op: Option<String>,
+    /// A confirm run (schema statements, previews, applies) is in progress.
+    confirm_running: bool,
     failed: Vec<changelog_flow::Failed>,
 }
 
@@ -139,6 +141,7 @@ impl WorkspaceWindow {
             filter_modal: None,
             error_summary: None,
             change_op: None,
+            confirm_running: false,
             failed: Vec::new(),
         };
         this.load_saved_connections(window, cx);

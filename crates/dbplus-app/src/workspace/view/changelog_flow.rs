@@ -129,7 +129,7 @@ impl WorkspaceWindow {
     }
 
     fn set_change_op(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        let busy = id.is_some();
+        let busy = id.is_some() || self.confirm_running;
         self.change_op = id;
         self.changelog.update(cx, |c, cx| c.set_busy(busy, cx));
     }
@@ -305,11 +305,19 @@ impl WorkspaceWindow {
         let everything = selection.is_none();
         let jobs = self.jobs(selection.as_deref(), cx);
         let schema = self.schema_jobs(selection.as_deref(), cx);
-        if (jobs.is_empty() && schema.is_empty()) || self.change_op.is_some() {
+        // `change_op` is only set while a backend call runs, so it cannot stop a second click
+        // between calls from applying the same changes again.
+        if (jobs.is_empty() && schema.is_empty())
+            || self.change_op.is_some()
+            || self.confirm_running
+        {
             return;
         }
+        self.confirm_running = true;
+        self.changelog.update(cx, |c, cx| c.set_busy(true, cx));
         let backend = cx.global::<crate::services::Services>().backend.clone();
         cx.spawn_in(window, async move |this, cx| {
+            async {
             // Designer changes run first, statement by statement, each on its own.
             let mut schema_failures: Vec<(String, String)> = Vec::new();
             for (tab, picked) in schema {
@@ -441,7 +449,15 @@ impl WorkspaceWindow {
                 }
             }
             let _ = this.update_in(cx, |this, window, cx| {
+                this.confirm_running = false;
                 this.finish_confirm(applied, failed, schema_failures, everything, window, cx)
+            });
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.confirm_running = false;
+                let busy = this.change_op.is_some();
+                this.changelog.update(cx, |c, cx| c.set_busy(busy, cx));
             });
         })
         .detach();

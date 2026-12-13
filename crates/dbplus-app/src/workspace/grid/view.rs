@@ -365,6 +365,8 @@ impl DataGrid {
         self.rows = rows;
         self.cells.clear();
         self.checked.clear();
+        // The editor points at a cell of the old data.
+        self.editor = None;
         cx.emit(GridEvent::Checked);
         cx.notify();
     }
@@ -785,7 +787,7 @@ impl DataGrid {
         let editor = self.editor.as_ref()?;
         let t = *t;
         let cell_w = self.widths.get(editor.col).copied().unwrap_or(120.0);
-        let left_of_cell: f32 = CHECK_WIDTH + self.widths[..editor.col].iter().sum::<f32>();
+        let left_of_cell: f32 = CHECK_WIDTH + self.widths.iter().take(editor.col).sum::<f32>();
         let scroll_x: f32 = self.h_scroll.offset().x.into();
         let scroll_y: f32 = self.list.0.borrow().base_handle.offset().y.into();
         let view = self.h_scroll.bounds().size;

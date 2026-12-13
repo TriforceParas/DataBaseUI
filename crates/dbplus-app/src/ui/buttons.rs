@@ -41,6 +41,7 @@ pub fn icon_button_with(
         .rounded(r(4.0))
         .text_color(hsla(t.text_primary))
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .hover(move |s| s.bg(hover))
         .tooltip(tip(tooltip))
         .child(content)
@@ -66,6 +67,7 @@ pub fn outline_button(
         .border_color(hsla(t.border_color))
         .text_color(hsla(t.text_primary))
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .hover(move |s| s.bg(hover))
         .tooltip(tip(tooltip))
 }

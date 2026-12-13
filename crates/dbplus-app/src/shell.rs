@@ -8,7 +8,7 @@ use crate::aux_windows::{open_error_window, CredentialPrompt, CredentialPromptEv
 use crate::connection_editor::{ConnectionEditor, EditorEvent};
 use crate::dialogs::DialogHost;
 use crate::menu::ContextMenuHost;
-use crate::toasts::{ToastHost, ToastSpec};
+use crate::toasts::ToastHost;
 use crate::ui::loader::LoaderHost;
 use crate::vault::{VaultEvent, VaultWindow};
 use crate::welcome::{WelcomeEvent, WelcomeScreen};
@@ -57,6 +57,8 @@ struct Open {
     vault: Option<(AnyWindowHandle, WeakEntity<VaultWindow>)>,
     welcome: Option<(AnyWindowHandle, WeakEntity<WelcomeScreen>)>,
     editors: Vec<(AnyWindowHandle, WeakEntity<ConnectionEditor>)>,
+    /// Open workspace windows by connection id (one per connection, re-focused on reopen).
+    workspaces: Vec<(i64, AnyWindowHandle)>,
 }
 
 impl Global for Open {}
@@ -78,23 +80,13 @@ pub fn open_main_window(cx: &mut App) {
     .detach_and_log_err(cx);
 }
 
-fn on_welcome(event: &WelcomeEvent, window: &mut Window, cx: &mut App) {
+fn on_welcome(event: &WelcomeEvent, _window: &mut Window, cx: &mut App) {
     match event {
         WelcomeEvent::NewConnection => open_editor(None, cx),
         WelcomeEvent::EditConnection(id) => open_editor(Some(*id), cx),
         WelcomeEvent::OpenVault => open_vault(cx),
         WelcomeEvent::PromptCredential { id, name } => open_prompt(*id, name.clone(), cx),
-        WelcomeEvent::Connect(connection) => {
-            // The workspace window arrives in Phase 4.
-            crate::toasts::show(
-                window,
-                cx,
-                ToastSpec::info(
-                    "Workspace",
-                    format!("Opening {} is not available yet.", connection.name),
-                ),
-            );
-        }
+        WelcomeEvent::Connect(connection) => open_workspace((**connection).clone(), None, cx),
         WelcomeEvent::CheckForUpdates => {}
     }
 }
@@ -206,4 +198,57 @@ pub fn open_update_window(current: String, new: String, cx: &mut App) {
         cx.new(|cx| WindowRoot::new(view, window, cx))
     })
     .detach_and_log_err(cx);
+}
+
+/// Opens the workspace window for `connection`, or focuses it when it is already open.
+/// `manual` credentials are handed to the session through the app state and never stored.
+pub fn open_workspace(
+    connection: dbplus_core::models::Connection,
+    manual: Option<(String, String)>,
+    cx: &mut App,
+) {
+    use crate::workspace::{WorkspaceSession, WorkspaceWindow};
+    let id = connection.id;
+    let known = cx
+        .global::<Open>()
+        .workspaces
+        .iter()
+        .find(|(c, _)| *c == id)
+        .map(|(_, h)| *h);
+    if let Some(handle) = known {
+        if handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+        {
+            return;
+        }
+    }
+    let key = format!("workspace-{id}-{}", uuid::Uuid::new_v4());
+    if let Some((username, password)) = manual {
+        cx.global::<crate::services::Services>()
+            .backend
+            .state()
+            .store_manual_credentials(key.clone(), username, password);
+    }
+    let title = format!("{} · DB+ SQL Manager", connection.name);
+    let options = WindowKind::Workspace.options(Some(&title), cx);
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let session = cx.new(|_| WorkspaceSession::new(connection.clone(), key));
+        session.update(cx, |s, cx| s.start(None, cx));
+        let view = cx.new(|cx| WorkspaceWindow::new(session, window, cx));
+        cx.global_mut::<Open>()
+            .workspaces
+            .push((id, window.window_handle()));
+        cx.new(|cx| WindowRoot::new(view, window, cx))
+    });
+    opened.detach_and_log_err(cx);
+}
+
+pub fn forget_workspace(handle: AnyWindowHandle, cx: &mut App) {
+    if cx.has_global::<Open>() {
+        cx.global_mut::<Open>()
+            .workspaces
+            .retain(|(_, h)| *h != handle);
+    }
 }

@@ -20,3 +20,4 @@ pub mod ui;
 pub mod vault;
 pub mod welcome;
 pub mod windows;
+pub mod workspace;

@@ -154,15 +154,15 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 
 ### 4a. Workspace window and session
 
-| ID    | Feature                                                                            | Source                             | Status      |
-| ----- | ---------------------------------------------------------------------------------- | ---------------------------------- | ----------- |
-| WS-01 | One workspace window per connection; re-focus if already open                      | `open_connection_window`           | Not started |
-| WS-02 | Session lifecycle: create on open/db switch, close old, close on window close      | `useSession.ts`                    | Not started |
-| WS-03 | Health check polling with latency; reconnect with backoff; offline state           | `useSession.ts`                    | Not started |
-| WS-04 | Switch database within a connection (session recreated, tabs scoped by database)   | `MainInterface.tsx`                | Not started |
-| WS-05 | Switch connection from inside workspace (production confirm, credential prompt)    | `MainApplication.switchConnection` | Not started |
-| WS-06 | Write guard: read-only or capability-gated actions show "Action unavailable" toast | `MainInterface.guardWrite`         | Not started |
-| WS-07 | Remember open tabs per connection; restore on "Continue"                           | `useRememberedTabs.ts`             | Not started |
+| ID    | Feature                                                                            | Source                                                                                                                                                                                                                                             | Status      |
+| ----- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| WS-01 | One workspace window per connection; re-focus if already open                      | `shell::open_workspace`: one window per connection id, re-focus when open; Connect and credential-prompt success both open it (manual credentials handed over through app state, never stored); workspace body is a status placeholder until 4b-4e | In progress |
+| WS-02 | Session lifecycle: create on open/db switch, close old, close on window close      | `WorkspaceSession`: created on open and on database switch (`start(db)`), old one closed, closed on window release; 2 headless tests on a real SQLite file (connect, health, close, error for missing file)                                        | In progress |
+| WS-03 | Health check polling with latency; reconnect with backoff; offline state           | 30 s health ping with latency, reconnect with 0.5/1.5/4 s backoff only for vault-credential or SQLite profiles, `reconnecting` flag; reconnect path not exercised by a test yet                                                                    | In progress |
+| WS-04 | Switch database within a connection (session recreated, tabs scoped by database)   | `MainInterface.tsx`                                                                                                                                                                                                                                | Not started |
+| WS-05 | Switch connection from inside workspace (production confirm, credential prompt)    | `MainApplication.switchConnection`                                                                                                                                                                                                                 | Not started |
+| WS-06 | Write guard: read-only or capability-gated actions show "Action unavailable" toast | `MainInterface.guardWrite`                                                                                                                                                                                                                         | Not started |
+| WS-07 | Remember open tabs per connection; restore on "Continue"                           | `useRememberedTabs.ts`                                                                                                                                                                                                                             | Not started |
 
 ### 4b. Navbar (`layout/Navbar.tsx`)
 

@@ -28,6 +28,9 @@ pub struct ThemedSelect {
     active: usize,
     focus: FocusHandle,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// See `MenuButton`: a press that closes the menu must not be followed by it reopening.
+    closed_by_press: Option<std::time::Instant>,
+    skip_click: bool,
     caret: Transition,
 }
 
@@ -50,6 +53,8 @@ impl ThemedSelect {
             active: 0,
             focus: cx.focus_handle(),
             trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+            closed_by_press: None,
+            skip_click: false,
             caret: Transition::new(std::time::Duration::from_millis(120), easing::ease, 0.0),
         }
     }
@@ -66,6 +71,11 @@ impl ThemedSelect {
     /// Gives the trigger keyboard focus (what a click or Tab does).
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
+    }
+
+    #[doc(hidden)]
+    pub fn close_for_test(&mut self, cx: &mut Context<Self>) {
+        self.set_open(false, cx);
     }
 
     pub fn is_open(&self) -> bool {
@@ -169,8 +179,18 @@ impl Render for ThemedSelect {
             .when(!self.disabled, |el| {
                 el.cursor_pointer()
                     .hover(move |style| style.border_color(hsla(hover_border)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| {
+                            this.skip_click = this.closed_by_press.take().is_some_and(|t| {
+                                t.elapsed() < std::time::Duration::from_millis(100)
+                            });
+                        }),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if this.open {
+                        if std::mem::take(&mut this.skip_click) {
+                            // The press that began this click already closed the list.
+                        } else if this.open {
                             this.set_open(false, cx);
                         } else {
                             window.focus(&this.focus, cx);
@@ -337,6 +357,7 @@ impl Render for ThemedSelect {
                 .occlude()
                 .on_mouse_down_out(cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     if !trigger_bounds.contains(&event.position) {
+                        this.closed_by_press = Some(std::time::Instant::now());
                         this.set_open(false, cx);
                     }
                 }))

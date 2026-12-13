@@ -90,3 +90,26 @@ async fn a_disabled_select_never_opens(cx: &mut TestAppContext) {
     select.update(cx, |s, cx| s.open(cx));
     assert!(!select.read_with(cx, |s, _| s.is_open()));
 }
+
+#[gpui::test]
+async fn clicking_the_trigger_again_closes_the_list_instead_of_reopening_it(
+    cx: &mut TestAppContext,
+) {
+    let changes: Changes = Default::default();
+    let (select, cx) = open(cx, &changes);
+    cx.update(|_, cx| select.update(cx, |s, cx| s.close_for_test(cx)));
+    cx.run_until_parked();
+    let at = gpui::point(gpui::px(20.0), gpui::px(10.0));
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        select.read_with(cx, |s, _| s.is_open()),
+        "first click opens"
+    );
+    cx.simulate_click(at, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !select.read_with(cx, |s, _| s.is_open()),
+        "second click closes"
+    );
+}

@@ -26,6 +26,8 @@ pub struct WorkspaceWindow {
     close_confirm: Entity<CloseConfirm>,
     tabs: Tabs,
     sidebar_open: bool,
+    /// Sidebar width and opacity, 0 ↔ 1 over 0.15 s ease-out (`.sidebar` transition).
+    sidebar_anim: crate::ui::transition::Transition,
     search: String,
     tabs_scroll: ScrollHandle,
     table_views: std::collections::HashMap<String, Entity<TableView>>,
@@ -99,6 +101,11 @@ impl WorkspaceWindow {
             close_confirm,
             tabs: Tabs::default(),
             sidebar_open: true,
+            sidebar_anim: crate::ui::transition::Transition::new(
+                std::time::Duration::from_millis(150),
+                crate::ui::easing::ease_out,
+                1.0,
+            ),
             search: String::new(),
             tabs_scroll: ScrollHandle::new(),
             table_views: std::collections::HashMap::new(),
@@ -847,6 +854,8 @@ impl WorkspaceWindow {
             NavbarEvent::ToggleSidebar => {
                 self.sidebar_open = !self.sidebar_open;
                 let open = self.sidebar_open;
+                self.sidebar_anim
+                    .set_target(if open { 1.0 } else { 0.0 }, std::time::Instant::now());
                 self.navbar.update(cx, |n, cx| n.set_sidebar_open(open, cx));
             }
             NavbarEvent::SearchChanged(text) => {
@@ -954,6 +963,11 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
+        let now = std::time::Instant::now();
+        let sidebar_level = self.sidebar_anim.level(now);
+        if self.sidebar_anim.is_animating(now) {
+            window.request_animation_frame();
+        }
         let content: AnyElement = if let Some(view) = logs_view {
             div().flex_1().min_h_0().child(view).into_any_element()
         } else if let Some(view) = diagram {
@@ -1033,7 +1047,22 @@ impl Render for WorkspaceWindow {
                 h_flex()
                     .flex_1()
                     .min_h_0()
-                    .when(self.sidebar_open, |el| el.child(self.sidebar.clone()))
+                    .when(sidebar_level > 0.0, |el| {
+                        el.child(
+                            div()
+                                .w(r(super::sidebar::WIDTH * sidebar_level))
+                                .h_full()
+                                .flex_none()
+                                .overflow_hidden()
+                                .opacity(sidebar_level)
+                                .child(
+                                    div()
+                                        .w(r(super::sidebar::WIDTH))
+                                        .h_full()
+                                        .child(self.sidebar.clone()),
+                                ),
+                        )
+                    })
                     .child(
                         // `h_flex` centres its children; the column must fill the height instead.
                         v_flex()

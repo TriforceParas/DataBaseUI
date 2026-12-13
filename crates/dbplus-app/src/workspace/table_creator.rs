@@ -609,12 +609,14 @@ fn input_box(t: &Tokens, input: &Entity<InputState>) -> Div {
     div()
         .flex_1()
         .min_w_0()
+        .h(r(34.2))
+        .flex()
+        .items_center()
         .px(r(12.8))
-        .py(r(6.4))
         .rounded(r(6.0))
         .border_1()
         .border_color(hsla(t.border_color))
-        .bg(hsla(t.bg_tertiary))
+        .bg(hsla(t.input_bg))
         .text_size(r(14.4))
         .child(Input::new(input).appearance(false).bordered(false))
 }
@@ -885,7 +887,16 @@ impl Render for TableCreator {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(window, cx);
         let t = *cx.global::<AppTheme>().tokens();
-        let blue = gpui_kit::rgb(0x3b82f6);
+        let accent = hsla(t.accent_primary);
+        let accent_hover = hsla(t.accent_primary.mix(
+            88.0,
+            crate::theme::Color {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 255,
+            },
+        ));
         let rows: Vec<AnyElement> = (0..self.state.columns.len())
             .map(|i| self.column_row(i, &t, cx))
             .collect();
@@ -899,7 +910,8 @@ impl Render for TableCreator {
             .py(r(9.6))
             .items_center()
             .rounded(r(8.0))
-            .bg(blue)
+            .bg(accent)
+            .hover(move |s| s.bg(accent_hover))
             .text_color(gpui_kit::white())
             .text_size(r(14.4))
             .font_weight(FontWeight::MEDIUM)
@@ -924,7 +936,7 @@ impl Render for TableCreator {
             h_flex()
                 .gap(r(12.0))
                 .items_center()
-                .child(input_box(&t, &self.name).py(r(9.6)).text_size(r(15.2)))
+                .child(input_box(&t, &self.name).h(r(41.0)).text_size(r(15.2)))
                 .child(create),
         );
         if let Some(e) = self.error.clone() {

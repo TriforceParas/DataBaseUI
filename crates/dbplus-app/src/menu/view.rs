@@ -175,6 +175,10 @@ pub struct MenuButton {
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// When an outside press last closed the menu: the same press may be on the trigger, and its
+    /// click must then not open the menu again.
+    closed_by_press: Option<std::time::Instant>,
+    skip_click: bool,
 }
 
 impl MenuButton {
@@ -207,6 +211,8 @@ impl MenuButton {
             focus: cx.focus_handle(),
             restore_focus: None,
             trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+            closed_by_press: None,
+            skip_click: false,
         }
     }
 
@@ -287,10 +293,20 @@ impl Render for MenuButton {
             .when(self.disabled, |el| el.opacity(0.5).cursor_not_allowed())
             .when(!self.disabled, |el| {
                 el.cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, _| {
+                            this.skip_click = this.closed_by_press.take().is_some_and(|t| {
+                                t.elapsed() < std::time::Duration::from_millis(100)
+                            });
+                        }),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         // Menus inside clickable cards must not trigger the card.
                         cx.stop_propagation();
-                        if this.open {
+                        if std::mem::take(&mut this.skip_click) {
+                            // The press that began this click already closed the menu.
+                        } else if this.open {
                             this.close(false, window, cx);
                         } else {
                             this.open(window, cx);
@@ -337,6 +353,7 @@ impl Render for MenuButton {
             .on_mouse_down_out(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     if !trigger_bounds.get().contains(&event.position) {
+                        this.closed_by_press = Some(std::time::Instant::now());
                         this.close(false, window, cx);
                     }
                 }),

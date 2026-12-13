@@ -44,7 +44,7 @@ pub fn run() {
         });
 }
 
-fn bind_global_keys(cx: &mut App) {
+pub fn bind_global_keys(cx: &mut App) {
     // Ctrl on Windows/Linux, Cmd on macOS.
     #[cfg(target_os = "macos")]
     let keys = ["cmd-=", "cmd-+", "cmd--", "cmd-0"];
@@ -74,11 +74,14 @@ fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Prefs)
         services.save_prefs();
         services.prefs.zoom
     };
-    for handle in cx.windows() {
-        let _ = handle.update(cx, |_, window, _| {
-            window.set_rem_size(px(BASE_REM * zoom as f32))
-        });
-    }
+    // The action usually fires while its window is mid-update, so apply after it finishes.
+    cx.defer(move |cx| {
+        for handle in cx.windows() {
+            let _ = handle.update(cx, |_, window, _| {
+                window.set_rem_size(px(BASE_REM * zoom as f32))
+            });
+        }
+    });
 }
 
 /// Applies the saved zoom to a window that was just opened.

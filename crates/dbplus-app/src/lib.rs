@@ -14,6 +14,7 @@ pub mod services;
 pub mod shell;
 pub mod startup;
 pub mod theme;
+pub mod theme_picker;
 pub mod toasts;
 pub mod ui;
 pub mod vault;

@@ -37,6 +37,17 @@ fn main() {
                 "Save Failed",
                 "Failed to save connection. The connection name is already used by another profile in this store.",
             );
+        } else if mode == "update" {
+            let options = WindowKind::UpdateNotification.options(None, cx);
+            gpui_kit::open_window(options, cx, |_, cx| {
+                cx.new(|cx| {
+                    let mut w = dbplus_app::aux_windows::UpdateWindow::new("1.0.0-Snapshot-1", "1.0.0-Snapshot-2");
+                    w.set_ready("1.0.0-Snapshot-1", "1.0.0-Snapshot-2", "## What's new\n- **Faster** grid scrolling\n- Fixed [a bug](http://x)\n\n## Fixes\n- Vault refresh", cx);
+                    w.set_progress(40, cx);
+                    w
+                })
+            })
+            .detach_and_log_err(cx);
         } else {
             let options = WindowKind::CredentialPrompt.options(None, cx);
             gpui_kit::open_window(options, cx, |window, cx| {

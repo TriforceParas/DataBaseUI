@@ -196,3 +196,14 @@ pub fn open_prompt(id: i64, name: String, cx: &mut App) {
     })
     .detach_and_log_err(cx);
 }
+
+/// The update window; the updater (Phase 9) drives the returned view.
+pub fn open_update_window(current: String, new: String, cx: &mut App) {
+    let options = WindowKind::UpdateNotification.options(None, cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::app::apply_zoom(window, cx);
+        let view = cx.new(|_| crate::aux_windows::UpdateWindow::new(current, new));
+        cx.new(|cx| WindowRoot::new(view, window, cx))
+    })
+    .detach_and_log_err(cx);
+}

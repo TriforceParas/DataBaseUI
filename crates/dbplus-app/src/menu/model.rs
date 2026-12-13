@@ -67,6 +67,10 @@ impl<A> ItemSpec<A> {
 pub enum Entry<A> {
     Item(ItemSpec<A>),
     Separator,
+    /// Small uppercase heading (`menuSectionLabel`).
+    Section(String),
+    /// Italic muted line such as "No saved connections" (`menuEmpty`).
+    Empty(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -37,6 +37,23 @@ fn panel<T: 'static>(
             .my(r(4.0))
             .bg(hsla(t.border_color))
             .into_any_element(),
+        Entry::Section(text) => div()
+            .px(r(10.0))
+            .pt(r(6.0))
+            .pb(r(4.0))
+            .text_size(r(10.88))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(t.text_muted))
+            .child(text.to_uppercase())
+            .into_any_element(),
+        Entry::Empty(text) => div()
+            .px(r(10.0))
+            .py(r(6.0))
+            .text_size(r(12.8))
+            .italic()
+            .text_color(hsla(t.text_muted))
+            .child(text.clone())
+            .into_any_element(),
         Entry::Item(item) => {
             let (fg, icon_fg) = if item.danger {
                 (t.error, t.error)
@@ -145,7 +162,7 @@ pub enum Placement {
 pub struct MenuButton {
     id: SharedString,
     /// Builds the trigger's content from `open`; the chevron is appended unless hidden.
-    trigger: Rc<dyn Fn(bool) -> AnyElement>,
+    trigger: Rc<dyn Fn(bool, &crate::theme::Tokens) -> AnyElement>,
     entries: Vec<Entry<Action>>,
     align: Align,
     placement: Placement,
@@ -162,6 +179,16 @@ impl MenuButton {
     pub fn new(
         id: impl Into<SharedString>,
         trigger: impl Fn(bool) -> AnyElement + 'static,
+        entries: Vec<Entry<Action>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::themed(id, move |open, _| trigger(open), entries, cx)
+    }
+
+    /// Like `new`, with the theme tokens available to the trigger.
+    pub fn themed(
+        id: impl Into<SharedString>,
+        trigger: impl Fn(bool, &crate::theme::Tokens) -> AnyElement + 'static,
         entries: Vec<Entry<Action>>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -248,7 +275,7 @@ impl Render for MenuButton {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
         let bounds = self.trigger_bounds.clone();
-        let content = (self.trigger)(self.open);
+        let content = (self.trigger)(self.open, &t);
         let trigger = div()
             .id(SharedString::from(format!("{}-trigger", self.id)))
             .relative()

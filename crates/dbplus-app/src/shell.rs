@@ -69,7 +69,7 @@ pub fn open_main_window(cx: &mut App) {
     gpui_kit::open_window(options, cx, |window, cx| {
         crate::app::apply_zoom(window, cx);
         let welcome = cx.new(|cx| WelcomeScreen::new(window, cx));
-        cx.global_mut::<Open>().welcome = Some((window.window_handle(), welcome.downgrade()));
+        cx.default_global::<Open>().welcome = Some((window.window_handle(), welcome.downgrade()));
         window
             .subscribe(&welcome, cx, |_, event: &WelcomeEvent, window, cx| {
                 on_welcome(event, window, cx)
@@ -112,7 +112,7 @@ pub fn open_editor(id: Option<i64>, cx: &mut App) {
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::app::apply_zoom(window, cx);
         let editor = cx.new(|cx| ConnectionEditor::new(id, window, cx));
-        cx.global_mut::<Open>()
+        cx.default_global::<Open>()
             .editors
             .push((window.window_handle(), editor.downgrade()));
         window
@@ -150,10 +150,10 @@ pub fn open_vault(cx: &mut App) {
     gpui_kit::open_window(options, cx, |window, cx| {
         crate::app::apply_zoom(window, cx);
         let vault = cx.new(|cx| VaultWindow::new(window, cx));
-        cx.global_mut::<Open>().vault = Some((window.window_handle(), vault.downgrade()));
+        cx.default_global::<Open>().vault = Some((window.window_handle(), vault.downgrade()));
         window
             .subscribe(&vault, cx, |_, _: &VaultEvent, _, cx| {
-                let editors = cx.global::<Open>().editors.clone();
+                let editors = cx.default_global::<Open>().editors.clone();
                 for (handle, editor) in editors {
                     let _ = handle.update(cx, |_, window, cx| {
                         if let Some(editor) = editor.upgrade() {
@@ -210,7 +210,7 @@ pub fn open_workspace(
     use crate::workspace::{WorkspaceSession, WorkspaceWindow};
     let id = connection.id;
     let known = cx
-        .global::<Open>()
+        .default_global::<Open>()
         .workspaces
         .iter()
         .find(|(c, _)| *c == id)
@@ -237,7 +237,7 @@ pub fn open_workspace(
         let session = cx.new(|_| WorkspaceSession::new(connection.clone(), key));
         session.update(cx, |s, cx| s.start(None, cx));
         let view = cx.new(|cx| WorkspaceWindow::new(session, window, cx));
-        cx.global_mut::<Open>()
+        cx.default_global::<Open>()
             .workspaces
             .push((id, window.window_handle()));
         cx.new(|cx| WindowRoot::new(view, window, cx))
@@ -247,7 +247,7 @@ pub fn open_workspace(
 
 pub fn forget_workspace(handle: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<Open>() {
-        cx.global_mut::<Open>()
+        cx.default_global::<Open>()
             .workspaces
             .retain(|(_, h)| *h != handle);
     }

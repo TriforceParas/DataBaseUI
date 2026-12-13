@@ -1,6 +1,7 @@
 //! Shared look-and-feel helpers used by every window.
 
 pub mod assets;
+pub mod buttons;
 pub mod db_icon;
 pub mod easing;
 pub mod form;

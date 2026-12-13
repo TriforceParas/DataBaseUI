@@ -79,7 +79,9 @@ pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Pr
     cx.defer(move |cx| {
         for handle in cx.windows() {
             let _ = handle.update(cx, |_, window, _| {
-                window.set_rem_size(px(BASE_REM * zoom as f32))
+                window.set_rem_size(px(BASE_REM * zoom as f32));
+                // Without this the window keeps showing the old size until something else repaints.
+                window.refresh();
             });
         }
     });

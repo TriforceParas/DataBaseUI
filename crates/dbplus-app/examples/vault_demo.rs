@@ -59,6 +59,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
             let options = WindowKind::Vault.options(Some("Vault demo"), cx);
             gpui_kit::open_window(options, cx, move |window, cx| {
                 let vault = cx.new(|cx| VaultWindow::new(window, cx));

@@ -69,6 +69,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
             let options = WindowKind::ConnectionEditor.options(Some("Connection editor demo"), cx);
             let mode = mode.clone();
             gpui_kit::open_window(options, cx, move |window, cx| {

@@ -56,6 +56,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
             dbplus_app::shell::open_workspace(connection, None, cx);
             if let Ok(table) = std::env::var("DEMO_TABLE") {
                 cx.spawn(async move |cx| {

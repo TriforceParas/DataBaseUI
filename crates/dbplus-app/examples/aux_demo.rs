@@ -31,6 +31,7 @@ fn main() {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));
         gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
         if mode == "error" {
             open_error_window(
                 cx,

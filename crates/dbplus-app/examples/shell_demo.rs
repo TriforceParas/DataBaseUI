@@ -269,6 +269,7 @@ fn main() {
         .run(move |cx| {
             gpui_kit::init(cx);
             gpui_theme::apply(resolve(&theme), cx);
+            dbplus_app::app::bind_global_keys(cx);
             let kind = if std::env::var("DEMO").is_ok_and(|d| d.starts_with("titlebar")) {
                 dbplus_app::windows::WindowKind::Workspace
             } else {

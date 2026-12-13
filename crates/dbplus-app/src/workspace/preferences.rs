@@ -359,7 +359,18 @@ impl Render for Preferences {
                             .relative()
                             .w_full()
                             .child(
-                                canvas(move |bounds, _, _| measure.set(bounds), |_, _, _, _| {})
+                                canvas(
+                                    move |bounds, window, _| {
+                                        // The preview is drawn from this width, so a first or
+                                        // changed measurement needs one more frame.
+                                        let before = measure.get().size.width;
+                                        measure.set(bounds);
+                                        if (f32::from(before) - f32::from(bounds.size.width)).abs() > 0.5 {
+                                            window.refresh();
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
                                     .absolute()
                                     .size_full(),
                             )

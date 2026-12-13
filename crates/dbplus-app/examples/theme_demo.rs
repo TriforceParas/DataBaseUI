@@ -30,6 +30,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
             let mut options = WindowKind::Main.options(Some("Themes"), cx);
             options.window_bounds = Some(WindowBounds::Windowed(Bounds::centered(
                 None,

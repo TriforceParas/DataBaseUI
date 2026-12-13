@@ -170,6 +170,7 @@ fn main() {
             gpui_kit::init(cx);
             cx.set_global(Services::new(booted));
             gpui_theme::apply(resolve("midnight-blue"), cx);
+            dbplus_app::app::bind_global_keys(cx);
             let options = WindowKind::Main.options(Some("Welcome demo"), cx);
             gpui_kit::open_window(options, cx, |window, cx| {
                 let welcome = cx.new(|cx| WelcomeScreen::new(window, cx));

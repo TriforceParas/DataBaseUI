@@ -261,8 +261,8 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | SQ-01 | List per connection + database                          | In progress |
 | SQ-02 | Save new, update existing, delete                       | In progress |
 | SQ-03 | Open in tab; run immediately (sidebar ▶ / context menu) | In progress |
-| SQ-04 | Toasts for saved / failed                               | Not started |
-| SQ-05 | Search filter in sidebar                                | Not started |
+| SQ-04 | Toasts for saved / failed                               | In progress |
+| SQ-05 | Search filter in sidebar                                | In progress |
 | SQ-06 | Logged as app events                                    | In progress |
 
 ### 5d. Editor parity (`UI_PARITY_SPEC.md` §6)

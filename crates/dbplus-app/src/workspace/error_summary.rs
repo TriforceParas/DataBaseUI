@@ -55,7 +55,12 @@ impl ErrorSummary {
     }
 }
 
-fn item(t: &crate::theme::Tokens, row: &ErrorRow, border: Color) -> impl IntoElement {
+fn item(
+    t: &crate::theme::Tokens,
+    row: &ErrorRow,
+    border: Color,
+    code: SharedString,
+) -> impl IntoElement {
     // No per-side border colour in GPUI: the 4 px accent is its own strip.
     h_flex()
         .mb(r(8.0))
@@ -84,7 +89,7 @@ fn item(t: &crate::theme::Tokens, row: &ErrorRow, border: Color) -> impl IntoEle
                         .pt(r(4.0))
                         .border_t_1()
                         .border_color(hsla(t.border_color))
-                        .font_family("JetBrains Mono")
+                        .font_family(code)
                         .text_size(r(12.8))
                         .text_color(hsla(t.text_secondary))
                         .child(row.error.clone()),
@@ -95,6 +100,7 @@ fn item(t: &crate::theme::Tokens, row: &ErrorRow, border: Color) -> impl IntoEle
 impl Render for ErrorSummary {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
+        let code = crate::ui::fonts::code(cx);
         let red = Color {
             r: 239,
             g: 68,
@@ -198,7 +204,7 @@ impl Render for ErrorSummary {
                                     red,
                                     format!("Foreign Key Constraints ({})", fk.len()),
                                 ))
-                                .children(fk.iter().map(|row| item(&t, row, red)))
+                                .children(fk.iter().map(|row| item(&t, row, red, code.clone())))
                                 .when(self.can_retry, |el| {
                                     el.child(
                                         h_flex()
@@ -233,7 +239,7 @@ impl Render for ErrorSummary {
                                     amber,
                                     format!("General Errors ({})", other.len()),
                                 ))
-                                .children(other.iter().map(|row| item(&t, row, amber))),
+                                .children(other.iter().map(|row| item(&t, row, amber, code.clone()))),
                         )
                     }),
             )

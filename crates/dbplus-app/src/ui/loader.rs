@@ -1,8 +1,11 @@
 //! Blocking loader (port of `FullscreenLoader.tsx`, `LoadingBadge.tsx` and their CSS): a dimmed
 //! backdrop with a card holding a spinner ring around a tinted tile, a database cylinder whose
-//! bands light up top to bottom, a message and an optional detail line.
+//! bands light up top to bottom, a message and an optional detail line. The diagram variant (two
+//! tables whose link draws itself) replaces the Tauri app's separate processing window (G-08,
+//! `ScreenshotProgress.tsx`).
 
 use gpui_kit::component::v_flex;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::easing;
@@ -16,6 +19,9 @@ const BACKDROP_FADE: f32 = 0.18;
 const CARD_RISE: f32 = 0.26;
 const BAND_PERIOD: f32 = 1.5;
 const BAND_DIM: f32 = 0.3;
+const LINK_PERIOD: f32 = 1.6;
+/// Dash length of the diagram link in icon units (24 per icon), as in the CSS.
+const LINK_DASH: f32 = 14.0;
 
 /// Opacity of a cylinder band at `elapsed` seconds. Each band cycles dim -> bright (at 40%) -> dim,
 /// each interval eased on its own, and is held dim until its own start `delay` has passed.
@@ -29,6 +35,66 @@ pub fn band_opacity(elapsed: f32, delay: f32) -> f32 {
     } else {
         1.0 - (1.0 - BAND_DIM) * easing::ease_in_out((phase - 0.4) / 0.6)
     }
+}
+
+/// `(drawn length in icon units, opacity)` of the diagram link at `elapsed` seconds: it draws
+/// itself (0-55%), fades (55-85%) and stays hidden until the cycle repeats (`link-draw`).
+pub fn link_draw(elapsed: f32) -> (f32, f32) {
+    let phase = (elapsed.max(0.0) % LINK_PERIOD) / LINK_PERIOD;
+    if phase < 0.55 {
+        (LINK_DASH * easing::ease_in_out(phase / 0.55), 1.0)
+    } else if phase < 0.85 {
+        (LINK_DASH, 1.0 - easing::ease_in_out((phase - 0.55) / 0.3))
+    } else {
+        (LINK_DASH, 0.0)
+    }
+}
+
+/// The diagram icon: two tables and the `M7 10v7.5h6` link between them, drawn up to its
+/// animated length.
+pub fn diagram_icon(size: f32, color: Hsla, elapsed: f32, reduce_motion: bool) -> impl IntoElement {
+    let (drawn, opacity) = if reduce_motion {
+        (LINK_DASH, 1.0)
+    } else {
+        link_draw(elapsed)
+    };
+    let unit = size / 24.0;
+    let stroke = 1.8;
+    let down = drawn.min(7.5);
+    let across = (drawn - 7.5).clamp(0.0, 6.0);
+    // Round caps: each segment extends half a stroke past its ends.
+    let segment = |x: f32, y: f32, w: f32, h: f32| {
+        div()
+            .absolute()
+            .left(r((x - stroke / 2.0) * unit))
+            .top(r((y - stroke / 2.0) * unit))
+            .w(r((w + stroke) * unit))
+            .h(r((h + stroke) * unit))
+            .rounded_full()
+            .bg(color)
+    };
+    div()
+        .relative()
+        .size(r(size))
+        .child(
+            svg()
+                .path("app-art/loader-diagram-base.svg")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .text_color(color),
+        )
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .opacity(opacity)
+                .when(drawn > 0.0, |el| el.child(segment(7.0, 10.0, 0.0, down)))
+                .when(across > 0.0, |el| el.child(segment(7.0, 17.5, across, 0.0))),
+        )
 }
 
 /// `(backdrop opacity, card opacity, card rise 0..1)` after `elapsed` seconds since it was shown.
@@ -104,6 +170,16 @@ pub fn loading_badge(size: f32, tokens: &Tokens, icon: impl IntoElement) -> impl
 pub struct LoaderSpec {
     pub message: String,
     pub detail: Option<String>,
+    pub icon: LoaderIcon,
+}
+
+/// The picture in the loader's badge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoaderIcon {
+    #[default]
+    Database,
+    /// Two tables and a link: the schema diagram is being saved as an image.
+    Diagram,
 }
 
 impl LoaderSpec {
@@ -111,7 +187,13 @@ impl LoaderSpec {
         Self {
             message: message.into(),
             detail: None,
+            icon: LoaderIcon::Database,
         }
+    }
+
+    pub fn icon(mut self, icon: LoaderIcon) -> Self {
+        self.icon = icon;
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<String>) -> Self {
@@ -211,11 +293,17 @@ impl Render for LoaderHost {
                 spread_radius: px(0.),
                 inset: false,
             }])
-            .child(loading_badge(
-                68.0,
-                &t,
-                database_icon(68.0 * 0.7 * 0.5, hsla(t.accent_primary), elapsed, reduce),
-            ))
+            .child(loading_badge(68.0, &t, {
+                let (size, color) = (68.0 * 0.7 * 0.5, hsla(t.accent_primary));
+                match spec.icon {
+                    LoaderIcon::Database => {
+                        database_icon(size, color, elapsed, reduce).into_any_element()
+                    }
+                    LoaderIcon::Diagram => {
+                        diagram_icon(size, color, elapsed, reduce).into_any_element()
+                    }
+                }
+            }))
             .child(
                 v_flex()
                     .items_center()
@@ -255,7 +343,19 @@ impl Render for LoaderHost {
 
 #[cfg(test)]
 mod tests {
-    use super::{band_opacity, entrance, BAND_DIM};
+    use super::{band_opacity, entrance, link_draw, BAND_DIM, LINK_DASH};
+
+    #[test]
+    fn the_diagram_link_draws_fades_and_repeats() {
+        assert_eq!(link_draw(0.0), (0.0, 1.0));
+        let (half, _) = link_draw(0.44);
+        assert!(half > 0.0 && half < LINK_DASH);
+        assert_eq!(link_draw(0.88), (LINK_DASH, 1.0), "fully drawn at 55%");
+        let (_, fading) = link_draw(1.12);
+        assert!(fading > 0.0 && fading < 1.0);
+        assert_eq!(link_draw(1.5).1, 0.0, "hidden before the next cycle");
+        assert_eq!(link_draw(1.6), (0.0, 1.0), "repeats");
+    }
 
     #[test]
     fn bands_wait_for_their_delay_then_pulse() {

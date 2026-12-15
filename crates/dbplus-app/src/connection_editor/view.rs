@@ -985,7 +985,7 @@ impl Render for ConnectionEditor {
                         .rounded(r(4.0))
                         .bg(hsla(t.bg_primary))
                         .text_color(hsla(t.text_primary))
-                        .font_family("monospace")
+                        .font_family(crate::ui::fonts::code(cx))
                         .child(text)
                 };
                 v_flex()

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Exports every react-icons glyph the React renderer imports as an SVG for the GPUI app, plus a typed
+ * Exports every react-icons glyph the React renderer imports (plus `gpuiOnly`) as an SVG for the GPUI app, plus a typed
  * Rust enum (`AppIcon`) so a missing icon is a compile error rather than a blank square.
  *
  *   bun scripts/export-icons.mjs            write crates/dbplus-app/assets/app-icons/*.svg and src/ui/icon_names.rs
@@ -19,6 +19,9 @@ const srcDir = join(root, 'src');
 const outDir = join(root, 'crates/dbplus-app/assets/app-icons');
 const enumFile = join(root, 'crates/dbplus-app/src/ui/icon_names.rs');
 const check = process.argv.includes('--check');
+
+/** Icons only the GPUI app uses (features added during the migration), as `[name, pack]`. */
+const gpuiOnly = [['RiFontSize', 'ri']];
 
 function sourceFiles(dir) {
     return readdirSync(dir).flatMap((name) => {
@@ -41,6 +44,7 @@ function usedIcons() {
             }
         }
     }
+    for (const [name, pack] of gpuiOnly) found.set(name, pack);
     return new Map([...found].sort(([a], [b]) => a.localeCompare(b)));
 }
 

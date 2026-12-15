@@ -202,7 +202,7 @@ impl Render for UpdateWindow {
                                     .items_center()
                                     .gap(r(6.0))
                                     .mt(r(4.0))
-                                    .font_family("JetBrains Mono")
+                                    .font_family(crate::ui::fonts::code(cx))
                                     .text_size(r(12.8))
                                     .text_color(muted)
                                     .child(if self.current.is_empty() { "current".to_string() } else { self.current.clone() })

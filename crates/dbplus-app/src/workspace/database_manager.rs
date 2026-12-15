@@ -817,7 +817,7 @@ impl DatabaseManager {
             .into_any_element()
     }
 
-    fn log_view(&self, t: &Tokens) -> AnyElement {
+    fn log_view(&self, t: &Tokens, code: SharedString) -> AnyElement {
         let lines: Vec<AnyElement> = self
             .logs
             .iter()
@@ -842,7 +842,7 @@ impl DatabaseManager {
             .overflow_y_scroll()
             .rounded(r(6.0))
             .bg(hsla(t.bg_tertiary))
-            .font_family("monospace")
+            .font_family(code)
             .text_size(r(12.8))
             .children(lines)
             .into_any_element()
@@ -895,7 +895,7 @@ impl Render for DatabaseManager {
         }
         content = content.child(body);
         if !self.logs.is_empty() {
-            content = content.child(self.log_view(&t));
+            content = content.child(self.log_view(&t, crate::ui::fonts::code(cx)));
         }
         v_flex()
             .id("database-manager")

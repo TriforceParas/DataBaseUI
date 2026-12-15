@@ -816,6 +816,18 @@ async fn the_sql_editor_runs_statements_guards_risky_ones_and_times_out(cx: &mut
         db.q("SELECT name FROM users WHERE id = 1")
     );
 
+    // A function with a `$$` body containing semicolons runs as one statement (C-10).
+    run(
+        cx,
+        "CREATE FUNCTION twice(n int) RETURNS int AS $$ BEGIN RETURN n * 2; END; $$ LANGUAGE plpgsql;
+         SELECT twice(21) AS answer",
+    );
+    query_idle(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.output().error, None);
+        assert_eq!(v.output().sets.last().unwrap().rows[0][0], "42");
+    });
+
     run(cx, "DELETE FROM orders");
     assert_eq!(answer(cx, false).await, "Confirm risky query");
     query_idle(cx, &view).await;

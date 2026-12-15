@@ -379,7 +379,7 @@ impl Render for FilterModal {
                     .rounded(r(6.0))
                     .bg(hsla(t.bg_primary))
                     .text_color(hsla(t.text_secondary))
-                    .font_family("monospace")
+                    .font_family(crate::ui::fonts::code(cx))
                     .text_size(r(11.52))
                     .child(
                         div()

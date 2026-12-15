@@ -204,10 +204,10 @@ fn destructive_statement_reason(statement: &str) -> Option<&'static str> {
 
 pub fn query_safety_confirmation(
     query: &str,
-    mysql: bool,
+    engine: &str,
     environment: &str,
 ) -> Option<QuerySafetyConfirmation> {
-    let statements = split_sql_statements(query, mysql);
+    let statements = split_sql_statements(query, engine);
     for statement in &statements {
         if let Some(reason) = destructive_statement_reason(statement) {
             return Some(QuerySafetyConfirmation {
@@ -229,8 +229,8 @@ pub fn query_safety_confirmation(
     None
 }
 
-pub fn is_read_only_query(query: &str, mysql: bool) -> bool {
-    split_sql_statements(query, mysql)
+pub fn is_read_only_query(query: &str, engine: &str) -> bool {
+    split_sql_statements(query, engine)
         .iter()
         .filter(|statement| !statement.trim().is_empty())
         .all(|statement| is_read_only_statement(statement))
@@ -297,27 +297,29 @@ mod tests {
     #[test]
     fn destructive_queries_require_an_explicit_phrase() {
         let unbounded =
-            query_safety_confirmation("UPDATE users SET active = 0", false, "development")
+            query_safety_confirmation("UPDATE users SET active = 0", "postgres", "development")
                 .expect("unbounded update should be detected");
         assert_eq!(unbounded.phrase, DESTRUCTIVE_QUERY_CONFIRMATION);
         assert!(query_safety_confirmation(
             "UPDATE users SET active = 0 WHERE id = 42",
-            false,
+            "postgres",
             "development"
         )
         .is_none());
-        assert!(query_safety_confirmation("DROP TABLE users", false, "test").is_some());
+        assert!(query_safety_confirmation("DROP TABLE users", "postgres", "test").is_some());
     }
 
     #[test]
     fn production_writes_require_a_separate_confirmation() {
         let risk = query_safety_confirmation(
             "UPDATE users SET active = 0 WHERE id = 42",
-            false,
+            "postgres",
             "production",
         )
         .expect("production write should require confirmation");
         assert_eq!(risk.phrase, PRODUCTION_QUERY_CONFIRMATION);
-        assert!(query_safety_confirmation("SELECT * FROM users", false, "production").is_none());
+        assert!(
+            query_safety_confirmation("SELECT * FROM users", "postgres", "production").is_none()
+        );
     }
 }

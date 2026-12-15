@@ -766,6 +766,15 @@ async fn the_sql_editor_runs_statements_guards_risky_ones_and_times_out(cx: &mut
         assert_eq!(o.sets[1].columns, ["n"]);
     });
 
+    // A `#` comment holding a quote and a `;` does not split or open a string.
+    run(cx, "SELECT 7 AS n # it's ; not a split\n");
+    query_idle(cx, &view).await;
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.output().error, None);
+        assert_eq!(v.output().sets.len(), 1);
+        assert_eq!(v.output().sets[0].rows[0][0], "7");
+    });
+
     run(cx, "SELEC nonsense");
     query_idle(cx, &view).await;
     let error = view

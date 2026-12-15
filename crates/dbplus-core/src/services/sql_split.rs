@@ -2,8 +2,8 @@
 //! Semicolons inside string literals, quoted identifiers, comments and Postgres dollar-quoted
 //! bodies do not end a statement. Offsets are byte offsets into the input.
 //!
-//! This is separate from `utils::split_sql_statements`, which the execution and read-only policy
-//! paths still use; see the migration tracker (C-10) before merging the two.
+//! The editor, execution and the read-only / risky-query checks all use this splitter
+//! (`utils::split_sql_statements` delegates here), so the checks see the statements that run.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SqlStatement {
@@ -23,6 +23,8 @@ pub struct SplitOptions {
     pub dollar_quotes: bool,
     /// `[bracketed identifiers]` (SQL Server).
     pub bracket_identifiers: bool,
+    /// `# comment` to the end of the line (MySQL).
+    pub hash_comments: bool,
 }
 
 impl SplitOptions {
@@ -31,6 +33,7 @@ impl SplitOptions {
             backslash_escapes: engine == "mysql",
             dollar_quotes: engine == "postgres",
             bracket_identifiers: engine == "mssql",
+            hash_comments: engine == "mysql",
         }
     }
 }
@@ -53,13 +56,28 @@ fn is_blank(text: &str) -> bool {
     }
 }
 
+/// A Postgres dollar-quote opener at the start of `text`: `$$` or `$tag$`, where the tag is an
+/// identifier (letters, digits after the first character, underscores, non-ASCII letters).
 fn dollar_tag(text: &str) -> Option<&str> {
     let rest = text.strip_prefix('$')?;
-    let name_len = rest
-        .bytes()
-        .take_while(|b| b.is_ascii_alphabetic() || *b == b'_')
-        .count();
+    let mut name_len = 0;
+    for (i, ch) in rest.char_indices() {
+        let allowed = ch.is_alphabetic() || ch == '_' || (i > 0 && ch.is_ascii_digit());
+        if !allowed {
+            break;
+        }
+        name_len = i + ch.len_utf8();
+    }
     (rest.as_bytes().get(name_len) == Some(&b'$')).then(|| &text[..name_len + 2])
+}
+
+/// Whether the byte before `i` continues an identifier or a parameter (`a$b`, `$1`), in which
+/// case a `$` there is part of that token, not the start of a dollar quote.
+fn continues_token(sql: &str, i: usize) -> bool {
+    sql[..i]
+        .chars()
+        .next_back()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
 pub fn split_statements(sql: &str, options: SplitOptions) -> Vec<SqlStatement> {
@@ -110,7 +128,10 @@ pub fn split_statements(sql: &str, options: SplitOptions) -> Vec<SqlStatement> {
             b'[' if options.bracket_identifiers => {
                 i = sql[i + 1..].find(']').map_or(sql.len(), |n| i + 1 + n + 1);
             }
-            b'$' if options.dollar_quotes => {
+            b'#' if options.hash_comments => {
+                i = sql[i..].find('\n').map_or(sql.len(), |n| i + n + 1);
+            }
+            b'$' if options.dollar_quotes && !continues_token(sql, i) => {
                 if let Some(tag) = dollar_tag(&sql[i..]) {
                     i = sql[i + tag.len()..]
                         .find(tag)
@@ -235,5 +256,46 @@ mod tests {
                 let _ = split_statements(sql, SplitOptions::for_engine(engine));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod execution_tests {
+    use crate::services::query_policy::is_read_only_query;
+    use crate::utils::split_sql_statements;
+
+    #[test]
+    fn postgres_function_bodies_stay_whole() {
+        let sql = "CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql;
+                   CREATE FUNCTION g() RETURNS int AS $body1$ SELECT 2; $body1$ LANGUAGE sql;
+                   SELECT f()";
+        let statements = split_sql_statements(sql, "postgres");
+        assert_eq!(statements.len(), 3, "{statements:#?}");
+        assert!(statements[0].ends_with("LANGUAGE plpgsql"));
+        assert!(statements[1].contains("$body1$ SELECT 2; $body1$"));
+    }
+
+    #[test]
+    fn a_dollar_inside_a_name_or_parameter_does_not_open_a_quote() {
+        // Postgres reads `a$b$` as one identifier, so the `;` after it ends the statement.
+        let sql = "SELECT a$b$ FROM t; DROP TABLE x; SELECT $b$";
+        let statements = split_sql_statements(sql, "postgres");
+        assert_eq!(statements.len(), 3, "{statements:#?}");
+        assert!(!is_read_only_query(sql, "postgres"));
+        assert_eq!(
+            split_sql_statements("SELECT $1; SELECT $2", "postgres").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn mysql_hash_comments_and_comment_only_segments() {
+        let sql = "SELECT 1 # it's a comment ; not a split\n; -- only a comment\n";
+        assert_eq!(split_sql_statements(sql, "mysql").len(), 1);
+        // Elsewhere `#` is not a comment, so the quote opens a string as the server sees it.
+        assert_eq!(
+            split_sql_statements("SELECT '#'; SELECT 2", "postgres").len(),
+            2
+        );
     }
 }

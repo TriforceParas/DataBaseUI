@@ -4,6 +4,7 @@ pub mod assets;
 pub mod buttons;
 pub mod db_icon;
 pub mod easing;
+pub mod fonts;
 pub mod form;
 pub mod keys;
 #[rustfmt::skip]

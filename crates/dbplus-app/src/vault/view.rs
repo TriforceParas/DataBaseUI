@@ -503,7 +503,7 @@ impl Render for VaultWindow {
                         .px(r(10.88))
                         .py(r(5.0))
                         .min_h(r(105.0))
-                        .font_family("monospace")
+                        .font_family(crate::ui::fonts::code(cx))
                         .text_size(r(12.16))
                         .child(Textarea::new(self.area(slot)).appearance(false).bordered(false)),
                 )

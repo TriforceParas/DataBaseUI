@@ -323,7 +323,7 @@ impl Render for DialogHost {
                                 .rounded(r(4.0))
                                 .bg(hsla(tokens.bg_tertiary))
                                 .text_color(hsla(tokens.text_primary))
-                                .font_family("JetBrains Mono")
+                                .font_family(crate::ui::fonts::code(cx))
                                 .child(expected.clone()),
                         )
                         .child("to continue"),
@@ -354,7 +354,7 @@ impl Render for DialogHost {
                             .bg(hsla(tokens.input_bg))
                             .text_color(hsla(tokens.text_primary))
                             .text_size(r(13.6))
-                            .font_family("JetBrains Mono")
+                            .font_family(crate::ui::fonts::code(cx))
                             .child(
                                 Input::new(&input)
                                     .appearance(false)

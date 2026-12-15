@@ -16,6 +16,8 @@ pub const ZOOM_MIN: f64 = 0.5;
 pub const ZOOM_MAX: f64 = 2.0;
 pub const ZOOM_STEP: f64 = 0.1;
 pub const MAX_REMEMBERED_TABS: usize = 12;
+/// Longest font family name kept; anything longer is not a real family.
+pub const MAX_FONT_NAME: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -56,6 +58,11 @@ pub struct Prefs {
     pub enable_change_log: bool,
     pub default_export_path: String,
     pub skipped_update_version: Option<String>,
+    /// Interface font family; empty means the bundled default (Inter).
+    pub ui_font: String,
+    /// Font family for the SQL editor and other code text; empty means the bundled default
+    /// (JetBrains Mono).
+    pub code_font: String,
     /// Keyed by connection id.
     pub workspaces: BTreeMap<String, WorkspaceMemory>,
 }
@@ -68,6 +75,8 @@ impl Default for Prefs {
             enable_change_log: true,
             default_export_path: String::new(),
             skipped_update_version: None,
+            ui_font: String::new(),
+            code_font: String::new(),
             workspaces: BTreeMap::new(),
         }
     }
@@ -91,6 +100,8 @@ impl Prefs {
 
     fn sanitized(mut self) -> Prefs {
         self.zoom = clamp_zoom(self.zoom);
+        self.ui_font = clean_font_name(&self.ui_font);
+        self.code_font = clean_font_name(&self.code_font);
         for memory in self.workspaces.values_mut() {
             memory.tabs.retain(RememberedTab::is_valid);
             memory.tabs.truncate(MAX_REMEMBERED_TABS);
@@ -104,6 +115,16 @@ impl Prefs {
         let temp: PathBuf = path.with_extension("json.tmp");
         write_private(&temp, &json).map_err(|e| format!("Could not save preferences: {e}"))?;
         std::fs::rename(&temp, path).map_err(|e| format!("Could not save preferences: {e}"))
+    }
+
+    // ---- fonts (Preferences > Fonts)
+
+    pub fn set_ui_font(&mut self, family: &str) {
+        self.ui_font = clean_font_name(family);
+    }
+
+    pub fn set_code_font(&mut self, family: &str) {
+        self.code_font = clean_font_name(family);
     }
 
     // ---- zoom (Ctrl +, Ctrl -, Ctrl 0)
@@ -168,6 +189,17 @@ impl Prefs {
         if self.workspaces.get(key) == Some(&WorkspaceMemory::default()) {
             self.workspaces.remove(key);
         }
+    }
+}
+
+/// A font family name as stored: trimmed, without control characters, and empty (meaning the
+/// default) when it is too long to be a real family.
+pub fn clean_font_name(name: &str) -> String {
+    let name: String = name.trim().chars().filter(|c| !c.is_control()).collect();
+    if name.chars().count() > MAX_FONT_NAME {
+        String::new()
+    } else {
+        name
     }
 }
 
@@ -330,5 +362,27 @@ mod tests {
         prefs.forget_workspace(5);
         assert!(prefs.recall_tabs(5).is_empty());
         assert!(!prefs.take_tab_restore_request(5));
+    }
+
+    #[test]
+    fn font_choices_are_cleaned_and_survive_a_reload() {
+        let dir = dir();
+        let path = dir.join(super::SETTINGS_FILE);
+        let mut prefs = Prefs::default();
+        prefs.set_ui_font("  Noto Sans\n");
+        prefs.set_code_font(&"x".repeat(super::MAX_FONT_NAME + 1));
+        assert_eq!(prefs.ui_font, "Noto Sans");
+        assert_eq!(
+            prefs.code_font, "",
+            "an absurd name falls back to the default"
+        );
+        prefs.save(&path).unwrap();
+        assert_eq!(Prefs::load(&path).ui_font, "Noto Sans");
+
+        std::fs::write(&path, r#"{"code_font":"  Fira Code\u0007 "}"#).unwrap();
+        let loaded = Prefs::load(&path);
+        assert_eq!(loaded.code_font, "Fira Code");
+        assert_eq!(loaded.ui_font, "");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

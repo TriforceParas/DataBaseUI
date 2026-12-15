@@ -217,7 +217,7 @@ impl Render for Changelog {
         let total = self.total();
         let picked = self.selected.len();
         let busy = self.busy;
-        let mono = "monospace";
+        let mono = crate::ui::fonts::code(cx);
 
         let toggle_btn = |id: &'static str, label: &'static str, active: bool, sql: bool| {
             div()
@@ -289,7 +289,7 @@ impl Render for Changelog {
         } else {
             v_flex()
                 .p(r(8.0))
-                .font_family(mono)
+                .font_family(mono.clone())
                 .text_size(r(13.6))
                 .text_color(hsla(t.text_secondary))
                 .child(
@@ -458,7 +458,7 @@ impl Changelog {
         let line = |sign: &'static str, color: Color, text: String| {
             h_flex()
                 .items_center()
-                .font_family("monospace")
+                .font_family(crate::ui::fonts::code(cx))
                 .text_size(r(13.6))
                 .text_color(hsla(color))
                 .child(div().w(r(10.0)).mr(r(8.0)).opacity(0.6).child(sign))
@@ -563,7 +563,7 @@ impl Changelog {
                             )
                             .child(
                                 div()
-                                    .font_family("monospace")
+                                    .font_family(crate::ui::fonts::code(cx))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(group.table.clone()),
                             )

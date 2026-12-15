@@ -19,6 +19,7 @@ pub fn run() {
         .with_assets(crate::ui::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::ui::fonts::register_bundled(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();
@@ -36,6 +37,7 @@ pub fn run() {
                     crate::error_report::install_panic_hook(booted.backend.clone());
                     cx.set_global(Services::new(booted));
                     gpui_theme::apply(theme, cx);
+                    crate::ui::fonts::apply(cx);
                     bind_global_keys(cx);
                     crate::shell::open_main_window(cx);
                 }

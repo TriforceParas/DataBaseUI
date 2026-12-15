@@ -200,7 +200,7 @@ impl Render for DuplicateDialog {
                     .p(r(12.0))
                     .rounded(r(6.0))
                     .bg(hsla(t.bg_tertiary))
-                    .font_family("monospace")
+                    .font_family(crate::ui::fonts::code(cx))
                     .child(self.source.clone()),
             )
             .child(label("New Table Name", 8.0))

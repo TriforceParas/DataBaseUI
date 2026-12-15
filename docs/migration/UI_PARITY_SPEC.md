@@ -16,16 +16,16 @@ The owner's requirement (2026-12-13): **every feature, element and animation in 
 
 All windows open centred. Title bars are native unless marked "custom".
 
-| ID     | Window                      | React route                   | Size (min)          | Flags                                                                                              | Source                      |
-| ------ | --------------------------- | ----------------------------- | ------------------- | -------------------------------------------------------------------------------------------------- | --------------------------- |
-| WIN-01 | Main / welcome              | `/` (no query)                | 1000×700 (600×300)  | Resizable, native decorations, title "SQL UI"                                                      | `tauri.conf.json`           |
-| WIN-02 | Connection workspace        | `?connection_id=`             | 1200×800 (1000×700) | **Custom title bar** (`decorations(false)`), one per connection, re-focus if open                  | `commands/window.rs:97`     |
-| WIN-03 | Connection editor           | `?window=connection`          | 800×700             | Resizable, title "New Connection" / "Edit Connection"                                              | `utils/windowManager.ts:21` |
-| WIN-04 | Credential vault            | `?window=vault`               | 800×600             | Resizable, title "Credential Vault"                                                                | `utils/windowManager.ts:44` |
-| WIN-05 | Credential prompt           | `?window=credential-prompt`   | 400×500             | Not resizable, title "Authentication Required"                                                     | `utils/windowManager.ts:66` |
-| WIN-06 | Error                       | `?window=error`               | 450×300             | Not resizable, always on top, title "Application Error"                                            | `commands/window.rs:40`     |
-| WIN-07 | Update available            | `?window=update-notification` | 640×480 (520×360)   | Resizable, title "Update Available"                                                                | `utils/updateManager.ts:48` |
-| WIN-08 | Processing (diagram export) | `?mode=loading`               | 400×250             | No decorations, **transparent**, always on top, skip taskbar, not resizable; card has 14 px radius | `commands/window.rs:125`    |
+| ID     | Window                      | React route                   | Size (min)          | Flags                                                                                                               | Source                      |
+| ------ | --------------------------- | ----------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| WIN-01 | Main / welcome              | `/` (no query)                | 1000×700 (600×300)  | Resizable, native decorations, title "DB+ SQL Manager" (owner decision 2026-12-17; `tauri.conf.json` said "SQL UI") | `tauri.conf.json`           |
+| WIN-02 | Connection workspace        | `?connection_id=`             | 1200×800 (1000×700) | **Custom title bar** (`decorations(false)`), one per connection, re-focus if open                                   | `commands/window.rs:97`     |
+| WIN-03 | Connection editor           | `?window=connection`          | 800×700             | Resizable, title "New Connection" / "Edit Connection"                                                               | `utils/windowManager.ts:21` |
+| WIN-04 | Credential vault            | `?window=vault`               | 800×600             | Resizable, title "Credential Vault"                                                                                 | `utils/windowManager.ts:44` |
+| WIN-05 | Credential prompt           | `?window=credential-prompt`   | 400×500             | Not resizable, title "Authentication Required"                                                                      | `utils/windowManager.ts:66` |
+| WIN-06 | Error                       | `?window=error`               | 450×300             | Not resizable, always on top, title "Application Error"                                                             | `commands/window.rs:40`     |
+| WIN-07 | Update available            | `?window=update-notification` | 640×480 (520×360)   | Resizable, title "Update Available"                                                                                 | `utils/updateManager.ts:48` |
+| WIN-08 | Processing (diagram export) | `?mode=loading`               | 400×250             | No decorations, **transparent**, always on top, skip taskbar, not resizable; card has 14 px radius                  | `commands/window.rs:125`    |
 
 ## 2. Design tokens (TOK)
 
@@ -201,7 +201,7 @@ The React app uses some plain browser controls whose look comes from the webview
 
 ## 10. README vs code mismatches found
 
-| Topic             | README says | Code does                                                                    | GPUI follows                                                                                      |
-| ----------------- | ----------- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Inserted rows     | Green       | Yellow `rgba(255,230,0,0.15)` in the grid; green in the changelog            | Code                                                                                              |
-| Main window title | (n/a)       | `tauri.conf.json` sets "SQL UI"; `index.html` `<title>` is "DB+ SQL Manager" | Check which one the running app shows on each OS and copy it; ask owner if "SQL UI" is a leftover |
+| Topic             | README says | Code does                                                                    | GPUI follows                                                |
+| ----------------- | ----------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Inserted rows     | Green       | Yellow `rgba(255,230,0,0.15)` in the grid; green in the changelog            | Code                                                        |
+| Main window title | (n/a)       | `tauri.conf.json` sets "SQL UI"; `index.html` `<title>` is "DB+ SQL Manager" | Decided 2026-12-17: "DB+ SQL Manager" on every OS (plan §7) |

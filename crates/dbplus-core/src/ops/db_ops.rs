@@ -265,14 +265,14 @@ pub async fn execute_query(
     };
     let pool = crate::db::get_connection(state, &connection_string).await?;
 
-    let mysql = matches!(pool, PoolWrapper::Mysql(_));
-    if policy.read_only && !is_read_only_query(&query, mysql) {
+    let engine = pool.engine_name();
+    if policy.read_only && !is_read_only_query(&query, engine) {
         return Err(
             "This connection is read-only; only explicitly read-only SQL statements are allowed"
                 .to_string(),
         );
     }
-    if let Some(required) = query_safety_confirmation(&query, mysql, &policy.environment) {
+    if let Some(required) = query_safety_confirmation(&query, engine, &policy.environment) {
         if safety_confirmation.as_deref() != Some(required.phrase) {
             return Err(format!(
                 "QUERY_SAFETY_CONFIRMATION_REQUIRED|{}|{}",
@@ -283,7 +283,7 @@ pub async fn execute_query(
 
     match pool {
         PoolWrapper::Mysql(p) => {
-            let stmts = split_sql_statements(&query, true);
+            let stmts = split_sql_statements(&query, "mysql");
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
@@ -341,7 +341,7 @@ pub async fn execute_query(
             }
         }
         PoolWrapper::Postgres(p) => {
-            let stmts = split_sql_statements(&query, false);
+            let stmts = split_sql_statements(&query, "postgres");
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
@@ -420,7 +420,7 @@ pub async fn execute_query(
             }
         }
         PoolWrapper::Sqlite(p) => {
-            let stmts = split_sql_statements(&query, false);
+            let stmts = split_sql_statements(&query, "sqlite");
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
@@ -452,7 +452,7 @@ pub async fn execute_query(
             Ok(results)
         }
         PoolWrapper::Mssql(client) => {
-            let statements = split_sql_statements(&query, false);
+            let statements = split_sql_statements(&query, "mssql");
             if statements.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
@@ -497,13 +497,13 @@ pub async fn execute_query(
             Ok(results)
         }
         PoolWrapper::Oracle(connection) => {
-            let statements = split_sql_statements(&query, false);
+            let statements = split_sql_statements(&query, "oracle");
             if statements.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
             let read_only_statements: Vec<bool> = statements
                 .iter()
-                .map(|statement| is_read_only_query(statement, false))
+                .map(|statement| is_read_only_query(statement, "oracle"))
                 .collect();
             let connection = connection.clone();
             let task = tokio::task::spawn_blocking(move || {
@@ -1653,7 +1653,7 @@ pub async fn import_schema(
                         let mut file_error = false;
                         match pool {
                             PoolWrapper::Mysql(ref p) => {
-                                let stmts = split_sql_statements(&sql, true);
+                                let stmts = split_sql_statements(&sql, "mysql");
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;
@@ -1666,7 +1666,7 @@ pub async fn import_schema(
                                 }
                             }
                             PoolWrapper::Postgres(ref p) => {
-                                let stmts = split_sql_statements(&sql, false);
+                                let stmts = split_sql_statements(&sql, "postgres");
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;
@@ -1679,7 +1679,7 @@ pub async fn import_schema(
                                 }
                             }
                             PoolWrapper::Sqlite(ref p) => {
-                                let stmts = split_sql_statements(&sql, false);
+                                let stmts = split_sql_statements(&sql, "sqlite");
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;

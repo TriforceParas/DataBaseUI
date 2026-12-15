@@ -575,7 +575,7 @@ impl SchemaDiagram {
                     .child(
                         div()
                             .text_size(r(10.4 * z))
-                            .font_family("monospace")
+                            .font_family(crate::ui::fonts::code(cx))
                             .text_color(hsla(t.text_secondary))
                             .child(c.type_name.clone()),
                     )
@@ -921,7 +921,7 @@ impl Render for SchemaDiagram {
                             .border_color(hsla(t.border_color).opacity(0.7))
                             .bg(hsla(t.bg_secondary).opacity(0.88))
                             .text_size(r(9.0 * z))
-                            .font_family("monospace")
+                            .font_family(crate::ui::fonts::code(cx))
                             .text_color(hsla(t.text_secondary))
                             .child(format!("→ {}.{}", rel.target_table, rel.target_column))
                             .into_any_element(),

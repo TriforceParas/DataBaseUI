@@ -96,6 +96,16 @@ impl WorkspaceWindow {
             "schema-diagram-{}.png",
             chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
         );
+        // In-app progress (G-08) instead of the Tauri app's separate processing window.
+        crate::ui::loader::set(
+            window,
+            cx,
+            Some(
+                crate::ui::loader::LoaderSpec::new("Creating your diagram")
+                    .detail("Rendering tables and relationships to PNG.")
+                    .icon(crate::ui::loader::LoaderIcon::Diagram),
+            ),
+        );
         let task = cx.background_spawn(async move {
             let (svg, _, _) = export::svg(&cards, &lines, &tokens, 40.0);
             let bytes = export::png(&svg, 2.0)?;
@@ -104,6 +114,7 @@ impl WorkspaceWindow {
         cx.spawn_in(window, async move |_, cx| {
             let result = task.await;
             let _ = cx.update(|window, cx| {
+                crate::ui::loader::set(window, cx, None);
                 let spec = match result {
                     Ok(path) => crate::toasts::ToastSpec::new(
                         "Image saved",

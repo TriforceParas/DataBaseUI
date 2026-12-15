@@ -15,6 +15,7 @@ pub mod error_summary;
 pub mod export;
 pub mod filter_edit;
 pub mod filter_modal;
+pub mod font_picker;
 pub mod grid;
 pub mod logs_model;
 pub mod logs_view;

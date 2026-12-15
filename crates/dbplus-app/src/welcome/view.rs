@@ -969,7 +969,7 @@ impl Render for WelcomeScreen {
                                                 .child(
                                                     div()
                                                         .text_size(r(13.0))
-                                                        .font_family("monospace")
+                                                        .font_family(crate::ui::fonts::code(cx))
                                                         .child(model::format_endpoint(&connection)),
                                                 ),
                                         ),
@@ -1084,7 +1084,7 @@ impl Render for WelcomeScreen {
                                         .text_ellipsis()
                                         .whitespace_nowrap()
                                         .text_size(r(12.0))
-                                        .font_family("monospace")
+                                        .font_family(crate::ui::fonts::code(cx))
                                         .text_color(hsla(t.text_muted))
                                         .child(model::format_endpoint(&connection)),
                                 )

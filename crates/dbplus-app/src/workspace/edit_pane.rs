@@ -447,7 +447,7 @@ impl Render for EditPane {
                 .border_1()
                 .border_color(hsla(t.border_color))
                 .bg(hsla(t.bg_tertiary))
-                .font_family("monospace")
+                .font_family(crate::ui::fonts::code(cx))
                 .children(self.json.as_ref().map(|json| {
                     Textarea::new(json)
                         .appearance(false)

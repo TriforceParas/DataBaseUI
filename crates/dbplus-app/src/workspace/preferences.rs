@@ -1,5 +1,6 @@
 //! The Preferences modal (port of `PreferencesModal.tsx` and `DisplaySettings.tsx`): Theme,
-//! Display (interface scale), Directories (default save location) and Settings (change log).
+//! Display (interface scale), Fonts (GPUI-only, G-07), Directories (default save location) and
+//! Settings (change log).
 
 use dbplus_core::prefs::{clamp_zoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
 use gpui_kit::component::{h_flex, v_flex};
@@ -13,6 +14,7 @@ use crate::theme_picker::ThemePicker;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
+use crate::workspace::font_picker::{FontKind, FontPicker};
 
 const PRESETS: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 
@@ -20,6 +22,7 @@ const PRESETS: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
 pub enum Section {
     Theme,
     Display,
+    Fonts,
     Directories,
     Settings,
 }
@@ -39,6 +42,9 @@ pub struct Preferences {
     /// Width (CSS px) the display preview was last drawn at.
     preview_drawn: std::rc::Rc<std::cell::Cell<f32>>,
     dragging: bool,
+    /// Interface and code font pickers, made the first time the Fonts section is shown (listing
+    /// the installed fonts takes a moment).
+    fonts: Option<(Entity<FontPicker>, Entity<FontPicker>)>,
 }
 
 /// "100%" style label of a zoom factor.
@@ -55,6 +61,7 @@ impl Preferences {
             preview_box: Default::default(),
             preview_drawn: Default::default(),
             dragging: false,
+            fonts: None,
         }
     }
 
@@ -65,6 +72,22 @@ impl Preferences {
 
     pub fn section(&self) -> Section {
         self.section
+    }
+
+    /// The interface and code font pickers, once the Fonts section has been shown.
+    pub fn font_pickers(&self) -> Option<(Entity<FontPicker>, Entity<FontPicker>)> {
+        self.fonts.clone()
+    }
+
+    fn make_font_pickers(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<FontPicker>, Entity<FontPicker>) {
+        let all = std::rc::Rc::new(crate::ui::fonts::available(cx));
+        let ui = cx.new(|cx| FontPicker::new(FontKind::Interface, all.clone(), window, cx));
+        let code = cx.new(|cx| FontPicker::new(FontKind::Code, all, window, cx));
+        (ui, code)
     }
 
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -153,6 +176,9 @@ impl Preferences {
 
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.section == Section::Fonts && self.fonts.is_none() {
+            self.fonts = Some(self.make_font_pickers(window, cx));
+        }
         let t = *cx.global::<AppTheme>().tokens();
         let accent = hsla(t.accent_primary);
         let prefs = cx.global::<Services>().prefs.clone();
@@ -400,6 +426,18 @@ impl Render for Preferences {
                     })
                     .into_any_element()
             }
+            Section::Fonts => {
+                let (ui, code) = self.fonts.clone().expect("made above");
+                v_flex()
+                    .gap(r(28.0))
+                    .child(div().text_size(r(24.0)).child("Fonts"))
+                    .child(div().mt(r(-16.0)).text_color(hsla(t.text_secondary)).child(
+                        "Choose any font installed on this computer. Changes apply to every window right away.",
+                    ))
+                    .child(ui)
+                    .child(code)
+                    .into_any_element()
+            }
             Section::Directories => v_flex()
                 .child(heading("Default Save Locations"))
                 .child(
@@ -590,6 +628,12 @@ impl Render for Preferences {
                                         "Display",
                                         AppIcon::RiComputerLine,
                                         Section::Display,
+                                    ))
+                                    .child(nav(
+                                        "nav-fonts",
+                                        "Fonts",
+                                        AppIcon::RiFontSize,
+                                        Section::Fonts,
                                     ))
                                     .child(nav(
                                         "nav-dirs",

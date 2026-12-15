@@ -18,6 +18,7 @@ use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::icon_names::AppIcon;
+use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
 use crate::workspace::grid::data_text::Format;
 use crate::workspace::grid::view::DataGrid;
@@ -587,11 +588,7 @@ impl Render for QueryView {
         let connection = self.connection(cx);
         let accent = hsla(t.accent_primary);
         let running = self.output.loading;
-        let mod_key = if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        };
+        let mod_key = KEYS.primary;
         let saved = self.saved_query_id.is_some();
 
         let toolbar = h_flex()
@@ -790,7 +787,7 @@ impl Render for QueryView {
                         [
                             (format!("{mod_key}↵"), "run"),
                             (format!("{mod_key}⇧↵"), "run all"),
-                            ("⇧Alt F".to_string(), "format"),
+                            (format!("⇧{} F", KEYS.alt), "format"),
                         ]
                         .into_iter()
                         .map(|(keys, label)| {
@@ -1188,12 +1185,8 @@ impl QueryView {
                 AppIcon::RiTableLine,
                 "Run a query to see its results here.",
                 Some(format!(
-                    "{} Enter runs the statement at the cursor",
-                    if cfg!(target_os = "macos") {
-                        "⌘"
-                    } else {
-                        "Ctrl"
-                    }
+                    "{} {} runs the statement at the cursor",
+                    KEYS.primary, KEYS.enter
                 )),
             )
         };

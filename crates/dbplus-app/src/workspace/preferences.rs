@@ -11,6 +11,7 @@ use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme_picker::ThemePicker;
 use crate::ui::icon_names::AppIcon;
+use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
 
 const PRESETS: [f64; 6] = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
@@ -349,7 +350,10 @@ impl Render for Preferences {
                         div()
                             .text_size(r(13.0))
                             .text_color(hsla(t.text_muted))
-                            .child("Shortcuts: Ctrl + / Ctrl − to adjust, Ctrl 0 to reset."),
+                            .child(format!(
+                                "Shortcuts: {k} + / {k} − to adjust, {k} 0 to reset.",
+                                k = KEYS.primary
+                            )),
                     )
                     .child({
                         let measure = self.preview_box.clone();

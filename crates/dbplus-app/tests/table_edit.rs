@@ -234,3 +234,75 @@ async fn the_cell_editor_saves_with_enter_and_cancels_with_escape(cx: &mut TestA
     grid.read_with(cx, |g, _| assert!(!g.is_editing()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn shift_enter_in_the_cell_editor_adds_a_line_and_enter_saves(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::grid::model::Cell;
+    use dbplus_app::workspace::TableViewEvent;
+    let (session, dir) = setup(cx, "shift-enter");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (view, vcx) =
+        cx.add_window_view(|window, cx| TableView::new(session, "users".into(), window, cx));
+    for _ in 0..3000 {
+        vcx.run_until_parked();
+        if view.read_with(vcx, |v, _| !v.is_loading()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(&view, move |_, event: &TableViewEvent, _| {
+            if let TableViewEvent::EditCell { value, .. } = event {
+                sink.borrow_mut().push(value.clone());
+            }
+        })
+    });
+    let grid = view.read_with(vcx, |v, _| v.grid().clone());
+    vcx.update(|window, cx| {
+        grid.update(cx, |g, cx| {
+            g.start_edit(Cell { row: 1, col: 1 }, window, cx);
+        })
+    });
+    let original = grid.read_with(vcx, |g, cx| g.editor_text(cx)).unwrap();
+    let expected = format!("{original}\nb");
+    vcx.run_until_parked();
+    press_native(vcx, "shift-enter");
+    vcx.simulate_input("b");
+    grid.read_with(vcx, |g, cx| {
+        assert!(g.is_editing(), "Shift+Enter must not save");
+        assert_eq!(g.editor_text(cx).as_deref(), Some(expected.as_str()));
+    });
+    assert!(seen.borrow().is_empty());
+    press_native(vcx, "enter");
+    vcx.run_until_parked();
+    grid.read_with(vcx, |g, _| assert!(!g.is_editing()));
+    assert_eq!(*seen.borrow(), vec![Some(expected)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A real key press. `simulate_keystrokes` also feeds Enter through the simulated IME as "\n",
+/// which a native keyboard never does (gpui-kit's own test helper sidesteps it the same way).
+fn press_native(cx: &mut gpui::VisualTestContext, key: &'static str) {
+    use gpui::InputEvent as _;
+    let keystroke = gpui::Keystroke::parse(key).unwrap();
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+}

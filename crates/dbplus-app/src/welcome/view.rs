@@ -20,6 +20,7 @@ use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
 use crate::ui::icon_names::AppIcon;
+use crate::ui::keys::KEYS;
 use crate::ui::loader::{self, LoaderSpec};
 use crate::ui::{brand_mark, db_icon, icon, r};
 
@@ -1013,7 +1014,7 @@ impl Render for WelcomeScreen {
                                                 .bg(gpui_kit::white().opacity(0.16))
                                                 .text_size(r(12.0))
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .child("↵ Enter"),
+                                                .child(format!("↵ {}", KEYS.enter)),
                                         ),
                                 )
                                 .when(tab_count > 0, |el| {

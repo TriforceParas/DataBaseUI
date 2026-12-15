@@ -5,6 +5,7 @@ pub mod buttons;
 pub mod db_icon;
 pub mod easing;
 pub mod form;
+pub mod keys;
 #[rustfmt::skip]
 pub mod icon_names;
 pub mod loader;

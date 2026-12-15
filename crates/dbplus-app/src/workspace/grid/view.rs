@@ -17,6 +17,7 @@ use crate::menu::{action, show_context_menu, Entry, ItemSpec};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
 use crate::ui::icon_names::AppIcon;
+use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
 use crate::workspace::changes::RowMark;
 
@@ -174,9 +175,12 @@ impl DataGrid {
             &text,
             window,
             |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                // Shift+Enter inserts a newline but still reports PressEnter; only a plain or
+                // Ctrl/Cmd Enter saves (React: `Enter && (!shift || ctrl || meta)`).
+                InputEvent::PressEnter { secondary, shift } if *secondary || !*shift => {
                     this.finish_edit(true, window, cx)
                 }
+                InputEvent::Blur => this.finish_edit(true, window, cx),
                 _ => cx.notify(),
             },
         );
@@ -259,7 +263,6 @@ impl DataGrid {
             self.cells.press(cell, false);
         }
         let this = cx.entity();
-        let mac = cfg!(target_os = "macos");
         let mut entries: Vec<Entry<crate::menu::Action>> = Vec::new();
         entries.push(Entry::Item(
             ItemSpec::new("Copy", {
@@ -267,7 +270,7 @@ impl DataGrid {
                 action(move |window, cx| this.update(cx, |g, cx| g.copy_selection(window, cx)))
             })
             .icon(AppIcon::RiFileCopyLine)
-            .hint(if mac { "⌘C" } else { "Ctrl+C" }),
+            .hint(KEYS.chord("C")),
         ));
         if self.editable {
             entries.push(Entry::Item(
@@ -278,7 +281,7 @@ impl DataGrid {
                     })
                 })
                 .icon(AppIcon::RiPencilLine)
-                .hint("Enter"),
+                .hint(KEYS.enter),
             ));
         }
         let checked = self.checked.contains(cell.row);
@@ -883,9 +886,9 @@ impl DataGrid {
                         .bg(hsla(t.bg_secondary))
                         .border_t_1()
                         .border_color(hsla(t.border_color))
-                        .child(hint(vec!["Enter"], "save"))
-                        .child(hint(vec!["Shift", "Enter"], "new line"))
-                        .child(hint(vec!["Esc"], "cancel"))
+                        .child(hint(vec![KEYS.enter], "save"))
+                        .child(hint(vec![KEYS.shift, KEYS.enter], "new line"))
+                        .child(hint(vec![KEYS.escape], "cancel"))
                         .child(div().ml_auto().child(count)),
                 )
                 .into_any_element(),

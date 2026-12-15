@@ -169,10 +169,13 @@ pub fn suggest(
                     .cloned()
             });
             return match table {
-                Some(table) => columns_of(&table)
-                    .into_iter()
-                    .map(|c| item(&c, Some(&table), Kind::Field, c.clone(), false, c.clone()))
-                    .collect(),
+                Some(table) => rank(
+                    columns_of(&table)
+                        .into_iter()
+                        .map(|c| item(&c, Some(&table), Kind::Field, c.clone(), false, c.clone()))
+                        .collect(),
+                    &text[start..offset],
+                ),
                 None => Vec::new(),
             };
         }
@@ -249,7 +252,64 @@ pub fn suggest(
         true,
         "4join".into(),
     ));
-    out
+    rank(out, &text[start..offset])
+}
+
+/// How well `label` matches the typed `word` (Monaco filters and orders the list as you type),
+/// or `None` when it does not match: the letters must appear in order, and the first one must
+/// start the label or a word inside it (`user_id` matches `id`; `orders` does not match `sele`).
+pub fn match_score(label: &str, word: &str) -> Option<u8> {
+    if word.is_empty() {
+        return Some(0);
+    }
+    let label_lower = label.to_lowercase();
+    let word_lower = word.to_lowercase();
+    if label == word {
+        return Some(5);
+    }
+    if label_lower == word_lower {
+        return Some(4);
+    }
+    if label_lower.starts_with(&word_lower) {
+        return Some(3);
+    }
+    let chars: Vec<char> = label.chars().collect();
+    let lower: Vec<char> = label_lower.chars().collect();
+    let wanted: Vec<char> = word_lower.chars().collect();
+    let starts_word = |i: usize| {
+        i == 0
+            || !chars[i - 1].is_alphanumeric()
+            || (chars[i].is_uppercase() && chars[i - 1].is_lowercase())
+    };
+    let mut best = None;
+    for first in (0..lower.len()).filter(|&i| lower[i] == wanted[0] && starts_word(i)) {
+        let contiguous = lower[first..].starts_with(&wanted);
+        let mut next = 1;
+        for &c in &lower[first + 1..] {
+            if next < wanted.len() && c == wanted[next] {
+                next += 1;
+            }
+        }
+        if next == wanted.len() {
+            let score = if contiguous { 2 } else { 1 };
+            best = best.max(Some(score));
+        }
+    }
+    best
+}
+
+/// Keeps the suggestions that match `word`, best match first, then by their sort key.
+fn rank(suggestions: Vec<Suggestion>, word: &str) -> Vec<Suggestion> {
+    let mut scored: Vec<(u8, Suggestion)> = suggestions
+        .into_iter()
+        .filter_map(|s| match_score(&s.label, word).map(|score| (score, s)))
+        .collect();
+    scored.sort_by(|(a, x), (b, y)| {
+        b.cmp(a)
+            .then_with(|| x.sort.cmp(&y.sort))
+            .then_with(|| x.label.cmp(&y.label))
+    });
+    scored.into_iter().map(|(_, s)| s).collect()
 }
 
 /// Replaces snippet tab stops with their placeholder text (`${2:*}` becomes `*`, `$0` vanishes).
@@ -261,7 +321,9 @@ pub fn flatten_snippet(snippet: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{flatten_snippet, referenced_tables, suggest, word_start, Engine, Kind};
+    use super::{
+        flatten_snippet, match_score, referenced_tables, suggest, word_start, Engine, Kind,
+    };
 
     fn tables() -> Vec<String> {
         vec!["users".into(), "orders".into()]
@@ -331,5 +393,32 @@ mod tests {
             flatten_snippet("SELECT ${2:*}\nFROM ${1:table}\nLIMIT ${3:100};"),
             "SELECT *\nFROM table\nLIMIT 100;"
         );
+    }
+
+    #[test]
+    fn typing_filters_and_ranks_like_monaco() {
+        let labels = |sql: &str| -> Vec<String> {
+            suggest(sql, sql.len(), Engine::Postgres, &tables(), &cols)
+                .into_iter()
+                .map(|s| s.label)
+                .collect()
+        };
+        // The screenshot case: tables that do not match the typed word are gone.
+        let sele = labels("sele");
+        assert_eq!(sele[0], "SELECT");
+        assert!(!sele.iter().any(|l| l == "orders" || l == "users"));
+        // Prefix matches come before word-inside matches.
+        let us = labels("SELECT * FROM orders WHERE us");
+        assert_eq!(us[0], "user_id");
+        assert!(us.iter().any(|l| l == "users"));
+        assert!(us.iter().all(|l| l.to_lowercase().contains('u')));
+        // A word inside a name matches; a letter in the middle of a word does not.
+        assert!(match_score("user_id", "id").is_some());
+        assert!(match_score("orders", "de").is_none());
+        assert!(match_score("GROUP_CONCAT", "gc").is_some());
+        assert!(match_score("createdAt", "at").is_some());
+        assert!(match_score("SELECT", "sele") > match_score("SELECT_X", "slx"));
+        // Nothing typed: everything, in the Monaco group order.
+        assert_eq!(match_score("anything", ""), Some(0));
     }
 }

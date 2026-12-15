@@ -321,7 +321,8 @@ async fn completion_offers_the_columns_of_the_referenced_table(cx: &mut TestAppC
         panic!("expected a list");
     };
     let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(labels, ["id", "name", "email"]);
+    // Monaco orders by sort text (the column name) when nothing is typed yet.
+    assert_eq!(labels, ["email", "id", "name"]);
     // The columns are now cached, so a second request does not need the database.
     assert!(provider.schema.borrow().columns.contains_key("users"));
     let _ = std::fs::remove_dir_all(dir);
@@ -350,5 +351,44 @@ async fn the_statement_that_would_run_is_tracked_as_the_caret_moves(cx: &mut Tes
         view.update(cx, |v, cx| v.set_selection(0..3, cx))
     });
     view.read_with(cx, |v, _| assert_eq!(v.current_statement_rows(), None));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn tab_accepts_the_selected_suggestion_and_indents_otherwise(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "tab");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (view, cx) =
+        cx.add_window_view(|window, cx| QueryView::new(session, String::new(), None, window, cx));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+
+    // Typing opens the suggestion list with SELECT first; Tab accepts it.
+    cx.simulate_input("sele");
+    for _ in 0..300 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        if view.read_with(cx, |v, cx| v.completion_open(cx)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(view.read_with(cx, |v, cx| v.completion_open(cx)));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.text(cx), "SELECT");
+        assert!(!v.completion_open(cx));
+    });
+
+    // With no list open, Tab still indents.
+    cx.simulate_keystrokes("escape enter tab");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| assert_eq!(v.text(cx), "SELECT\n    "));
     let _ = std::fs::remove_dir_all(dir);
 }

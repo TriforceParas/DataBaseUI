@@ -106,6 +106,7 @@ pub struct QueryView {
     schema: super::completion::SharedSchema,
     band: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
     gutter: GutterDecorationCollection,
+    _tab_accepts: Subscription,
 }
 
 fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
@@ -128,6 +129,39 @@ fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
         .whitespace_nowrap()
         .cursor_pointer()
         .hover(move |s| s.border_color(hover))
+}
+
+/// Monaco accepts the selected suggestion with Tab as well as Enter; the editor widget only
+/// knows Enter and would indent instead. While this editor has focus and its suggestion list is
+/// open, a plain Tab is turned into the list's Enter before the indent binding sees it.
+fn accept_completion_on_tab(editor: &Entity<EditorState>, cx: &mut App) -> Subscription {
+    let editor = editor.downgrade();
+    cx.intercept_keystrokes(move |event, window, cx| {
+        let key = &event.keystroke;
+        if key.key != "tab" || key.modifiers.modified() {
+            return;
+        }
+        let Some(editor) = editor.upgrade() else {
+            return;
+        };
+        let state = editor.read(cx);
+        if !state.focus_handle(cx).is_focused(window) || !state.completion_menu_state().open {
+            return;
+        }
+        let accepted = editor.update(cx, |state, cx| {
+            state.route_overlay_action(
+                Box::new(gpui_kit::component::input::Enter {
+                    secondary: false,
+                    shift: false,
+                }),
+                window,
+                cx,
+            )
+        });
+        if accepted {
+            cx.stop_propagation();
+        }
+    })
 }
 
 impl QueryView {
@@ -189,6 +223,7 @@ impl QueryView {
             );
             e.create_gutter_decorations_collection(Vec::new(), cx)
         });
+        let tab_accepts = accept_completion_on_tab(&editor, cx);
         let grid = cx.new(DataGrid::new);
         let copy_menu = cx.new(|cx| {
             MenuButton::new("results-copy", |_| div().into_any_element(), vec![], cx)
@@ -222,6 +257,7 @@ impl QueryView {
             schema,
             band,
             gutter,
+            _tab_accepts: tab_accepts,
         };
         view.text_changed(cx);
         view.rebuild_menus(cx);
@@ -231,6 +267,11 @@ impl QueryView {
     fn request_save(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         cx.emit(QueryViewEvent::Save { text });
+    }
+
+    /// Whether the editor's suggestion list is showing.
+    pub fn completion_open(&self, cx: &App) -> bool {
+        self.editor.read(cx).completion_menu_state().open
     }
 
     pub fn text(&self, cx: &App) -> String {

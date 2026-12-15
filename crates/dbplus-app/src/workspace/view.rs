@@ -637,6 +637,11 @@ impl WorkspaceWindow {
         &self.changelog
     }
 
+    /// "Change Application Errors", while it is shown.
+    pub fn error_summary(&self) -> Option<&Entity<super::error_summary::ErrorSummary>> {
+        self.error_summary.as_ref()
+    }
+
     pub fn table_view(&self, tab_id: &str) -> Option<&Entity<TableView>> {
         self.table_views.get(tab_id)
     }

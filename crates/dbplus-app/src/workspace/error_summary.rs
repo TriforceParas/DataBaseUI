@@ -36,6 +36,11 @@ impl ErrorSummary {
         Self { rows, can_retry }
     }
 
+    /// Whether "Retry without FK checks" is offered (MySQL only).
+    pub fn can_retry(&self) -> bool {
+        self.can_retry
+    }
+
     pub fn rows(&self) -> &[ErrorRow] {
         &self.rows
     }

@@ -61,6 +61,37 @@ impl DialogHost {
         }
     }
 
+    /// The dialog on screen: its title and, for a typed confirmation, the text it expects.
+    pub fn showing(&self) -> Option<(String, Option<String>)> {
+        self.queue.front().map(|request| {
+            let expected = match &request.kind {
+                super::queue::DialogKind::Typed { expected } => Some(expected.clone()),
+                _ => None,
+            };
+            (request.options.title.clone(), expected)
+        })
+    }
+
+    /// Answers the dialog on screen as its buttons would: a typed confirmation is only accepted
+    /// with the expected text. Returns whether a dialog was settled.
+    pub fn answer(
+        &mut self,
+        confirm: bool,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(request) = self.queue.front() else {
+            return false;
+        };
+        if confirm && !request.can_confirm(typed) {
+            return false;
+        }
+        let id = request.id;
+        self.settle(id, confirm, window, cx);
+        true
+    }
+
     fn settle(&mut self, id: u64, result: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.queue.settle(id, result) {
             self.shown = None;

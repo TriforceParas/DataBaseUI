@@ -198,6 +198,36 @@ impl DatabaseManager {
             .update(cx, |s, cx| s.set_value(text, window, cx));
     }
 
+    /// Duplicate tab: the source database and the new name, as picked and typed.
+    pub fn set_duplicate(
+        &mut self,
+        source: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (source, name) = (source.to_string(), name.to_string());
+        self.duplicate_source
+            .update(cx, |s, cx| s.set_value(source, cx));
+        self.duplicate_name
+            .update(cx, |s, cx| s.set_value(name, window, cx));
+    }
+
+    /// Delete tab: the database picked and the name typed to confirm.
+    pub fn set_delete(
+        &mut self,
+        target: &str,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (target, typed) = (target.to_string(), typed.to_string());
+        self.delete_target
+            .update(cx, |s, cx| s.set_value(target, cx));
+        self.confirm_name
+            .update(cx, |s, cx| s.set_value(typed, window, cx));
+    }
+
     pub fn set_directory(&mut self, path: String, cx: &mut Context<Self>) {
         self.directory = path;
         cx.notify();

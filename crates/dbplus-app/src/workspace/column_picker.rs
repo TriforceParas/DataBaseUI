@@ -153,25 +153,30 @@ impl Render for ColumnPicker {
             .child(
                 svg()
                     .path("app-art/columns.svg")
-                    .size(r(15.0))
+                    .size(r(16.0))
                     .text_color(hsla(t.text_primary)),
             )
             .when(count > 0, |el| {
                 el.child(
+                    // A small count on the corner, ringed in the toolbar colour so it stands
+                    // apart from the button border it overlaps.
                     div()
                         .absolute()
-                        .top(r(-6.0))
-                        .right(r(-6.0))
-                        .min_w(r(16.0))
-                        .h(r(16.0))
-                        .px(r(4.0))
+                        .top(r(-5.0))
+                        .right(r(-5.0))
+                        .min_w(r(15.0))
+                        .h(r(15.0))
+                        .px(r(3.0))
                         .flex()
                         .items_center()
                         .justify_center()
                         .rounded_full()
+                        .border_2()
+                        .border_color(hsla(t.bg_tertiary))
                         .bg(red)
                         .text_color(gpui_kit::white())
-                        .text_size(r(10.0))
+                        .text_size(r(9.0))
+                        .line_height(r(9.0))
                         .font_weight(FontWeight::BOLD)
                         .child(count.to_string()),
                 )

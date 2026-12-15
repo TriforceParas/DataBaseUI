@@ -616,6 +616,20 @@ Deliberate departures from 1:1 parity. Do not "fix" these back to the React beha
 | G-05 | Hidden columns and auto refresh saved per connection, database and table in `table_view_settings.json` (not read by Tauri)   | Awaiting review |
 | G-06 | Exports and row copies contain only the shown columns                                                                          | Awaiting review |
 
+### Bugs fixed in shared code (affect both builds)
+
+Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The fixes are in `dbplus-core`, so the Tauri build gets them too.
+
+| ID   | Bug                                                                                                                                                                                                       | Status          |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| B-01 | MySQL schema export (DM-03) wrote `varchar` / `decimal` / `enum` without length or values, so the files could not be imported. It now uses `COLUMN_TYPE`, MariaDB defaults are unquoted once, and one bad table is logged instead of aborting the export | Awaiting review |
+| B-02 | Inserting a row on Postgres failed when the key is `SERIAL` / identity: empty cells were sent as explicit `NULL`. Empty cells are now left out of the `INSERT` so the column default applies (a column without a default still gets NULL) | Awaiting review |
+| B-03 | Security: a read-only Postgres profile could write. `SELECT set_config('transaction_read_only', 'off', false)` passed the statement check and turned the server guard off. Read-only SQL editor scripts now run in an explicit `READ ONLY` transaction that is always rolled back | Awaiting review |
+| B-04 | (was K-02) An unreachable server was reported after about 3× the connect timeout as "pool timed out". One direct connection is now tried before the pool is built, so the real cause shows at once ("Connection refused" in under 1 s); login and unknown-database errors and timeouts are no longer retried | Awaiting review |
+| B-05 | (was K-03) Postgres duplicate of a database in use: the error said "Failed to duplicate database:" twice and only quoted the server. It now explains that the source must have no open connections and what to do. Copying a database the workspace is connected to is still impossible (a Postgres rule) | Awaiting review |
+| B-06 | (was K-04) Schema export now includes foreign keys with their ON DELETE / ON UPDATE actions, numbers the files so referenced tables come first (a reference cycle is broken once and logged), and import runs files in name order. "Export compeleted" typo fixed | Awaiting review |
+| B-07 | (was K-01) A query that hit the timeout kept running on the server. The SQL editor now runs a script on one connection and, on timeout, stops the statement on the server (`KILL QUERY` on MySQL / MariaDB, `pg_cancel_backend` on Postgres) and closes that connection. Skipped behind Postgres transaction poolers, where the backend is shared | Awaiting review |
+
 ## 9. Ship and remove Tauri
 
 | ID   | Item                                                                                                              | Status      |

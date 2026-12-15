@@ -3,6 +3,7 @@
 pub mod changelog;
 pub mod changelog_model;
 pub mod changes;
+pub mod column_picker;
 pub mod database_manager;
 pub mod diagram_export;
 pub mod diagram_model;
@@ -28,11 +29,12 @@ mod session;
 pub mod sidebar;
 mod tab_bar;
 pub mod table_creator;
+pub mod table_settings;
 mod table_view;
 pub mod tabs;
 mod view;
 
 pub use navbar::{Navbar, NavbarEvent};
 pub use session::{SessionEvent, WorkspaceSession};
-pub use table_view::{TableView, TableViewEvent};
+pub use table_view::{ExportFormat, TableView, TableViewEvent};
 pub use view::{TableOp, WorkspaceWindow};

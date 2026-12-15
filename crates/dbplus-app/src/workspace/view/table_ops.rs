@@ -187,6 +187,7 @@ impl WorkspaceWindow {
                             crate::workspace::schema_info::rows(&schema),
                             &[],
                             &[],
+                            false,
                             cx,
                         )
                     });

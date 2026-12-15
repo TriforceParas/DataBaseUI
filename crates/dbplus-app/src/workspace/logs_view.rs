@@ -170,7 +170,7 @@ impl LogsView {
         let rows: Vec<Vec<String>> = shown[range].iter().map(|r| model::cells(r, "-")).collect();
         let columns = model::COLUMNS.iter().map(|c| c.to_string()).collect();
         self.grid
-            .update(cx, |g, cx| g.set_data(columns, rows, &[], &[], cx));
+            .update(cx, |g, cx| g.set_data(columns, rows, &[], &[], false, cx));
         let handle = cx.entity().downgrade();
         let sizes = model::PAGE_SIZES
             .iter()

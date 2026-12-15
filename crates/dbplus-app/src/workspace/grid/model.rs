@@ -83,6 +83,18 @@ impl CellSelection {
 
     /// Arrow keys: move the active cell; with Ctrl the selection extends from the anchor.
     pub fn step(&mut self, direction: Move, ctrl: bool, rows: usize, cols: usize) -> bool {
+        self.step_visible(direction, ctrl, rows, cols, |_| true)
+    }
+
+    /// `step` that jumps over hidden columns; at the last visible column it stays put.
+    pub fn step_visible(
+        &mut self,
+        direction: Move,
+        ctrl: bool,
+        rows: usize,
+        cols: usize,
+        visible: impl Fn(usize) -> bool,
+    ) -> bool {
         let Some(last) = self.last else {
             return false;
         };
@@ -93,8 +105,16 @@ impl CellSelection {
         match direction {
             Move::Up => next.row = next.row.saturating_sub(1),
             Move::Down => next.row = (next.row + 1).min(rows - 1),
-            Move::Left => next.col = next.col.saturating_sub(1),
-            Move::Right => next.col = (next.col + 1).min(cols - 1),
+            Move::Left => {
+                if let Some(col) = (0..last.col).rev().find(|c| visible(*c)) {
+                    next.col = col;
+                }
+            }
+            Move::Right => {
+                if let Some(col) = (last.col + 1..cols).find(|c| visible(*c)) {
+                    next.col = col;
+                }
+            }
         }
         self.last = Some(next);
         if ctrl {
@@ -111,6 +131,15 @@ impl CellSelection {
     /// Tab-separated text of the selection's bounding box (unselected cells inside it are
     /// empty), as `getSelectedCellsData` builds it for Excel compatibility.
     pub fn tsv<S: AsRef<str>>(&self, rows: &[Vec<S>]) -> String {
+        self.tsv_visible(rows, |_| true)
+    }
+
+    /// `tsv` leaving out hidden columns.
+    pub fn tsv_visible<S: AsRef<str>>(
+        &self,
+        rows: &[Vec<S>],
+        visible: impl Fn(usize) -> bool,
+    ) -> String {
         let (Some(min_r), Some(max_r), Some(min_c), Some(max_c)) = (
             self.cells.iter().map(|c| c.0).min(),
             self.cells.iter().map(|c| c.0).max(),
@@ -122,6 +151,7 @@ impl CellSelection {
         (min_r..=max_r)
             .map(|r| {
                 (min_c..=max_c)
+                    .filter(|c| visible(*c))
                     .map(|c| {
                         if self.cells.contains(&(r, c)) {
                             rows.get(r)
@@ -137,6 +167,17 @@ impl CellSelection {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// Forgets cells in rows at or past `count` (the row list got shorter).
+    pub fn retain_below(&mut self, count: usize) {
+        self.cells.retain(|c| c.0 < count);
+        if self.last.is_some_and(|c| c.row >= count) {
+            self.last = None;
+        }
+        if self.anchor.is_some_and(|c| c.row >= count) {
+            self.anchor = None;
+        }
     }
 
     /// Distinct selected column indexes.
@@ -298,6 +339,21 @@ mod tests {
         assert!(!s.contains(0, 0));
         s.press(c(5, 5), false);
         assert_eq!(s.len(), 1);
+    }
+
+    #[test]
+    fn arrows_and_copy_skip_hidden_columns() {
+        let mut s = CellSelection::default();
+        s.press(c(0, 0), false);
+        let visible = |col: usize| col != 1;
+        assert!(s.step_visible(Move::Right, false, 2, 3, visible));
+        assert_eq!(s.last(), Some(c(0, 2)));
+        s.step_visible(Move::Right, false, 2, 3, visible);
+        assert_eq!(s.last(), Some(c(0, 2)), "stays on the last visible column");
+        s.step_visible(Move::Left, true, 2, 3, visible);
+        assert_eq!(s.last(), Some(c(0, 0)));
+        let rows = vec![vec!["a", "b", "c"], vec!["d", "e", "f"]];
+        assert_eq!(s.tsv_visible(&rows, visible), "a\tc");
     }
 
     #[test]

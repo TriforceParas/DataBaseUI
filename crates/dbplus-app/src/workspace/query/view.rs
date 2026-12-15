@@ -486,7 +486,7 @@ impl QueryView {
         };
         let (columns, rows) = set.map_or((Vec::new(), Vec::new()), |s| (s.columns, s.rows));
         self.grid
-            .update(cx, |g, cx| g.set_data(columns, rows, &[], &[], cx));
+            .update(cx, |g, cx| g.set_data(columns, rows, &[], &[], false, cx));
     }
 
     pub fn select_view(&mut self, view: View, cx: &mut Context<Self>) {

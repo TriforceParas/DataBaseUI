@@ -603,6 +603,19 @@ One row per spec item. These are checked side by side with the React build; a fe
 | GAP-12 | Monaco-level editor features                   | Not started |
 | GAP-13 | Diagram canvas                                 | In progress |
 
+## G. GPUI-only changes (owner requested, not in the React app)
+
+Deliberate departures from 1:1 parity. Do not "fix" these back to the React behaviour.
+
+| ID   | Change                                                                                                                         | Status          |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------ | --------------- |
+| G-01 | Table toolbar: "Add row" renamed "Insert" and moved to the left end                                                            | Awaiting review |
+| G-02 | Refresh split button with auto refresh (off, 5 s, 10 s, 30 s, 1 min, 5 min); paused while edits are pending or a cell is open; not logged | Awaiting review |
+| G-03 | Export menu always shown: whole table (current filter and sort, every page) or checked rows, as CSV, JSON or SQL `INSERT`s      | Awaiting review |
+| G-04 | Show / hide columns: icon left of the pagination, red count of hidden columns, search field focused on open                   | Awaiting review |
+| G-05 | Hidden columns and auto refresh saved per connection, database and table in `table_view_settings.json` (not read by Tauri)   | Awaiting review |
+| G-06 | Exports and row copies contain only the shown columns                                                                          | Awaiting review |
+
 ## 9. Ship and remove Tauri
 
 | ID   | Item                                                                                                              | Status      |

@@ -7,21 +7,30 @@ use gpui_kit::Global;
 
 use crate::backend::BackendHandle;
 use crate::startup::Booted;
+use crate::workspace::table_settings::TableSettingsStore;
 
 pub struct Services {
     pub backend: BackendHandle,
     pub prefs: Prefs,
     prefs_path: PathBuf,
+    /// Hidden columns and auto-refresh per table (GPUI only).
+    pub table_settings: TableSettingsStore,
 }
 
 impl Global for Services {}
 
 impl Services {
     pub fn new(booted: Booted) -> Self {
+        let data_dir = booted
+            .prefs_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_default();
         Self {
             backend: booted.backend,
             prefs: booted.prefs,
             prefs_path: booted.prefs_path,
+            table_settings: TableSettingsStore::load(&data_dir),
         }
     }
 

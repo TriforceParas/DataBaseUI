@@ -8,7 +8,7 @@ use crate::theme::Tokens;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
-fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub(crate) fn tip(text: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |window, cx| Tooltip::new(text).build(window, cx)
 }
 

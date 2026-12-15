@@ -768,13 +768,18 @@ impl WorkspaceWindow {
                     this.sync_edit_pane(cx)
                 }
                 TableViewEvent::OpenFilter => this.open_filter(&tab, window, cx),
-                TableViewEvent::Export(format, indices) => {
-                    let (columns, rows, title) = {
-                        let v = view.read(cx);
-                        (v.columns(cx), v.rows(cx), v.table().to_string())
-                    };
-                    let text = super::grid::data_text::generate(*format, &columns, &rows, indices);
-                    this.export_file(&title, format.extension(), text, "Export Saved", window, cx);
+                TableViewEvent::ExportReady {
+                    extension, text, ..
+                } => {
+                    let title = view.read(cx).table().to_string();
+                    this.export_file(&title, extension, text.clone(), "Export Saved", window, cx);
+                }
+                TableViewEvent::ExportFailed(error) => {
+                    crate::toasts::show(
+                        window,
+                        cx,
+                        ToastSpec::error("Export Failed", error.clone()),
+                    );
                 }
             },
         )

@@ -78,6 +78,9 @@ pub struct DataGrid {
     marks: Marks,
     editor: Option<CellEditor>,
     flash: Option<(usize, Instant)>,
+    /// Column names the user hid, and their indexes in `columns`.
+    hidden_names: Vec<String>,
+    hidden: HashSet<usize>,
 }
 
 impl DataGrid {
@@ -99,6 +102,8 @@ impl DataGrid {
             marks: Marks::default(),
             editor: None,
             flash: None,
+            hidden_names: Vec::new(),
+            hidden: HashSet::new(),
         }
     }
 
@@ -232,9 +237,11 @@ impl DataGrid {
             if row >= self.rows.len() {
                 break;
             }
+            let targets: Vec<usize> = (start.col..self.columns.len())
+                .filter(|c| self.is_visible(*c))
+                .collect();
             for (ci, value) in line.split('\t').enumerate() {
-                let col = start.col + ci;
-                let Some(column) = self.columns.get(col) else {
+                let Some(column) = targets.get(ci).and_then(|&c| self.columns.get(c)) else {
                     break;
                 };
                 cx.emit(GridEvent::Edit {
@@ -343,6 +350,7 @@ impl DataGrid {
         rows: Vec<Vec<String>>,
         primary: &[String],
         foreign: &[String],
+        keep_selection: bool,
         cx: &mut Context<Self>,
     ) {
         let icons: Vec<bool> = columns
@@ -364,14 +372,66 @@ impl DataGrid {
             .collect();
         self.pks = columns.iter().map(|c| primary.contains(c)).collect();
         self.fks = columns.iter().map(|c| foreign.contains(c)).collect();
+        let same_columns = self.columns == columns;
         self.columns = columns;
         self.rows = rows;
-        self.cells.clear();
-        self.checked.clear();
+        self.hidden = self.hidden_indexes();
+        if keep_selection && same_columns {
+            // An automatic refresh of the same table keeps what the user selected.
+            let count = self.rows.len();
+            self.checked.retain_below(count);
+            self.cells.retain_below(count);
+        } else {
+            self.cells.clear();
+            self.checked.clear();
+        }
         // The editor points at a cell of the old data.
         self.editor = None;
         cx.emit(GridEvent::Checked);
         cx.notify();
+    }
+
+    /// Hides these columns (by name; names not in the data are kept for when they return).
+    pub fn set_hidden_columns(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
+        self.hidden_names = names;
+        self.hidden = self.hidden_indexes();
+        self.cells.clear();
+        cx.notify();
+    }
+
+    pub fn hidden_columns(&self) -> &[String] {
+        &self.hidden_names
+    }
+
+    fn hidden_indexes(&self) -> HashSet<usize> {
+        self.columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| self.hidden_names.contains(c))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    pub fn is_visible(&self, col: usize) -> bool {
+        !self.hidden.contains(&col)
+    }
+
+    /// The shown columns and, for each of `indices`, the shown values of that row.
+    pub fn visible_data(&self, indices: &[usize]) -> (Vec<String>, Vec<Vec<String>>) {
+        let keep: Vec<usize> = (0..self.columns.len())
+            .filter(|c| self.is_visible(*c))
+            .collect();
+        let columns = keep.iter().map(|&c| self.columns[c].clone()).collect();
+        let rows = indices
+            .iter()
+            .filter_map(|&i| self.rows.get(i))
+            .map(|row| {
+                keep.iter()
+                    .map(|&c| row.get(c).cloned().unwrap_or_default())
+                    .collect()
+            })
+            .collect();
+        (columns, rows)
     }
 
     pub fn set_sort(&mut self, sort: Option<(String, bool)>, cx: &mut Context<Self>) {
@@ -445,7 +505,7 @@ impl DataGrid {
     }
 
     pub fn selection_text(&self) -> String {
-        self.cells.tsv(&self.rows)
+        self.cells.tsv_visible(&self.rows, |c| self.is_visible(c))
     }
 
     /// Ctrl+C: copies the selected cells, asking first when sensitive columns are included.
@@ -458,6 +518,7 @@ impl DataGrid {
             .cells
             .columns()
             .into_iter()
+            .filter(|i| self.is_visible(*i))
             .filter_map(|i| self.columns.get(i).map(String::as_str))
             .collect();
         let sensitive = model::sensitive_columns(names);
@@ -524,8 +585,10 @@ impl DataGrid {
         if indices.is_empty() {
             return;
         }
-        let text = data_text::generate(format, &self.columns, &self.rows, &indices);
-        let sensitive = model::sensitive_columns(self.columns.iter().map(String::as_str));
+        let (columns, rows) = self.visible_data(&indices);
+        let all: Vec<usize> = (0..rows.len()).collect();
+        let text = data_text::generate(format, &columns, &rows, &all);
+        let sensitive = model::sensitive_columns(columns.iter().map(String::as_str));
         if sensitive.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return;
@@ -579,7 +642,11 @@ impl DataGrid {
                     _ => Move::Right,
                 };
                 let (rows, cols) = (self.rows.len(), self.columns.len());
-                if self.cells.step(direction, ctrl, rows, cols) {
+                let hidden = self.hidden.clone();
+                if self
+                    .cells
+                    .step_visible(direction, ctrl, rows, cols, |c| !hidden.contains(&c))
+                {
                     if let Some(last) = self.cells.last() {
                         self.list.scroll_to_item(last.row, ScrollStrategy::Nearest);
                     }
@@ -616,7 +683,14 @@ impl DataGrid {
     ) -> impl IntoElement {
         let t = *t;
         let widths = self.widths.clone();
-        let total_width: f32 = CHECK_WIDTH + widths.iter().sum::<f32>();
+        let hidden = self.hidden.clone();
+        let total_width: f32 = CHECK_WIDTH
+            + widths
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !hidden.contains(i))
+                .map(|(_, w)| w)
+                .sum::<f32>();
         let rows = self.rows.len();
         let all = self.checked.all_selected(rows);
         let some = self.checked.indeterminate(rows);
@@ -652,85 +726,91 @@ impl DataGrid {
                         cx.notify();
                     })),
             )
-            .children(self.columns.iter().enumerate().map(|(i, name)| {
-                let column = name.clone();
-                let sorted = self
-                    .sort
-                    .as_ref()
-                    .filter(|(c, _)| c == name)
-                    .map(|(_, asc)| *asc);
-                h_flex()
-                    .id(SharedString::from(format!("th-{i}")))
-                    .group("th")
-                    .w(r(widths[i]))
-                    .h_full()
-                    .flex_none()
-                    .px(r(12.0))
-                    .items_center()
-                    .justify_between()
-                    .gap(r(8.0))
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(hsla(t.border_color))
-                    .text_size(r(12.48))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(t.text_secondary))
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .hover(move |s| {
-                        s.text_color(hsla(t.text_primary))
-                            .bg(hsla(t.bg_tertiary.mix(60.0, t.bg_secondary)))
-                    })
-                    .child(
+            .children(
+                self.columns
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !hidden.contains(i))
+                    .map(|(i, name)| {
+                        let column = name.clone();
+                        let sorted = self
+                            .sort
+                            .as_ref()
+                            .filter(|(c, _)| c == name)
+                            .map(|(_, asc)| *asc);
                         h_flex()
+                            .id(SharedString::from(format!("th-{i}")))
+                            .group("th")
+                            .w(r(widths[i]))
+                            .h_full()
+                            .flex_none()
+                            .px(r(12.0))
                             .items_center()
-                            .gap(r(6.0))
-                            .child(name.clone())
-                            .when(pks[i], |el| {
-                                el.child(icon(
-                                    AppIcon::RiKey2Line,
-                                    12.0,
-                                    hsla(Color::parse("#f59e0b").expect("colour")),
-                                ))
+                            .justify_between()
+                            .gap(r(8.0))
+                            .border_r_1()
+                            .border_b_1()
+                            .border_color(hsla(t.border_color))
+                            .text_size(r(12.48))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(hsla(t.text_secondary))
+                            .whitespace_nowrap()
+                            .overflow_hidden()
+                            .cursor_pointer()
+                            .hover(move |s| {
+                                s.text_color(hsla(t.text_primary))
+                                    .bg(hsla(t.bg_tertiary.mix(60.0, t.bg_secondary)))
                             })
-                            .when(fks[i], |el| {
-                                el.child(icon(
-                                    AppIcon::RiLink,
-                                    12.0,
-                                    hsla(Color::parse("#3b82f6").expect("colour")),
-                                ))
-                            }),
-                    )
-                    .child(
-                        v_flex()
-                            .h(r(10.0))
-                            .justify_center()
-                            .opacity(if sorted.is_some() { 0.9 } else { 0.0 })
-                            .group_hover("th", |s| s.opacity(0.6))
-                            .child(icon(
-                                AppIcon::RiArrowUpSLine,
-                                8.0,
-                                if sorted == Some(true) {
-                                    hsla(t.accent_primary)
-                                } else {
-                                    hsla(t.text_secondary)
-                                },
-                            ))
-                            .child(icon(
-                                AppIcon::RiArrowDownSLine,
-                                8.0,
-                                if sorted == Some(false) {
-                                    hsla(t.accent_primary)
-                                } else {
-                                    hsla(t.text_secondary)
-                                },
-                            )),
-                    )
-                    .on_click(
-                        cx.listener(move |_, _, _, cx| cx.emit(GridEvent::Sort(column.clone()))),
-                    )
-            }));
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap(r(6.0))
+                                    .child(name.clone())
+                                    .when(pks[i], |el| {
+                                        el.child(icon(
+                                            AppIcon::RiKey2Line,
+                                            12.0,
+                                            hsla(Color::parse("#f59e0b").expect("colour")),
+                                        ))
+                                    })
+                                    .when(fks[i], |el| {
+                                        el.child(icon(
+                                            AppIcon::RiLink,
+                                            12.0,
+                                            hsla(Color::parse("#3b82f6").expect("colour")),
+                                        ))
+                                    }),
+                            )
+                            .child(
+                                v_flex()
+                                    .h(r(10.0))
+                                    .justify_center()
+                                    .opacity(if sorted.is_some() { 0.9 } else { 0.0 })
+                                    .group_hover("th", |s| s.opacity(0.6))
+                                    .child(icon(
+                                        AppIcon::RiArrowUpSLine,
+                                        8.0,
+                                        if sorted == Some(true) {
+                                            hsla(t.accent_primary)
+                                        } else {
+                                            hsla(t.text_secondary)
+                                        },
+                                    ))
+                                    .child(icon(
+                                        AppIcon::RiArrowDownSLine,
+                                        8.0,
+                                        if sorted == Some(false) {
+                                            hsla(t.accent_primary)
+                                        } else {
+                                            hsla(t.text_secondary)
+                                        },
+                                    )),
+                            )
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(GridEvent::Sort(column.clone()))
+                            }))
+                    }),
+            );
 
         let body: AnyElement = if rows == 0 {
             div()
@@ -799,7 +879,15 @@ impl DataGrid {
         let editor = self.editor.as_ref()?;
         let t = *t;
         let cell_w = self.widths.get(editor.col).copied().unwrap_or(120.0);
-        let left_of_cell: f32 = CHECK_WIDTH + self.widths.iter().take(editor.col).sum::<f32>();
+        let left_of_cell: f32 = CHECK_WIDTH
+            + self
+                .widths
+                .iter()
+                .enumerate()
+                .take(editor.col)
+                .filter(|(i, _)| self.is_visible(*i))
+                .map(|(_, w)| w)
+                .sum::<f32>();
         // Widths are CSS px laid out as rems; scroll offsets and bounds are window pixels, which
         // differ from CSS px by the interface zoom.
         let scroll_x = f32::from(self.h_scroll.offset().x) / unit;
@@ -948,106 +1036,114 @@ impl DataGrid {
                     .child(checkbox(&t, checked, false))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_row(row, cx))),
             )
-            .children(values.iter().enumerate().map(|(col, value)| {
-                let selected = self.cells.contains(row, col);
-                let active = self.cells.is_active(row, col);
-                let null = model::is_null(value);
-                let border = hsla(t.border_color.with_alpha(0.7));
-                let updated = self.marks.updated.contains(&(row, col));
-                let being_edited = editing == Some(Cell { row, col });
-                div()
-                    .id(SharedString::from(format!("cell-{row}-{col}")))
-                    .w(r(self.widths.get(col).copied().unwrap_or(120.0)))
-                    .h_full()
-                    .flex_none()
-                    .px(r(12.0))
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_size(r(13.6))
-                    .border_r_1()
-                    .border_b_1()
-                    .border_color(border)
-                    .cursor(CursorStyle::Crosshair)
-                    .text_color(if null {
-                        hsla(t.text_muted)
-                    } else {
-                        hsla(t.text_primary)
-                    })
-                    .when(null, |el| el.italic())
-                    .when(checked, |el| el.bg(hsla(t.accent_primary.with_alpha(0.10))))
-                    .when(!checked, |el| {
-                        el.group_hover("row", move |s| s.bg(hsla(t.bg_tertiary.with_alpha(0.45))))
-                    })
-                    .when(row_mark == Some(RowMark::Deleted), |el| {
-                        el.bg(hsla(Color {
-                            r: 255,
-                            g: 77,
-                            b: 77,
-                            a: 38,
-                        }))
-                    })
-                    .when(row_mark == Some(RowMark::Inserted), |el| {
-                        el.bg(hsla(Color {
-                            r: 255,
-                            g: 230,
-                            b: 0,
-                            a: 38,
-                        }))
-                    })
-                    .when(updated, |el| {
-                        el.bg(hsla(Color {
-                            r: 255,
-                            g: 230,
-                            b: 0,
-                            a: 51,
-                        }))
-                    })
-                    .when_some(flash, |el, alpha| {
-                        el.bg(hsla(Color {
-                            r: 245,
-                            g: 158,
-                            b: 11,
-                            a: (alpha * 255.0) as u8,
-                        }))
-                    })
-                    .when(selected, |el| {
-                        el.bg(hsla(t.accent_primary.with_alpha(0.16)))
-                    })
-                    .when(active, |el| el.border_2().border_color(accent))
-                    .child(if being_edited {
-                        String::new()
-                    } else {
-                        model::display(value).to_string()
-                    })
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if event.click_count() >= 2 {
-                            this.start_edit(Cell { row, col }, window, cx);
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.cell_menu(Cell { row, col }, window, event.position, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.press_cell(
-                                Cell { row, col },
-                                event.modifiers.control || event.modifiers.platform,
-                                window,
-                                cx,
-                            );
-                        }),
-                    )
-                    .on_mouse_move(
-                        cx.listener(move |this, _, _, cx| this.enter_cell(Cell { row, col }, cx)),
-                    )
-            }))
+            .children(
+                values
+                    .iter()
+                    .enumerate()
+                    .filter(|(col, _)| self.is_visible(*col))
+                    .map(|(col, value)| {
+                        let selected = self.cells.contains(row, col);
+                        let active = self.cells.is_active(row, col);
+                        let null = model::is_null(value);
+                        let border = hsla(t.border_color.with_alpha(0.7));
+                        let updated = self.marks.updated.contains(&(row, col));
+                        let being_edited = editing == Some(Cell { row, col });
+                        div()
+                            .id(SharedString::from(format!("cell-{row}-{col}")))
+                            .w(r(self.widths.get(col).copied().unwrap_or(120.0)))
+                            .h_full()
+                            .flex_none()
+                            .px(r(12.0))
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .text_size(r(13.6))
+                            .border_r_1()
+                            .border_b_1()
+                            .border_color(border)
+                            .cursor(CursorStyle::Crosshair)
+                            .text_color(if null {
+                                hsla(t.text_muted)
+                            } else {
+                                hsla(t.text_primary)
+                            })
+                            .when(null, |el| el.italic())
+                            .when(checked, |el| el.bg(hsla(t.accent_primary.with_alpha(0.10))))
+                            .when(!checked, |el| {
+                                el.group_hover("row", move |s| {
+                                    s.bg(hsla(t.bg_tertiary.with_alpha(0.45)))
+                                })
+                            })
+                            .when(row_mark == Some(RowMark::Deleted), |el| {
+                                el.bg(hsla(Color {
+                                    r: 255,
+                                    g: 77,
+                                    b: 77,
+                                    a: 38,
+                                }))
+                            })
+                            .when(row_mark == Some(RowMark::Inserted), |el| {
+                                el.bg(hsla(Color {
+                                    r: 255,
+                                    g: 230,
+                                    b: 0,
+                                    a: 38,
+                                }))
+                            })
+                            .when(updated, |el| {
+                                el.bg(hsla(Color {
+                                    r: 255,
+                                    g: 230,
+                                    b: 0,
+                                    a: 51,
+                                }))
+                            })
+                            .when_some(flash, |el, alpha| {
+                                el.bg(hsla(Color {
+                                    r: 245,
+                                    g: 158,
+                                    b: 11,
+                                    a: (alpha * 255.0) as u8,
+                                }))
+                            })
+                            .when(selected, |el| {
+                                el.bg(hsla(t.accent_primary.with_alpha(0.16)))
+                            })
+                            .when(active, |el| el.border_2().border_color(accent))
+                            .child(if being_edited {
+                                String::new()
+                            } else {
+                                model::display(value).to_string()
+                            })
+                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                                if event.click_count() >= 2 {
+                                    this.start_edit(Cell { row, col }, window, cx);
+                                }
+                            }))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.cell_menu(Cell { row, col }, window, event.position, cx);
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                    this.press_cell(
+                                        Cell { row, col },
+                                        event.modifiers.control || event.modifiers.platform,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            )
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                this.enter_cell(Cell { row, col }, cx)
+                            }))
+                    }),
+            )
             .into_any_element()
     }
 }
@@ -1064,7 +1160,11 @@ fn group(n: usize) -> String {
     out
 }
 
-fn checkbox(t: &crate::theme::Tokens, checked: bool, indeterminate: bool) -> impl IntoElement {
+pub(crate) fn checkbox(
+    t: &crate::theme::Tokens,
+    checked: bool,
+    indeterminate: bool,
+) -> impl IntoElement {
     let accent = hsla(t.accent_primary);
     div()
         .size(r(14.0))

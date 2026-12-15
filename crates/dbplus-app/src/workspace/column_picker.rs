@@ -131,35 +131,43 @@ impl Render for ColumnPicker {
         let count = hidden_count(&self.columns, &self.hidden);
         let bounds = self.trigger_bounds.clone();
         let red = hsla(Color::parse("#ef4444").expect("colour"));
+        let border = if self.open {
+            hsla(t.accent_primary)
+        } else {
+            hsla(t.border_color)
+        };
+        // The badge is a sibling of the bordered button, not its child: GPUI paints a box's
+        // border over its children, which would draw the button edge across the badge.
         let trigger = div()
             .id("columns-trigger")
+            .group("columns-trigger")
             .relative()
-            .size(r(28.0))
-            .flex()
             .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(r(6.0))
-            .border_1()
-            .border_color(if self.open {
-                hsla(t.accent_primary)
-            } else {
-                hsla(t.border_color)
-            })
-            .bg(hsla(t.bg_primary))
             .cursor_pointer()
-            .hover(move |s| s.border_color(hsla(t.accent_primary.mix(55.0, t.border_color))))
             .tooltip(crate::ui::buttons::tip("Show / hide columns"))
             .child(
-                svg()
-                    .path("app-art/columns.svg")
-                    .size(r(16.0))
-                    .text_color(hsla(t.text_primary)),
+                div()
+                    .size(r(28.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(r(6.0))
+                    .border_1()
+                    .border_color(border)
+                    .bg(hsla(t.bg_primary))
+                    .group_hover("columns-trigger", move |s| {
+                        s.border_color(hsla(t.accent_primary.mix(55.0, t.border_color)))
+                    })
+                    .child(
+                        svg()
+                            .path("app-art/columns.svg")
+                            .size(r(16.0))
+                            .text_color(hsla(t.text_primary)),
+                    ),
             )
             .when(count > 0, |el| {
                 el.child(
-                    // A small count on the corner, ringed in the toolbar colour so it stands
-                    // apart from the button border it overlaps.
+                    // A small count on the corner, ringed in the toolbar colour.
                     div()
                         .absolute()
                         .top(r(-5.0))

@@ -248,6 +248,10 @@ impl TableView {
         cx.notify();
     }
 
+    pub fn poll_menu(&self) -> &Entity<MenuButton> {
+        &self.poll_menu
+    }
+
     pub fn columns_picker(&self) -> &Entity<ColumnPicker> {
         &self.columns_picker
     }

@@ -258,3 +258,27 @@ async fn the_column_menu_opens_with_its_search_focused(cx: &mut TestAppContext) 
     picker.read_with(vcx, |p, _| assert!(!p.is_open()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn choosing_an_interval_from_the_refresh_menu_turns_auto_refresh_on(cx: &mut TestAppContext) {
+    let (session, dir) = start(cx, "poll-menu", 1000, 5).await;
+    let (view, vcx) =
+        cx.add_window_view(|window, cx| TableView::new(session, "users".into(), window, cx));
+    for _ in 0..3000 {
+        vcx.run_until_parked();
+        if view.read_with(vcx, |v, _| !v.is_loading()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let menu = view.read_with(vcx, |v, _| v.poll_menu().clone());
+    vcx.update(|window, cx| menu.update(cx, |m, cx| m.open(window, cx)));
+    vcx.run_until_parked();
+    // "Off" is highlighted first; the next item is "Every 5 sec". Picking it rebuilds this
+    // same menu, which used to panic with "already being updated".
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(view.read_with(vcx, |v, _| v.poll_seconds()), Some(5));
+    assert!(!menu.read_with(vcx, |m, _| m.is_open()));
+    let _ = std::fs::remove_dir_all(dir);
+}

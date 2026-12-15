@@ -295,7 +295,9 @@ impl MenuButton {
         }
         let run = item.action.clone();
         self.close(true, window, cx);
-        run(window, cx);
+        // Run after this menu's update: an action may rebuild this very menu (auto refresh
+        // moves its check mark), and updating an entity from inside its own update panics.
+        window.defer(cx, move |window, cx| run(window, cx));
     }
 }
 
@@ -432,7 +434,9 @@ impl ContextMenuHost {
             _ => return,
         };
         self.close(window, cx);
-        run(window, cx);
+        // Run after this menu's update: an action may rebuild this very menu (auto refresh
+        // moves its check mark), and updating an entity from inside its own update panics.
+        window.defer(cx, move |window, cx| run(window, cx));
     }
 }
 

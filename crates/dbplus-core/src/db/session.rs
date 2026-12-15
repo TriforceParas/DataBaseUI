@@ -19,6 +19,9 @@ pub struct Session {
     pub query_row_limit: usize,
     pub query_result_limit_bytes: usize,
     pub environment: String,
+    /// Behind a transaction-mode pooler (Supabase 6543, Neon `-pooler`): a backend is shared
+    /// between clients, so a running statement cannot be cancelled by backend id.
+    pub transaction_pooler: bool,
 }
 
 /// A session handle: `session:` followed by a UUID. Parsing is strict, so a malformed or tampered
@@ -66,6 +69,9 @@ pub struct NewSession {
     pub query_row_limit: usize,
     pub query_result_limit_bytes: usize,
     pub environment: String,
+    /// Behind a transaction-mode pooler (Supabase 6543, Neon `-pooler`): a backend is shared
+    /// between clients, so a running statement cannot be cancelled by backend id.
+    pub transaction_pooler: bool,
 }
 
 impl Default for SessionManager {
@@ -92,6 +98,7 @@ impl SessionManager {
             query_row_limit,
             query_result_limit_bytes,
             environment,
+            transaction_pooler,
         } = config;
         let id = SessionId::generate().to_string();
         let session = Session {
@@ -104,6 +111,7 @@ impl SessionManager {
             query_row_limit,
             query_result_limit_bytes,
             environment,
+            transaction_pooler,
         };
         self.sessions
             .write()
@@ -179,6 +187,7 @@ pub struct SessionPolicy {
     pub query_timeout_seconds: u64,
     pub query_row_limit: usize,
     pub query_result_limit_bytes: usize,
+    pub transaction_pooler: bool,
 }
 
 pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionPolicy, String> {
@@ -192,6 +201,7 @@ pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionP
         query_timeout_seconds: session.query_timeout_seconds,
         query_row_limit: session.query_row_limit,
         query_result_limit_bytes: session.query_result_limit_bytes,
+        transaction_pooler: session.transaction_pooler,
     })
 }
 

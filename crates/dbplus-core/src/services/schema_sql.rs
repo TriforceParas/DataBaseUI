@@ -14,6 +14,9 @@ pub struct ForeignKeyInput {
 
 pub fn validate_type_name(type_name: &str) -> Result<(), String> {
     let value = type_name.trim();
+    if is_enum_type(value) {
+        return Ok(());
+    }
     if value.is_empty()
         || value.len() > 128
         || !value.chars().all(|ch| {
@@ -24,6 +27,34 @@ pub fn validate_type_name(type_name: &str) -> Result<(), String> {
         return Err(format!("Unsupported or unsafe SQL type: {type_name}"));
     }
     Ok(())
+}
+
+/// A MySQL `ENUM('a','b')` / `SET(...)` type as the server reports it. Only plain quoted
+/// literals are accepted: every quote is paired (`''` inside a value), and backslashes,
+/// semicolons and line breaks are refused, so the type cannot end the statement or open a
+/// string differently in another dialect.
+fn is_enum_type(value: &str) -> bool {
+    static PATTERN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        regex::Regex::new(r"(?i)^(enum|set)\('(?:[^'\\;\r\n]|'')*'(?:,'(?:[^'\\;\r\n]|'')*')*\)$")
+            .expect("valid pattern")
+    });
+    value.len() <= 4096 && pattern.is_match(value)
+}
+
+/// A MariaDB `COLUMN_DEFAULT` in the form MySQL 8 reports it: string defaults unquoted and
+/// `current_timestamp()` as `CURRENT_TIMESTAMP`, so `format_default_value` quotes it once.
+pub fn normalize_mysql_default(default_value: &str) -> String {
+    let value = default_value.trim();
+    if value.len() >= 2 && value.starts_with('\'') && value.ends_with('\'') {
+        return value[1..value.len() - 1].replace("''", "'");
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "current_timestamp()" | "current_timestamp" => "CURRENT_TIMESTAMP".to_string(),
+        "curdate()" | "current_date()" => "CURRENT_DATE".to_string(),
+        "null" => "NULL".to_string(),
+        _ => value.to_string(),
+    }
 }
 
 pub fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
@@ -153,7 +184,38 @@ pub fn generate_create_table_sql(
 
 #[cfg(test)]
 mod tests {
-    use super::{format_default_value, normalize_referential_action, validate_type_name};
+    use super::{
+        format_default_value, normalize_mysql_default, normalize_referential_action,
+        validate_type_name,
+    };
+
+    #[test]
+    fn server_enum_types_are_accepted_only_with_plain_quoted_values() {
+        assert!(validate_type_name("enum('a','b')").is_ok());
+        assert!(validate_type_name("set('it''s','x y')").is_ok());
+        assert!(validate_type_name("ENUM('a')").is_ok());
+        assert!(validate_type_name("enum('a'); DROP TABLE t; --')").is_err());
+        assert!(validate_type_name("enum('a\\'),x')").is_err());
+        assert!(validate_type_name("enum('a',b)").is_err());
+        assert!(validate_type_name("enum('a'").is_err());
+        assert!(validate_type_name("enum('a')) ; ('b')").is_err());
+    }
+
+    #[test]
+    fn mariadb_defaults_are_unquoted_once() {
+        assert_eq!(normalize_mysql_default("'abc'"), "abc");
+        assert_eq!(normalize_mysql_default("'it''s'"), "it's");
+        assert_eq!(
+            normalize_mysql_default("current_timestamp()"),
+            "CURRENT_TIMESTAMP"
+        );
+        assert_eq!(normalize_mysql_default("NULL"), "NULL");
+        assert_eq!(normalize_mysql_default("0"), "0");
+        assert_eq!(
+            format_default_value(&normalize_mysql_default("'it''s'")),
+            "'it''s'"
+        );
+    }
 
     #[test]
     fn ddl_tokens_are_constrained() {

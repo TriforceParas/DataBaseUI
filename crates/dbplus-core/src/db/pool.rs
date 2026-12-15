@@ -26,6 +26,33 @@ pub enum PoolWrapper {
     Oracle(Arc<std::sync::Mutex<oracle::Connection>>),
 }
 
+/// Opens and closes one connection before the pool is built. A pool retries failed connects
+/// until its acquire timeout and then reports only "pool timed out"; a direct connection fails
+/// at once with the real cause (connection refused, wrong password, unknown database).
+async fn probe<O>(options: &O, timeout: Duration, engine: &str) -> Result<(), String>
+where
+    O: sqlx::ConnectOptions,
+    O::Connection: Sized,
+{
+    let connection = tokio::time::timeout(timeout, options.connect())
+        .await
+        .map_err(|_| {
+            format!(
+                "{engine} connection timed out after {} seconds",
+                timeout.as_secs()
+            )
+        })?
+        .map_err(|error| format!("{engine} connection failed: {error}"))?;
+    let _ = sqlx::Connection::close(connection).await;
+    Ok(())
+}
+
+/// Whether a failed connect is worth another attempt: not when the server answered and refused
+/// (login, unknown database), and not after a full timeout.
+pub fn worth_retrying(error: &str) -> bool {
+    !error.contains("error returned from database") && !error.contains("timed out after")
+}
+
 impl PoolWrapper {
     pub fn engine_name(&self) -> &'static str {
         match self {
@@ -199,6 +226,7 @@ impl PoolWrapper {
             if let Some(key) = &tls.client_key {
                 options = options.ssl_client_key_from_pem(key.as_bytes());
             }
+            probe(&options, connect_timeout, "MySQL").await?;
             let pool_options = MySqlPoolOptions::new()
                 .max_connections(5)
                 .acquire_timeout(connect_timeout)
@@ -239,6 +267,7 @@ impl PoolWrapper {
                 // server-side prepared statements cannot be cached.
                 options = options.statement_cache_capacity(0);
             }
+            probe(&options, connect_timeout, "PostgreSQL").await?;
             let pool_options = PgPoolOptions::new()
                 .max_connections(5)
                 .acquire_timeout(connect_timeout)
@@ -339,5 +368,23 @@ impl PoolWrapper {
             .map_err(|_| "Connection health check timed out".to_string())?
             .map_err(|_| "The database connection is unavailable".to_string())?;
         Ok(started.elapsed().as_millis())
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::worth_retrying;
+
+    #[test]
+    fn only_transient_connect_failures_are_retried() {
+        assert!(worth_retrying(
+            "MySQL connection failed: error communicating with database: Connection refused (os error 111)"
+        ));
+        assert!(!worth_retrying(
+            "PostgreSQL connection failed: error returned from database: password authentication failed for user \"postgres\""
+        ));
+        assert!(!worth_retrying(
+            "MySQL connection timed out after 5 seconds"
+        ));
     }
 }

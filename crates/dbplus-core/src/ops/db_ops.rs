@@ -180,6 +180,32 @@ pub fn safe_export_filename(table_name: &str, index: usize) -> String {
     format!("{index:04}_{name}.sql")
 }
 
+/// Stops a statement still running on the server after the client stopped waiting for it:
+/// `KILL QUERY` on MySQL / MariaDB, `pg_cancel_backend` on Postgres. Sent on another pooled
+/// connection; best effort, bounded to five seconds.
+async fn cancel_statement(pool: &PoolWrapper, server_id: i64) {
+    let cancel = async {
+        match pool {
+            // The id is a number read from the server, so formatting it cannot inject SQL.
+            PoolWrapper::Mysql(p) => sqlx::query(&format!("KILL QUERY {server_id}"))
+                .execute(p)
+                .await
+                .map(|_| ()),
+            PoolWrapper::Postgres(p) => sqlx::query("SELECT pg_cancel_backend($1)")
+                .bind(server_id as i32)
+                .execute(p)
+                .await
+                .map(|_| ()),
+            _ => Ok(()),
+        }
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(5), cancel).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => log::warn!("Could not cancel the timed-out statement: {error}"),
+        Err(_) => log::warn!("Cancelling the timed-out statement timed out"),
+    }
+}
+
 macro_rules! process_rows {
     ($rows:expr) => {{
         use crate::services::cell_format::CellText;
@@ -261,64 +287,137 @@ pub async fn execute_query(
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
-            let mut results = Vec::new();
-            let mut total_rows = 0usize;
-            let mut total_bytes = 0usize;
-
-            for stmt in stmts {
-                let rows = tokio::time::timeout(
-                    std::time::Duration::from_secs(query_timeout_seconds),
-                    sqlx::query(&stmt)
-                        .fetch(&p)
-                        .take(row_limit.saturating_sub(total_rows) + 1)
-                        .try_collect::<Vec<_>>(),
-                )
+            // One connection for the whole script, so a statement still running when the
+            // timeout fires can be stopped on the server by its connection id.
+            let mut conn = p
+                .acquire()
                 .await
-                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
-                .map_err(|e| format!("Query failed: {}", e))?;
-                let res = process_rows!(rows);
-                account_query_result(
-                    &res,
-                    &mut total_rows,
-                    &mut total_bytes,
-                    row_limit,
-                    result_byte_limit,
-                )?;
-                results.push(res);
+                .map_err(|e| format!("Query failed: {e}"))?;
+            let connection_id: Option<u64> =
+                sqlx::query_scalar("SELECT CAST(CONNECTION_ID() AS UNSIGNED)")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .ok();
+            let outcome: Result<Vec<QueryResult>, Option<String>> = async {
+                let mut results = Vec::new();
+                let (mut total_rows, mut total_bytes) = (0usize, 0usize);
+                for stmt in stmts {
+                    let rows = tokio::time::timeout(
+                        std::time::Duration::from_secs(query_timeout_seconds),
+                        sqlx::query(&stmt)
+                            .fetch(&mut *conn)
+                            .take(row_limit.saturating_sub(total_rows) + 1)
+                            .try_collect::<Vec<_>>(),
+                    )
+                    .await
+                    .map_err(|_| None)?
+                    .map_err(|e| Some(format!("Query failed: {}", e)))?;
+                    let res = process_rows!(rows);
+                    account_query_result(
+                        &res,
+                        &mut total_rows,
+                        &mut total_bytes,
+                        row_limit,
+                        result_byte_limit,
+                    )
+                    .map_err(Some)?;
+                    results.push(res);
+                }
+                Ok(results)
             }
-            Ok(results)
+            .await;
+            match outcome {
+                Err(None) => {
+                    if let Some(id) = connection_id {
+                        cancel_statement(&PoolWrapper::Mysql(p.clone()), id as i64).await;
+                    }
+                    // Left mid-statement, so it is closed rather than returned to the pool.
+                    drop(conn.detach());
+                    Err(format!(
+                        "Query timed out after {query_timeout_seconds} seconds"
+                    ))
+                }
+                other => other.map_err(Option::unwrap_or_default),
+            }
         }
         PoolWrapper::Postgres(p) => {
             let stmts = split_sql_statements(&query, false);
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err("A query batch cannot exceed 100 statements".to_string());
             }
-            let mut results = Vec::new();
-            let mut total_rows = 0usize;
-            let mut total_bytes = 0usize;
-
-            for stmt in stmts {
-                let rows = tokio::time::timeout(
-                    std::time::Duration::from_secs(query_timeout_seconds),
-                    sqlx::query(&stmt)
-                        .fetch(&p)
-                        .take(row_limit.saturating_sub(total_rows) + 1)
-                        .try_collect::<Vec<_>>(),
-                )
+            // One connection for the whole script, so a statement still running when the
+            // timeout fires can be cancelled by backend id. Not behind a transaction pooler,
+            // where the backend is shared and the id could belong to another client.
+            let mut conn = p
+                .acquire()
                 .await
-                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
-                .map_err(|e| format!("Query failed: {}", e))?;
-                let res = process_rows!(rows);
-                account_query_result(
-                    &res,
-                    &mut total_rows,
-                    &mut total_bytes,
-                    row_limit,
-                    result_byte_limit,
-                )?;
-                results.push(res);
+                .map_err(|e| format!("Query failed: {e}"))?;
+            let backend: Option<i32> = if policy.transaction_pooler {
+                None
+            } else {
+                sqlx::query_scalar("SELECT pg_backend_pid()")
+                    .fetch_one(&mut *conn)
+                    .await
+                    .ok()
+            };
+            // A read-only session's `default_transaction_read_only` can be switched off from a
+            // plain SELECT (`set_config`), so read-only scripts run in an explicit READ ONLY
+            // transaction instead: it cannot become read-write once a query has run, and the
+            // rollback undoes any setting a statement changed.
+            if policy.read_only {
+                sqlx::query("BEGIN TRANSACTION READ ONLY")
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|e| format!("Query failed: {e}"))?;
             }
-            Ok(results)
+            let outcome: Result<Vec<QueryResult>, Option<String>> = async {
+                let mut results = Vec::new();
+                let (mut total_rows, mut total_bytes) = (0usize, 0usize);
+                for stmt in stmts {
+                    let rows = tokio::time::timeout(
+                        std::time::Duration::from_secs(query_timeout_seconds),
+                        sqlx::query(&stmt)
+                            .fetch(&mut *conn)
+                            .take(row_limit.saturating_sub(total_rows) + 1)
+                            .try_collect::<Vec<_>>(),
+                    )
+                    .await
+                    .map_err(|_| None)?
+                    .map_err(|e| Some(format!("Query failed: {}", e)))?;
+                    let res = process_rows!(rows);
+                    account_query_result(
+                        &res,
+                        &mut total_rows,
+                        &mut total_bytes,
+                        row_limit,
+                        result_byte_limit,
+                    )
+                    .map_err(Some)?;
+                    results.push(res);
+                }
+                Ok(results)
+            }
+            .await;
+            match outcome {
+                Err(None) => {
+                    if let Some(pid) = backend {
+                        cancel_statement(&PoolWrapper::Postgres(p.clone()), pid as i64).await;
+                    }
+                    // Left mid-statement, so it is closed rather than returned to the pool.
+                    drop(conn.detach());
+                    Err(format!(
+                        "Query timed out after {query_timeout_seconds} seconds"
+                    ))
+                }
+                other => {
+                    if policy.read_only
+                        && sqlx::query("ROLLBACK").execute(&mut *conn).await.is_err()
+                    {
+                        drop(conn.detach());
+                    }
+                    other.map_err(Option::unwrap_or_default)
+                }
+            }
         }
         PoolWrapper::Sqlite(p) => {
             let stmts = split_sql_statements(&query, false);
@@ -907,10 +1006,15 @@ pub async fn duplicate_database(
                 escape_identifier(&target_database, "postgres"),
                 escape_identifier(&source_database, "postgres")
             );
-            pool.execute(&sql, &[])
-                .await
-                .map(|_| ())
-                .map_err(|e| format!("Failed to duplicate database: {e}"))
+            pool.execute(&sql, &[]).await.map(|_| ()).map_err(|e| {
+                if e.contains("is being accessed by other users") {
+                    format!(
+                        "PostgreSQL can only copy a database that has no open connections, and \"{source_database}\" is in use (DB+ keeps connections to the database a workspace or this connection opens). Connect with a profile whose database is a different one, close other sessions on \"{source_database}\", and try again."
+                    )
+                } else {
+                    e
+                }
+            })
         }
         "sqlite" => Err(
             "Duplicating a SQLite database means copying its file; use your file manager"
@@ -1278,41 +1382,204 @@ pub async fn export_schema(
     let mut log = String::new();
     let mut success_count = 0;
 
-    for (index, table) in tables.into_iter().enumerate() {
-        match get_table_schema(state, connection_string.clone(), table.clone()).await {
-            Ok(cols) => {
-                let sql = generate_create_table_sql(&table, &cols, &[], db_type)?;
-                let file_path = dir.join(safe_export_filename(&table, index));
-                if !is_allowed(&file_path) {
-                    log.push_str(&format!("Skipped unapproved destination for {}\n", table));
-                    continue;
-                }
-                if file_path.exists()
-                    && file_path
-                        .symlink_metadata()
-                        .map(|metadata| metadata.file_type().is_symlink())
-                        .unwrap_or(true)
-                {
-                    log.push_str(&format!("Skipped unsafe destination for {}\n", table));
-                    continue;
-                }
-                match fs::write(&file_path, sql) {
-                    Ok(_) => {
-                        success_count += 1;
-                        log.push_str(&format!("Exported {}\n", table));
-                    }
-                    Err(e) => log.push_str(&format!("Failed to write {}: {}\n", table, e)),
-                }
-            }
+    // Read every schema first, so tables can be written in foreign-key order.
+    let mut schemas: Vec<(String, Vec<ColumnSchema>)> = Vec::new();
+    for table in tables {
+        let schema = match get_table_schema(state, connection_string.clone(), table.clone()).await {
+            Ok(cols) if db_type == "mysql" => mysql_full_types(&pool, &table, cols).await,
+            other => other,
+        };
+        match schema {
+            Ok(cols) => schemas.push((table, cols)),
             Err(e) => log.push_str(&format!("Failed to get schema for {}: {}\n", table, e)),
+        }
+    }
+    let names: Vec<String> = schemas.iter().map(|(t, _)| t.clone()).collect();
+    let references: Vec<Vec<String>> = schemas
+        .iter()
+        .map(|(_, cols)| {
+            cols.iter()
+                .filter_map(|c| c.foreign_key.as_ref().map(|fk| fk.referenced_table.clone()))
+                .collect()
+        })
+        .collect();
+    let (order, cut) = schema_export_order(&names, &references);
+
+    for (index, position) in order.into_iter().enumerate() {
+        let (table, cols) = &schemas[position];
+        let actions = foreign_key_actions(&pool, table).await;
+        let mut foreign_keys = Vec::new();
+        for column in cols {
+            let Some(fk) = &column.foreign_key else {
+                continue;
+            };
+            if cut.contains(&(position, fk.referenced_table.clone())) {
+                log.push_str(&format!(
+                    "Left out the foreign key {}.{} -> {}: the tables reference each other\n",
+                    table, column.name, fk.referenced_table
+                ));
+                continue;
+            }
+            let (on_delete, on_update) = actions
+                .get(&column.name)
+                .cloned()
+                .unwrap_or_else(|| ("NO ACTION".into(), "NO ACTION".into()));
+            foreign_keys.push(crate::services::schema_sql::ForeignKeyInput {
+                column: column.name.clone(),
+                ref_table: fk.referenced_table.clone(),
+                ref_column: fk.referenced_column.clone(),
+                on_delete,
+                on_update,
+            });
+        }
+        let sql = match generate_create_table_sql(table, cols, &foreign_keys, db_type) {
+            Ok(sql) => sql,
+            Err(e) => {
+                log.push_str(&format!("Failed to export {}: {}\n", table, e));
+                continue;
+            }
+        };
+        let file_path = dir.join(safe_export_filename(table, index));
+        if !is_allowed(&file_path) {
+            log.push_str(&format!("Skipped unapproved destination for {}\n", table));
+            continue;
+        }
+        if file_path.exists()
+            && file_path
+                .symlink_metadata()
+                .map(|metadata| metadata.file_type().is_symlink())
+                .unwrap_or(true)
+        {
+            log.push_str(&format!("Skipped unsafe destination for {}\n", table));
+            continue;
+        }
+        match fs::write(&file_path, sql) {
+            Ok(_) => {
+                success_count += 1;
+                log.push_str(&format!("Exported {}\n", table));
+            }
+            Err(e) => log.push_str(&format!("Failed to write {}: {}\n", table, e)),
         }
     }
 
     log.push_str(&format!(
-        "Export compeleted. {} tables exported.",
+        "Export completed. {} tables exported.",
         success_count
     ));
     Ok(log)
+}
+
+/// The order to write tables in so each one's referenced tables come first (the files are
+/// numbered in this order and imported by name). `references[i]` lists the tables table `i`
+/// points to. Where tables reference each other in a cycle, the first table still waiting is
+/// written anyway, and its references to tables not yet written are returned as cut.
+pub fn schema_export_order(
+    names: &[String],
+    references: &[Vec<String>],
+) -> (Vec<usize>, std::collections::HashSet<(usize, String)>) {
+    let mut placed: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut order = Vec::new();
+    let mut cut = std::collections::HashSet::new();
+    let mut waiting: Vec<usize> = (0..names.len()).collect();
+    while !waiting.is_empty() {
+        let ready = waiting.iter().position(|&i| {
+            references[i]
+                .iter()
+                .all(|r| r == &names[i] || placed.contains(r.as_str()) || !names.contains(r))
+        });
+        let position = ready.unwrap_or(0);
+        let table = waiting.remove(position);
+        if ready.is_none() {
+            for r in &references[table] {
+                if r != &names[table] && !placed.contains(r.as_str()) && names.contains(r) {
+                    cut.insert((table, r.clone()));
+                }
+            }
+        }
+        placed.insert(names[table].as_str());
+        order.push(table);
+    }
+    (order, cut)
+}
+
+/// ON DELETE / ON UPDATE of each foreign-key column of `table` (MySQL and Postgres); empty
+/// when they cannot be read, which exports them as NO ACTION.
+async fn foreign_key_actions(
+    pool: &PoolWrapper,
+    table: &str,
+) -> std::collections::HashMap<String, (String, String)> {
+    let rows = match pool {
+        PoolWrapper::Mysql(p) => sqlx::query_as::<_, (String, String, String)>(
+            "SELECT CAST(k.COLUMN_NAME AS CHAR), CAST(r.DELETE_RULE AS CHAR), CAST(r.UPDATE_RULE AS CHAR)
+             FROM information_schema.KEY_COLUMN_USAGE k
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+               ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME
+              AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+             WHERE k.TABLE_SCHEMA = DATABASE() AND k.TABLE_NAME = ?",
+        )
+        .bind(table)
+        .fetch_all(p)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("Could not read foreign-key actions of {table}: {e}");
+            Vec::new()
+        }),
+        PoolWrapper::Postgres(p) => sqlx::query_as::<_, (String, String, String)>(
+            // Constraint names are only unique per table, so read them for this table's oid.
+            "SELECT att.attname::TEXT, CASE c.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE 'NO ACTION' END,
+                    CASE c.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE 'NO ACTION' END
+             FROM pg_constraint c
+             JOIN pg_attribute att ON att.attrelid = c.conrelid AND att.attnum = ANY (c.conkey)
+             WHERE c.contype = 'f' AND c.conrelid = to_regclass(format('public.%I', $1::TEXT))",
+        )
+        .bind(table)
+        .fetch_all(p)
+        .await
+        .unwrap_or_else(|e| {
+            log::warn!("Could not read foreign-key actions of {table}: {e}");
+            Vec::new()
+        }),
+        _ => Vec::new(),
+    };
+    rows.into_iter()
+        .map(|(column, delete, update)| (column, (delete, update)))
+        .collect()
+}
+
+/// MySQL's `DATA_TYPE` drops lengths and enum values (`varchar`, `enum`); a schema export needs
+/// the full `COLUMN_TYPE` (`varchar(100)`, `int(10) unsigned`), and MariaDB defaults in MySQL form.
+async fn mysql_full_types(
+    pool: &PoolWrapper,
+    table: &str,
+    mut columns: Vec<ColumnSchema>,
+) -> Result<Vec<ColumnSchema>, String> {
+    let PoolWrapper::Mysql(p) = pool else {
+        return Ok(columns);
+    };
+    let rows = sqlx::query(
+        "SELECT COLUMN_NAME, CAST(COLUMN_TYPE AS CHAR) FROM information_schema.COLUMNS
+         WHERE TABLE_NAME = ? AND TABLE_SCHEMA = DATABASE()",
+    )
+    .bind(table)
+    .fetch_all(p)
+    .await
+    .map_err(|e| e.to_string())?;
+    let full: std::collections::HashMap<String, String> = rows
+        .iter()
+        .filter_map(|row| Some((row.try_get(0).ok()?, row.try_get(1).ok()?)))
+        .collect();
+    for column in &mut columns {
+        if let Some(type_name) = full.get(&column.name) {
+            column.type_name = type_name.clone();
+        }
+        column.default_value = column
+            .default_value
+            .as_deref()
+            .map(crate::services::schema_sql::normalize_mysql_default)
+            // MariaDB reports "no default" on a nullable column as the text NULL.
+            .filter(|d| !(d == "NULL" && !column.is_nullable));
+    }
+    Ok(columns)
 }
 
 pub async fn import_schema(
@@ -1336,12 +1603,17 @@ pub async fn import_schema(
 
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
 
-    let entries = fs::read_dir(dir).map_err(|e| format!("Failed to read directory: {}", e))?;
+    // By name: the export numbers its files so referenced tables come first.
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("Failed to read directory: {}", e))?
+        .take(MAX_SCHEMA_IMPORT_FILES + 1)
+        .collect();
+    entries.sort_by_key(|entry| entry.as_ref().map(|e| e.file_name()).ok());
     let mut log = String::new();
     let mut success_count = 0;
     let mut error_count = 0;
 
-    for (entry_index, entry) in entries.enumerate() {
+    for (entry_index, entry) in entries.into_iter().enumerate() {
         if entry_index >= MAX_SCHEMA_IMPORT_FILES {
             return Err(format!(
                 "Import is limited to {} schema files",
@@ -1562,5 +1834,42 @@ mod security_tests {
         assert!(validate_table_page_request(1, 10_000, 10_000).is_ok());
         assert!(validate_table_page_request(1, 10_001, 10_000).is_err());
         assert!(validate_table_page_request(0, 200, 10_000).is_err());
+    }
+}
+
+#[cfg(test)]
+mod export_order_tests {
+    use super::schema_export_order;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn referenced_tables_are_written_first() {
+        let tables = names(&["empty", "orders", "users"]);
+        let refs = vec![vec![], names(&["users"]), vec![]];
+        let (order, cut) = schema_export_order(&tables, &refs);
+        assert_eq!(order, [0, 2, 1]);
+        assert!(cut.is_empty());
+    }
+
+    #[test]
+    fn self_references_and_missing_tables_do_not_block() {
+        let tables = names(&["tree", "x"]);
+        let refs = vec![names(&["tree"]), names(&["not_exported"])];
+        let (order, cut) = schema_export_order(&tables, &refs);
+        assert_eq!(order, [0, 1]);
+        assert!(cut.is_empty());
+    }
+
+    #[test]
+    fn a_cycle_is_broken_once_and_reported() {
+        let tables = names(&["a", "b", "c"]);
+        // a -> b -> a, and c -> a.
+        let refs = vec![names(&["b"]), names(&["a"]), names(&["a"])];
+        let (order, cut) = schema_export_order(&tables, &refs);
+        assert_eq!(order, [0, 1, 2]);
+        assert_eq!(cut.into_iter().collect::<Vec<_>>(), [(0, "b".to_string())]);
     }
 }

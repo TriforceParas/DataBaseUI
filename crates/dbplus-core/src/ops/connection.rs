@@ -416,6 +416,7 @@ pub async fn connect_pool(
         .await
         {
             Ok(pool) => return Ok((pool, tunnel)),
+            Err(error) if !crate::db::worth_retrying(&error) => return Err(error),
             Err(error) => last_error = error,
         }
         if attempt < 2 {
@@ -954,6 +955,11 @@ pub async fn get_connection_string_internal(
         query_timeout_seconds: connection.query_timeout_seconds as u64,
         query_row_limit: connection.query_row_limit as usize,
         query_result_limit_bytes: connection.query_result_limit_bytes as usize,
+        transaction_pooler: connection.db_type == "postgres"
+            && crate::services::cloud_postgres::is_transaction_pooler(
+                &connection.host,
+                connection.port,
+            ),
         environment: connection.environment,
     }))
 }

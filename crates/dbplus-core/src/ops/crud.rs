@@ -390,14 +390,31 @@ pub fn build_insert_query(
     if values.is_empty() || values.len() > 256 {
         return Err("An insert must contain between 1 and 256 columns".to_string());
     }
+    if values.keys().any(|col| col.trim().is_empty()) {
+        return Err("Column names cannot be empty".to_string());
+    }
     let mut cols = Vec::new();
     let mut placeholders = Vec::new();
     let mut args = Vec::new();
 
-    for (placeholder_idx, (col, val)) in (1usize..).zip(values) {
-        if col.trim().is_empty() {
-            return Err("Column names cannot be empty".to_string());
-        }
+    // Columns left empty are omitted, so the server fills them from their defaults: identity /
+    // SERIAL keys get their next value (an explicit NULL would fail on Postgres), and a column
+    // without a default still becomes NULL.
+    let mut given: Vec<(&String, &Option<String>)> =
+        values.iter().filter(|(_, val)| val.is_some()).collect();
+    given.sort_by(|a, b| a.0.cmp(b.0));
+    if given.is_empty() {
+        let table = escape_identifier(table.trim(), db_type);
+        return Ok((
+            match db_type {
+                "mysql" => format!("INSERT INTO {table} () VALUES ()"),
+                _ => format!("INSERT INTO {table} DEFAULT VALUES"),
+            },
+            Vec::new(),
+        ));
+    }
+
+    for (placeholder_idx, (col, val)) in (1usize..).zip(given) {
         cols.push(escape_identifier(col.trim(), db_type));
         let placeholder = if db_type == "postgres" {
             let cast = get_postgres_cast(col.trim(), pg_types);
@@ -835,5 +852,58 @@ mod retry_tests {
     #[test]
     fn semicolons_inside_literals_do_not_count() {
         assert!(validate_retry_statements(&["UPDATE a SET n = 'x;y'".into()]).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod insert_tests {
+    use super::build_insert_query;
+    use std::collections::HashMap;
+
+    fn values(pairs: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect()
+    }
+
+    #[test]
+    fn empty_columns_are_left_to_their_defaults() {
+        let (sql, args) = build_insert_query(
+            "postgres",
+            "users",
+            &values(&[("id", None), ("name", Some("ann")), ("email", None)]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(sql, "INSERT INTO \"users\" (\"name\") VALUES ($1)");
+        assert_eq!(args, [Some("ann".to_string())]);
+
+        let (sql, _) = build_insert_query(
+            "mysql",
+            "users",
+            &values(&[("name", Some("a")), ("email", Some("b"))]),
+            None,
+        )
+        .unwrap();
+        assert_eq!(sql, "INSERT INTO `users` (`email`, `name`) VALUES (?, ?)");
+    }
+
+    #[test]
+    fn a_row_with_nothing_filled_in_inserts_defaults() {
+        let empty = values(&[("id", None), ("name", None)]);
+        assert_eq!(
+            build_insert_query("postgres", "t", &empty, None).unwrap().0,
+            "INSERT INTO \"t\" DEFAULT VALUES"
+        );
+        assert_eq!(
+            build_insert_query("sqlite", "t", &empty, None).unwrap().0,
+            "INSERT INTO \"t\" DEFAULT VALUES"
+        );
+        assert_eq!(
+            build_insert_query("mysql", "t", &empty, None).unwrap().0,
+            "INSERT INTO `t` () VALUES ()"
+        );
+        assert!(build_insert_query("mysql", "t", &values(&[(" ", None)]), None).is_err());
     }
 }

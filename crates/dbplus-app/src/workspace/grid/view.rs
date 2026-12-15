@@ -602,12 +602,18 @@ impl Render for DataGrid {
                 window.request_animation_frame();
             }
         }
-        self.grid(&t, cx)
+        let unit = f32::from(window.rem_size()) / 16.0;
+        self.grid(&t, unit, cx)
     }
 }
 
 impl DataGrid {
-    fn grid(&mut self, t: &crate::theme::Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn grid(
+        &mut self,
+        t: &crate::theme::Tokens,
+        unit: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let t = *t;
         let widths = self.widths.clone();
         let total_width: f32 = CHECK_WIDTH + widths.iter().sum::<f32>();
@@ -618,7 +624,7 @@ impl DataGrid {
         let header_bg = hsla(t.bg_secondary);
         let header = h_flex()
             .h(r(31.0))
-            .w(px(total_width))
+            .w(r(total_width))
             .flex_none()
             .bg(header_bg)
             .child(
@@ -726,7 +732,7 @@ impl DataGrid {
 
         let body: AnyElement = if rows == 0 {
             div()
-                .w(px(total_width))
+                .w(r(total_width))
                 .p(r(32.0))
                 .text_center()
                 .italic()
@@ -743,7 +749,7 @@ impl DataGrid {
                         .collect::<Vec<_>>()
                 }),
             )
-            .w(px(total_width))
+            .w(r(total_width))
             .flex_1()
             .track_scroll(&self.list)
             .into_any_element()
@@ -773,28 +779,31 @@ impl DataGrid {
                     .child(
                         v_flex()
                             .h_full()
-                            .w(px(total_width))
+                            .w(r(total_width))
                             .child(header)
                             .child(body),
                     ),
             )
-            .children(self.editor_overlay(&t, cx))
+            .children(self.editor_overlay(&t, unit, cx))
     }
 
     /// The floating editor, two columns wide and three rows tall, kept inside the grid.
     fn editor_overlay(
         &self,
         t: &crate::theme::Tokens,
+        unit: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let editor = self.editor.as_ref()?;
         let t = *t;
         let cell_w = self.widths.get(editor.col).copied().unwrap_or(120.0);
         let left_of_cell: f32 = CHECK_WIDTH + self.widths.iter().take(editor.col).sum::<f32>();
-        let scroll_x: f32 = self.h_scroll.offset().x.into();
-        let scroll_y: f32 = self.list.0.borrow().base_handle.offset().y.into();
+        // Widths are CSS px laid out as rems; scroll offsets and bounds are window pixels, which
+        // differ from CSS px by the interface zoom.
+        let scroll_x = f32::from(self.h_scroll.offset().x) / unit;
+        let scroll_y = f32::from(self.list.0.borrow().base_handle.offset().y) / unit;
         let view = self.h_scroll.bounds().size;
-        let (view_w, view_h): (f32, f32) = (view.width.into(), view.height.into());
+        let (view_w, view_h) = (f32::from(view.width) / unit, f32::from(view.height) / unit);
         let cell_left = left_of_cell + scroll_x;
         let cell_top = ROW_HEIGHT + editor.row as f32 * ROW_HEIGHT + scroll_y;
         let width = (cell_w * 2.0).max(280.0).min((view_w - 16.0).max(120.0));

@@ -587,6 +587,15 @@ impl Render for TableView {
             .border_color(hsla(t.border_color))
             .bg(hsla(t.bg_tertiary))
             .child(
+                text_button(&t, "add-row")
+                    .bg(accent)
+                    .border_color(accent)
+                    .text_color(gpui_kit::white())
+                    .child(icon(AppIcon::RiAddLine, 14.0, gpui_kit::white()))
+                    .child("Add row")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TableViewEvent::InsertRow))),
+            )
+            .child(
                 text_button(&t, "reload")
                     .child(
                         svg()
@@ -632,15 +641,6 @@ impl Render for TableView {
                         )
                     })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TableViewEvent::OpenFilter))),
-            )
-            .child(
-                text_button(&t, "add-row")
-                    .bg(accent)
-                    .border_color(accent)
-                    .text_color(gpui_kit::white())
-                    .child(icon(AppIcon::RiAddLine, 14.0, gpui_kit::white()))
-                    .child("Add row")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(TableViewEvent::InsertRow))),
             )
             .when(selected > 0, |el| {
                 el.child(

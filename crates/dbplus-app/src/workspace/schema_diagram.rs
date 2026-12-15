@@ -657,7 +657,7 @@ fn control(t: &Tokens, id: &'static str, glyph: AppIcon) -> Stateful<Div> {
 
 impl SchemaDiagram {
     /// One paint pass for dots, relationship lines and arrowheads.
-    fn lines_canvas(&self, t: &Tokens) -> impl IntoElement {
+    fn lines_canvas(&self, t: &Tokens, me: EntityId) -> impl IntoElement {
         struct Line {
             points: Vec<(f32, f32)>,
             color: Hsla,
@@ -693,9 +693,22 @@ impl SchemaDiagram {
         let dot = hsla(t.border_color);
         let casing = hsla(t.bg_primary);
         let rect = self.bounds.clone();
+        let fitted = self.fitted;
         canvas(
-            move |bounds, _, _| rect.set(bounds),
+            move |bounds, _, cx| {
+                // The first fit needs the canvas size, which is only known here; render again
+                // now instead of waiting for an unrelated update to pick it up.
+                let before = rect.get().size;
+                rect.set(bounds);
+                if before != bounds.size {
+                    // A notify while the frame is being drawn is dropped; send it once the frame is done.
+                    cx.defer(move |cx| cx.notify(me));
+                }
+            },
             move |bounds, _, window, _| {
+                if !fitted {
+                    return;
+                }
                 let unit = f32::from(window.rem_size()) / 16.0;
                 let to_px = |x: f32, y: f32| {
                     point(
@@ -1009,9 +1022,10 @@ impl Render for SchemaDiagram {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.on_up(cx)),
             )
-            .child(self.lines_canvas(&t))
-            .children(cards)
-            .children(labels)
+            .child(self.lines_canvas(&t, cx.entity_id()))
+            // Until the first fit the viewport is unplaced; showing the cards would draw them in
+            // the top-left corner for a frame.
+            .when(self.fitted, |el| el.children(cards).children(labels))
             .child(minimap)
             .child(controls)
     }

@@ -335,9 +335,9 @@ pub fn preview(t: &Tokens, zoom: f64, width: f32) -> AnyElement {
                 .bg(hsla(t.bg_tertiary))
                 .border_b_1()
                 .border_color(border)
+                .child(tool("Add row", AppIcon::RiAddLine, true))
                 .child(tool("Refresh", AppIcon::RiRefreshLine, false))
                 .child(tool("Filter", AppIcon::RiFilter3Line, false))
-                .child(tool("Add row", AppIcon::RiAddLine, true))
                 .child(
                     h_flex()
                         .ml_auto()

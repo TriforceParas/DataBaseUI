@@ -36,6 +36,8 @@ pub struct Preferences {
     /// Measured boxes of the slider track and the preview, updated while painting.
     track: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     preview_box: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// Width (CSS px) the display preview was last drawn at.
+    preview_drawn: std::rc::Rc<std::cell::Cell<f32>>,
     dragging: bool,
 }
 
@@ -51,8 +53,14 @@ impl Preferences {
             picker: cx.new(|cx| ThemePicker::new(cx)),
             track: Default::default(),
             preview_box: Default::default(),
+            preview_drawn: Default::default(),
             dragging: false,
         }
+    }
+
+    /// Width (CSS px) the display preview was last drawn at; 480 until the pane is measured.
+    pub fn preview_width(&self) -> f32 {
+        self.preview_drawn.get()
     }
 
     pub fn section(&self) -> Section {
@@ -357,20 +365,26 @@ impl Render for Preferences {
                     )
                     .child({
                         let measure = self.preview_box.clone();
+                        let me = cx.entity_id();
                         let width = f32::from(self.preview_box.get().size.width)
                             / (f32::from(window.rem_size()) / 16.0);
+                        let width = if width > 1.0 { width } else { 480.0 };
+                        self.preview_drawn.set(width);
                         div()
                             .relative()
                             .w_full()
                             .child(
                                 canvas(
-                                    move |bounds, window, _| {
+                                    move |bounds, _, cx| {
                                         // The preview is drawn from this width, so a first or
-                                        // changed measurement needs one more frame.
+                                        // changed measurement must render this view again. A
+                                        // plain window refresh reuses the cached view and keeps
+                                        // the fallback width until something else notifies.
                                         let before = measure.get().size.width;
                                         measure.set(bounds);
                                         if (f32::from(before) - f32::from(bounds.size.width)).abs() > 0.5 {
-                                            window.refresh();
+                                            // A notify while the frame is being drawn is dropped; send it once the frame is done.
+                                            cx.defer(move |cx| cx.notify(me));
                                         }
                                     },
                                     |_, _, _, _| {},
@@ -381,7 +395,7 @@ impl Render for Preferences {
                             .child(crate::workspace::display_preview::preview(
                                 &t,
                                 zoom,
-                                if width > 1.0 { width } else { 480.0 },
+                                width,
                             ))
                     })
                     .into_any_element()

@@ -1,0 +1,66 @@
+name: GPUI quality gate
+
+# D-09: the GPUI crates on all three platforms. Runs beside ci.yml (the Tauri app) until Phase 9
+# replaces that file. The two crates are standalone workspaces with their own lockfiles.
+
+on:
+    pull_request:
+    push:
+        branches:
+            - main
+            - gpui-migration
+    workflow_dispatch:
+
+concurrency:
+    group: gpui-${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    gpui:
+        name: GPUI (${{ matrix.os }})
+        runs-on: ${{ matrix.os }}
+        permissions:
+            contents: read
+        strategy:
+            fail-fast: false
+            matrix:
+                os: [ubuntu-22.04, windows-latest, macos-latest]
+        steps:
+            - uses: actions/checkout@v4
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+            - name: Install GPUI Linux dependencies
+              if: runner.os == 'Linux'
+              # Windowing (Wayland and X11), Vulkan, fonts, the Secret Service keyring (D-Bus).
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+                      libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+                      libdbus-1-dev libssl-dev libzstd-dev pkg-config
+            - name: Cache Rust build artifacts
+              uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: |
+                      crates/dbplus-core
+                      crates/dbplus-app
+            - name: Check formatting (core)
+              working-directory: crates/dbplus-core
+              run: cargo fmt --check
+            - name: Check formatting (app)
+              working-directory: crates/dbplus-app
+              run: cargo fmt --check
+            # Release: debug GPUI builds are very large and the UI tests are slow in them.
+            - name: Deny Clippy warnings (core)
+              working-directory: crates/dbplus-core
+              run: cargo clippy --locked --release --all-targets -- -D warnings
+            - name: Deny Clippy warnings (app)
+              working-directory: crates/dbplus-app
+              run: cargo clippy --locked --release --all-targets -- -D warnings
+            - name: Run tests (core)
+              working-directory: crates/dbplus-core
+              run: cargo test --locked --release
+            - name: Run tests (app)
+              working-directory: crates/dbplus-app
+              # The live MySQL / Postgres suites skip themselves without DBPLUS_TEST_* variables.
+              run: cargo test --locked --release

@@ -645,7 +645,7 @@ Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The 
 | D-06 | Same signing key as Tauri (`TAURI_SIGNING_PRIVATE_KEY` pubkey); manifest compatible or migrated                   | Not started |
 | D-07 | Upgrade path tested: last Tauri release → GPUI release                                                            | Not started |
 | D-08 | Pre-release versions for `-suffix` tags                                                                           | Not started |
-| D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | Not started |
+| D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | In progress |
 | D-10 | New `release.yml`                                                                                                 | Not started |
 | D-11 | Oracle Instant Client runtime note retained                                                                       | Not started |
 | D-12 | Manual parity pass (port `ideas/test.md` checklist)                                                               | Not started |

@@ -1,7 +1,6 @@
 //! The credential prompt against a throw-away app store.
 
 use dbplus_app::aux_windows::CredentialPrompt;
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::ui::loader::LoaderHost;
@@ -74,7 +73,7 @@ fn setup(
     });
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let (root, cx) = cx.add_window_view(move |window, cx| Root {

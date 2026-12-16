@@ -3,6 +3,7 @@
 use gpui_kit::*;
 
 use crate::services::Services;
+use crate::settings::{update_settings, Settings};
 use crate::startup;
 use crate::theme::gpui_theme::{self};
 use crate::theme::resolve;
@@ -38,7 +39,7 @@ pub fn run() {
                 Ok(booted) => {
                     let theme = resolve(&booted.prefs.theme);
                     crate::error_report::install_panic_hook(booted.backend.clone());
-                    cx.set_global(Services::new(booted));
+                    install_globals(booted, cx);
                     gpui_theme::apply(theme, cx);
                     crate::ui::fonts::apply(cx);
                     bind_global_keys(cx);
@@ -53,6 +54,43 @@ pub fn run() {
             }
             cx.activate(true);
         });
+}
+
+/// Installs the app-wide globals (`Services`, `Settings`) and the observer that applies changed
+/// preferences. Tests call this too, so they run the same setup as the app.
+pub fn install_globals(booted: startup::Booted, cx: &mut App) {
+    let startup::Booted {
+        backend,
+        prefs,
+        prefs_path,
+    } = booted;
+    let data_dir = prefs_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    cx.set_global(Services::new(backend, &data_dir));
+    cx.set_global(Settings::new(prefs, prefs_path));
+    follow_settings(cx);
+}
+
+/// Applies theme, zoom and font changes from `update_settings`, wherever they were made.
+fn follow_settings(cx: &mut App) {
+    let mut applied = Settings::get(cx).clone();
+    cx.observe_global::<Settings>(move |cx| {
+        let prefs = Settings::get(cx).clone();
+        if prefs.theme != applied.theme {
+            gpui_theme::apply(resolve(&prefs.theme), cx);
+            cx.refresh_windows();
+        }
+        if prefs.zoom != applied.zoom {
+            apply_zoom_everywhere(prefs.zoom, cx);
+        }
+        if prefs.ui_font != applied.ui_font || prefs.code_font != applied.code_font {
+            crate::ui::fonts::apply(cx);
+        }
+        applied = prefs;
+    })
+    .detach();
 }
 
 pub fn bind_global_keys(cx: &mut App) {
@@ -80,12 +118,10 @@ pub fn bind_global_keys(cx: &mut App) {
 /// Interface zoom (Ctrl +/-/0). Every custom view sizes itself in rems, so scaling the window's
 /// rem size scales the interface; the value persists in preferences.
 pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Prefs)) {
-    let zoom = {
-        let services = cx.global_mut::<Services>();
-        change(&mut services.prefs);
-        services.save_prefs();
-        services.prefs.zoom
-    };
+    update_settings(cx, change);
+}
+
+fn apply_zoom_everywhere(zoom: f64, cx: &mut App) {
     // The window's root sets its rem size from the theme's font size on every frame, so the zoom
     // has to live there or it is overwritten straight away.
     sync_theme_font_size(cx);
@@ -103,15 +139,13 @@ pub fn change_zoom(cx: &mut App, change: impl FnOnce(&mut dbplus_core::prefs::Pr
 
 /// Makes the theme's base font size `16 * zoom`; the component root turns it into the rem size.
 pub fn sync_theme_font_size(cx: &mut App) {
-    let zoom = cx
-        .try_global::<Services>()
-        .map_or(1.0, |services| services.prefs.zoom);
+    let zoom = Settings::try_get(cx).map_or(1.0, |prefs| prefs.zoom);
     gpui_kit::component::Theme::global_mut(cx).font_size = px(BASE_REM * zoom as f32);
 }
 
 /// Applies the saved zoom to a window that was just opened.
 pub fn apply_zoom(window: &mut Window, cx: &App) {
-    let zoom = cx.global::<Services>().prefs.zoom;
+    let zoom = Settings::get(cx).zoom;
     window.set_rem_size(px(BASE_REM * zoom as f32));
 }
 

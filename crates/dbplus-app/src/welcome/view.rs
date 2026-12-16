@@ -16,6 +16,7 @@ use super::relative_time::{format_last_opened, format_short_ago};
 use crate::dialogs::{self, DialogOptions};
 use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
+use crate::settings::{update_settings, Settings};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
 use crate::ui::easing;
@@ -200,7 +201,7 @@ impl WelcomeScreen {
     pub fn set_connections(&mut self, connections: Vec<Connection>, cx: &mut Context<Self>) {
         self.connections = connections.clone();
         self.ranked = model::rank(connections);
-        let prefs = &cx.global::<Services>().prefs;
+        let prefs = Settings::get(cx);
         self.remembered = model::hero(&self.ranked)
             .map(|hero| prefs.recall_tabs(hero.connection.id))
             .unwrap_or_default();
@@ -364,7 +365,7 @@ impl WelcomeScreen {
     // ----- profiles -----
 
     fn start_directory(&self, cx: &App) -> std::path::PathBuf {
-        let saved = cx.global::<Services>().prefs.default_export_path.clone();
+        let saved = Settings::get(cx).default_export_path.clone();
         if !saved.is_empty() {
             return saved.into();
         }
@@ -553,9 +554,7 @@ impl WelcomeScreen {
             {
                 Ok(()) => {
                     let _ = this.update_in(cx, |this, window, cx| {
-                        let services = cx.global_mut::<Services>();
-                        services.prefs.forget_workspace(id);
-                        services.save_prefs();
+                        update_settings(cx, |prefs| prefs.forget_workspace(id));
                         this.reload(window, cx);
                     });
                 }
@@ -580,18 +579,14 @@ impl WelcomeScreen {
         cx: &mut Context<Self>,
     ) {
         if !self.remembered.is_empty() {
-            let services = cx.global_mut::<Services>();
-            services.prefs.request_tab_restore(connection.id);
-            services.save_prefs();
+            update_settings(cx, |prefs| prefs.request_tab_restore(connection.id));
         }
         self.connect(connection, window, cx);
     }
 
     /// Open without restoring tabs (Start fresh, or any connection from the list).
     fn open_fresh(&mut self, connection: Connection, window: &mut Window, cx: &mut Context<Self>) {
-        let services = cx.global_mut::<Services>();
-        services.prefs.take_tab_restore_request(connection.id);
-        services.save_prefs();
+        update_settings(cx, |prefs| prefs.take_tab_restore_request(connection.id));
         self.connect(connection, window, cx);
     }
 
@@ -631,9 +626,7 @@ impl WelcomeScreen {
                 if !confirmed.await {
                     let _ = this.update(cx, |this, cx| {
                         this.connect_pending = false;
-                        let services = cx.global_mut::<Services>();
-                        services.prefs.take_tab_restore_request(connection.id);
-                        services.save_prefs();
+                        update_settings(cx, |prefs| prefs.take_tab_restore_request(connection.id));
                         this.error = Some("Production connection cancelled. The connection name must match exactly.".into());
                         cx.notify();
                     });
@@ -664,9 +657,7 @@ impl WelcomeScreen {
                 match result {
                     Ok(()) => cx.emit(WelcomeEvent::Connect(Box::new(connection))),
                     Err(message) => {
-                        let services = cx.global_mut::<Services>();
-                        services.prefs.take_tab_restore_request(connection.id);
-                        services.save_prefs();
+                        update_settings(cx, |prefs| prefs.take_tab_restore_request(connection.id));
                         this.error = Some(if message.message().is_empty() { "Failed to connect.".into() } else { message.into_message() });
                     }
                 }

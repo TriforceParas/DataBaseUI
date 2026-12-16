@@ -9,8 +9,6 @@ use std::borrow::Cow;
 use gpui_kit::component::Theme;
 use gpui_kit::{App, SharedString};
 
-use crate::services::Services;
-
 pub const DEFAULT_UI_FONT: &str = "Inter";
 pub const DEFAULT_CODE_FONT: &str = "JetBrains Mono";
 
@@ -57,7 +55,7 @@ pub fn effective(choice: &str, default: &'static str, installed: &[SharedString]
 
 /// Puts the saved font choices on the widget theme and redraws every window.
 pub fn apply(cx: &mut App) {
-    let Some(prefs) = cx.try_global::<Services>().map(|s| s.prefs.clone()) else {
+    let Some(prefs) = crate::settings::Settings::try_get(cx).cloned() else {
         return;
     };
     let installed = available(cx);

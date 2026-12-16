@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dbplus_app::dialogs::DialogHost;
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::vault::{Kind, VaultEvent, VaultWindow};
@@ -47,7 +46,7 @@ fn open(cx: &mut TestAppContext) -> Fixture<'_> {
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let (root, cx) = cx.add_window_view(|window, cx| Root {

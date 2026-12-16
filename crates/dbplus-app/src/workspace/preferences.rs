@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::dialogs::{self, DialogOptions};
-use crate::services::Services;
+use crate::settings::{update_settings, Settings};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme_picker::ThemePicker;
 use crate::ui::easing;
@@ -68,7 +68,7 @@ impl Preferences {
             switch: crate::ui::transition::Transition::new(
                 std::time::Duration::from_millis(400),
                 crate::ui::easing::ease,
-                if cx.global::<Services>().prefs.enable_change_log {
+                if Settings::get(cx).enable_change_log {
                     1.0
                 } else {
                     0.0
@@ -133,16 +133,12 @@ impl Preferences {
     }
 
     pub fn set_export_path(&mut self, path: String, cx: &mut Context<Self>) {
-        let services = cx.global_mut::<Services>();
-        services.prefs.default_export_path = path;
-        services.save_prefs();
+        update_settings(cx, |prefs| prefs.default_export_path = path);
         cx.notify();
     }
 
     pub fn set_change_log(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let services = cx.global_mut::<Services>();
-        services.prefs.enable_change_log = enabled;
-        services.save_prefs();
+        update_settings(cx, |prefs| prefs.enable_change_log = enabled);
         let target = if enabled { 1.0 } else { 0.0 };
         if cx.reduce_motion() {
             self.switch = crate::ui::transition::Transition::new(
@@ -158,7 +154,7 @@ impl Preferences {
     }
 
     fn toggle_change_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cx.global::<Services>().prefs.enable_change_log {
+        if !Settings::get(cx).enable_change_log {
             self.set_change_log(true, cx);
             return;
         }
@@ -208,7 +204,7 @@ impl Render for Preferences {
         }
         let t = *cx.global::<AppTheme>().tokens();
         let accent = hsla(t.accent_primary);
-        let prefs = cx.global::<Services>().prefs.clone();
+        let prefs = Settings::get(cx).clone();
         let zoom = prefs.zoom;
         let section = self.section;
 
@@ -276,7 +272,7 @@ impl Render for Preferences {
                         .child(icon(glyph, 16.0, hsla(t.text_primary)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if enabled {
-                                let z = cx.global::<Services>().prefs.zoom;
+                                let z = Settings::get(cx).zoom;
                                 this.set_zoom(z + delta, cx);
                             }
                         }))

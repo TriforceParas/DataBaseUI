@@ -1,7 +1,6 @@
 //! Table toolbar features of the GPUI build: hidden columns and auto refresh saved per table,
 //! auto refresh keeping the selection, and exporting the whole table page by page.
 
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::{ExportFormat, TableView, TableViewEvent, WorkspaceSession};
@@ -64,7 +63,7 @@ fn setup(
         .expect("load");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let session = cx.new(|_| WorkspaceSession::new(connection, "k".into()));

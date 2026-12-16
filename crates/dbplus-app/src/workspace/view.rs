@@ -14,6 +14,7 @@ use super::sidebar::{Sidebar, SidebarEvent};
 use super::table_view::{TableView, TableViewEvent};
 use super::tabs::Tabs;
 use crate::chrome::CloseConfirm;
+use crate::settings::{update_settings, Settings};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::toasts::ToastSpec;
 use crate::ui::r;
@@ -155,12 +156,8 @@ impl WorkspaceWindow {
     /// ("Continue"). Saved queries wait until the sidebar has loaded them.
     fn restore_tabs(&mut self, cx: &mut Context<Self>) {
         let id = self.session.read(cx).connection().id;
-        let services = cx.global_mut::<crate::services::Services>();
-        let restore = services.prefs.take_tab_restore_request(id);
-        let remembered = services.prefs.recall_tabs(id);
-        if restore {
-            services.save_prefs();
-        }
+        let restore = update_settings(cx, |prefs| prefs.take_tab_restore_request(id));
+        let remembered = Settings::get(cx).recall_tabs(id);
         self.remembered = remembered.clone();
         if !restore {
             return;
@@ -364,11 +361,7 @@ impl WorkspaceWindow {
         cx: &mut Context<Self>,
     ) {
         let name = super::export::file_name(title, chrono::Utc::now(), extension);
-        let configured = cx
-            .global::<crate::services::Services>()
-            .prefs
-            .default_export_path
-            .clone();
+        let configured = Settings::get(cx).default_export_path.clone();
         let write = cx.background_executor().spawn(async move {
             let dir = super::export::export_directory(&configured)?;
             super::export::save(&dir, &name, &content)
@@ -573,9 +566,7 @@ impl WorkspaceWindow {
             return;
         }
         let id = self.session.read(cx).connection().id;
-        let services = cx.global_mut::<crate::services::Services>();
-        services.prefs.remember_tabs(id, tabs.clone());
-        services.save_prefs();
+        update_settings(cx, |prefs| prefs.remember_tabs(id, tabs.clone()));
         self.remembered = tabs;
     }
 

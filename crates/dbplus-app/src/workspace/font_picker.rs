@@ -9,7 +9,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::services::Services;
+use crate::settings::{update_settings, Settings};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::fonts::{self, DEFAULT_CODE_FONT, DEFAULT_UI_FONT};
 use crate::ui::icon_names::AppIcon;
@@ -64,7 +64,7 @@ impl FontKind {
 
     /// The stored choice; empty means the default.
     pub fn chosen(self, cx: &App) -> String {
-        let prefs = &cx.global::<Services>().prefs;
+        let prefs = Settings::get(cx);
         match self {
             FontKind::Interface => prefs.ui_font.clone(),
             FontKind::Code => prefs.code_font.clone(),
@@ -133,13 +133,11 @@ impl FontPicker {
 
     /// Saves `family` (empty for the default) and applies it everywhere.
     pub fn choose(&mut self, family: &str, cx: &mut Context<Self>) {
-        let services = cx.global_mut::<Services>();
-        match self.kind {
-            FontKind::Interface => services.prefs.set_ui_font(family),
-            FontKind::Code => services.prefs.set_code_font(family),
-        }
-        services.save_prefs();
-        fonts::apply(cx);
+        let kind = self.kind;
+        update_settings(cx, |prefs| match kind {
+            FontKind::Interface => prefs.set_ui_font(family),
+            FontKind::Code => prefs.set_code_font(family),
+        });
         cx.notify();
     }
 

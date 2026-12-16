@@ -11,6 +11,7 @@ pub mod logging;
 pub mod menu;
 pub mod select;
 pub mod services;
+pub mod settings;
 pub mod shell;
 pub mod startup;
 pub mod theme;

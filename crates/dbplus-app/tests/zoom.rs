@@ -1,7 +1,6 @@
 //! Ctrl +/-/0 scale the window's rem size and persist the zoom (A-06).
 
 use dbplus_app::app::{apply_zoom, bind_global_keys};
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use gpui::{div, Context, IntoElement, Render, Styled as _, TestAppContext, Window};
 
@@ -19,7 +18,7 @@ async fn ctrl_plus_minus_zero_change_and_persist_the_zoom(cx: &mut TestAppContex
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         bind_global_keys(cx);
     });
     let (_, cx) = cx.add_window_view(|window, cx| {
@@ -34,7 +33,7 @@ async fn ctrl_plus_minus_zero_change_and_persist_the_zoom(cx: &mut TestAppContex
     cx.simulate_keystrokes("ctrl--");
     cx.simulate_keystrokes("ctrl--");
     assert!((rem(cx) - 14.4).abs() < 0.01, "got {}", rem(cx));
-    let saved = cx.update(|_, cx| cx.global::<Services>().prefs.zoom);
+    let saved = cx.update(|_, cx| dbplus_app::settings::Settings::get(cx).zoom);
     assert!((saved - 0.9).abs() < 1e-9);
     cx.simulate_keystrokes("ctrl-0");
     assert_eq!(rem(cx), 16.0);
@@ -66,7 +65,7 @@ async fn a_zoom_change_resizes_what_is_drawn(cx: &mut TestAppContext) {
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         bind_global_keys(cx);
     });
     let seen = std::rc::Rc::new(std::cell::Cell::new(0.0f32));
@@ -95,7 +94,7 @@ async fn a_real_shell_window_follows_the_zoom(cx: &mut TestAppContext) {
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         dbplus_app::theme::gpui_theme::apply(dbplus_app::theme::resolve("midnight-blue"), cx);
         bind_global_keys(cx);
         dbplus_app::shell::open_main_window(cx);
@@ -117,7 +116,7 @@ async fn a_real_shell_window_follows_the_zoom(cx: &mut TestAppContext) {
     cx.run_until_parked();
     eprintln!(
         "ZOOM pref {} windows {}",
-        cx.update(|cx| cx.global::<Services>().prefs.zoom),
+        cx.update(|cx| dbplus_app::settings::Settings::get(cx).zoom),
         cx.update(|cx| cx.windows().len())
     );
     assert_eq!(rems(cx), vec![24.0]);

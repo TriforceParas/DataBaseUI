@@ -5,13 +5,12 @@ use dbplus_core::ops::crud::{BatchChange, CellUpdate};
 
 use super::*;
 use crate::dialogs::{self, DialogOptions};
+use crate::settings::Settings;
 use crate::workspace::model::Write;
 
 impl WorkspaceWindow {
     pub(super) fn change_log_enabled(cx: &App) -> bool {
-        cx.global::<crate::services::Services>()
-            .prefs
-            .enable_change_log
+        Settings::get(cx).enable_change_log
     }
 
     /// Pending changes across every open table tab.

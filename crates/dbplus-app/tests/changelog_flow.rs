@@ -56,7 +56,7 @@ fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::
         .expect("load");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let session = cx.new(|_| WorkspaceSession::new(connection, "k".into()));
@@ -717,7 +717,7 @@ async fn with_the_change_log_off_the_edit_pane_writes_once_on_update(cx: &mut Te
     use dbplus_app::workspace::edit_pane::EditPaneEvent;
     let (session, dir) = setup(cx, "pane-direct");
     cx.update(|cx| {
-        cx.global_mut::<Services>().prefs.enable_change_log = false;
+        dbplus_app::settings::update_settings(cx, |prefs| prefs.enable_change_log = false);
     });
     session.update(cx, |s, cx| s.start(None, cx));
     let s2 = session.clone();

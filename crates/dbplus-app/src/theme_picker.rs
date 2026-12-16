@@ -6,8 +6,8 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::services::Services;
-use crate::theme::gpui_theme::{self, hsla, AppTheme};
+use crate::settings::update_settings;
+use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::{self, Family, Mode};
 use std::time::Duration;
 
@@ -45,12 +45,8 @@ impl ThemePicker {
     }
 
     pub fn set_theme(&mut self, id: &str, cx: &mut Context<Self>) {
-        let def = theme::resolve(id);
-        let services = cx.global_mut::<Services>();
-        services.prefs.theme = def.id.clone();
-        services.save_prefs();
-        gpui_theme::apply(def, cx);
-        cx.refresh_windows();
+        let id = theme::resolve(id).id.clone();
+        update_settings(cx, |prefs| prefs.theme = id);
         cx.notify();
     }
 }

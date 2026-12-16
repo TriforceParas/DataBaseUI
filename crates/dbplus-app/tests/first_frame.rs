@@ -1,7 +1,6 @@
 //! Views that size themselves from a measurement taken while painting must render again on
 //! their own once it is known, not wait for an unrelated update.
 
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::preferences::{Preferences, Section};
@@ -17,7 +16,7 @@ fn init(cx: &mut TestAppContext, tag: &str) -> std::path::PathBuf {
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     dir

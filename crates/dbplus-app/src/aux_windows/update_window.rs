@@ -7,6 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::update_model::{note_lines, progress_label, NoteLine, Phase};
+use crate::settings::update_settings;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
@@ -100,9 +101,9 @@ impl UpdateWindow {
             return;
         }
         let version = self.new.clone();
-        let services = cx.global_mut::<crate::services::Services>();
-        services.prefs.skipped_update_version = Some(version.clone());
-        services.save_prefs();
+        update_settings(cx, |prefs| {
+            prefs.skipped_update_version = Some(version.clone())
+        });
         cx.emit(UpdateEvent::Skipped(version));
         window.remove_window();
     }

@@ -1,6 +1,5 @@
 //! The table view against a throw-away SQLite file: paging, sorting, selection and copy.
 
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::{TableView, WorkspaceSession};
@@ -56,7 +55,7 @@ fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::
         .expect("load");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let session = cx.new(|_| WorkspaceSession::new(connection, "k".into()));

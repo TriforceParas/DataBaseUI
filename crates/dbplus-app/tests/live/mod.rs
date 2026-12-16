@@ -10,7 +10,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dbplus_app::dialogs::DialogHost;
-use dbplus_app::services::Services;
 use dbplus_app::shell::WindowRoot;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
@@ -351,10 +350,11 @@ pub fn setup(
     let exports = dir.join("exports");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        let mut services = Services::new(booted);
-        services.prefs.enable_change_log = o.change_log;
-        services.prefs.default_export_path = exports.to_string_lossy().to_string();
-        cx.set_global(services);
+        dbplus_app::app::install_globals(booted, cx);
+        dbplus_app::settings::update_settings(cx, |prefs| {
+            prefs.enable_change_log = o.change_log;
+            prefs.default_export_path = exports.to_string_lossy().to_string();
+        });
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let session = cx.new(|_| WorkspaceSession::new(connection, "k".into()));

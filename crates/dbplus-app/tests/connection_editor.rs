@@ -5,7 +5,6 @@ use std::rc::Rc;
 
 use dbplus_app::connection_editor::{ConnectionEditor, EditorEvent};
 use dbplus_app::dialogs::DialogHost;
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_core::features::engines::Engine;
@@ -93,7 +92,7 @@ fn open_with(cx: &mut TestAppContext, edit: Option<i64>, seed: bool) -> Fixture<
     }
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let (root, cx) = cx.add_window_view(move |window, cx| Root {

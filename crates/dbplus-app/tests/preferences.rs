@@ -1,6 +1,5 @@
 //! The Preferences modal changes and persists zoom, export directory and the change-log switch.
 
-use dbplus_app::services::Services;
 use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::preferences::{Preferences, Section};
@@ -14,7 +13,7 @@ async fn preferences_persist_their_settings(cx: &mut TestAppContext) {
     let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let prefs = cx.new(Preferences::new);
@@ -27,7 +26,7 @@ async fn preferences_persist_their_settings(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.update(|cx| {
-        let saved = &cx.global::<Services>().prefs;
+        let saved = dbplus_app::settings::Settings::get(cx);
         assert!((saved.zoom - 1.25).abs() < 1e-9);
         assert_eq!(saved.default_export_path, "/tmp/exports");
         assert!(!saved.enable_change_log);
@@ -39,7 +38,7 @@ async fn preferences_persist_their_settings(cx: &mut TestAppContext) {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(prefs.read_with(cx, |p, _| p.switch_level()), 0.0);
     prefs.update(cx, |p, cx| p.set_zoom(9.0, cx));
-    cx.update(|cx| assert!((cx.global::<Services>().prefs.zoom - 2.0).abs() < 1e-9));
+    cx.update(|cx| assert!((dbplus_app::settings::Settings::get(cx).zoom - 2.0).abs() < 1e-9));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -57,7 +56,7 @@ async fn the_font_pickers_search_save_and_apply_the_choice(cx: &mut TestAppConte
     cx.update(|cx| {
         gpui_kit::init(cx);
         fonts::register_bundled(cx);
-        cx.set_global(Services::new(booted));
+        dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
         fonts::apply(cx);
         assert_eq!(Theme::global(cx).font_family, fonts::DEFAULT_UI_FONT);
@@ -93,7 +92,10 @@ async fn the_font_pickers_search_save_and_apply_the_choice(cx: &mut TestAppConte
     // Picking a font saves it and puts it on the theme; a theme change keeps it.
     ui.update(vcx, |picker, cx| picker.choose("DejaVu Sans", cx));
     vcx.update(|_, cx| {
-        assert_eq!(cx.global::<Services>().prefs.ui_font, "DejaVu Sans");
+        assert_eq!(
+            dbplus_app::settings::Settings::get(cx).ui_font,
+            "DejaVu Sans"
+        );
         assert_eq!(Theme::global(cx).font_family, "DejaVu Sans");
         gpui_theme::apply(resolve("light"), cx);
         assert_eq!(Theme::global(cx).font_family, "DejaVu Sans");
@@ -105,7 +107,7 @@ async fn the_font_pickers_search_save_and_apply_the_choice(cx: &mut TestAppConte
     // Choosing the default stores nothing, so a later change of default applies.
     ui.update(vcx, |picker, cx| picker.choose("", cx));
     vcx.update(|_, cx| {
-        assert_eq!(cx.global::<Services>().prefs.ui_font, "");
+        assert_eq!(dbplus_app::settings::Settings::get(cx).ui_font, "");
         assert_eq!(Theme::global(cx).font_family, fonts::DEFAULT_UI_FONT);
     });
     let _ = std::fs::remove_dir_all(dir);

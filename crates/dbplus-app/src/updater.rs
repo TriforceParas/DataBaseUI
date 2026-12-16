@@ -310,8 +310,10 @@ pub fn check_and_prompt(
     on_result: impl FnOnce(Result<&Check, &str>, &mut App) + 'static,
     cx: &mut App,
 ) {
+    let skipped = crate::settings::Settings::get(cx)
+        .skipped_update_version
+        .clone();
     let services = cx.global::<Services>();
-    let skipped = services.prefs.skipped_update_version.clone();
     let task = services
         .backend
         .call(move |_| async move { check(skipped, manual).await });

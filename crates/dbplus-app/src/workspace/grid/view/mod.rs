@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -199,6 +200,16 @@ impl DataGrid {
 
     /// Replaces the data and clears both selections. `keys` names the primary and foreign key
     /// columns shown with icons.
+    /// How far the rows (y) and the columns (x) are scrolled, in window pixels (both zero or
+    /// negative).
+    #[doc(hidden)]
+    pub fn scroll_offsets(&self) -> (f32, f32) {
+        (
+            f32::from(self.h_scroll.offset().x),
+            f32::from(self.list.0.borrow().base_handle.offset().y),
+        )
+    }
+
     pub fn set_data(
         &mut self,
         columns: Vec<String>,

@@ -155,7 +155,7 @@ impl DataGrid {
                 .child("No data in Table")
                 .into_any_element()
         } else {
-            uniform_list(
+            let mut list = uniform_list(
                 "grid-rows",
                 rows,
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -166,8 +166,10 @@ impl DataGrid {
             )
             .w(r(total_width))
             .flex_1()
-            .track_scroll(&self.list)
-            .into_any_element()
+            .track_scroll(&self.list);
+            // A sideways gesture (Shift+wheel) moves the columns, not the rows.
+            list.style().restrict_scroll_to_axis = Some(true);
+            list.into_any_element()
         };
 
         div()
@@ -224,6 +226,9 @@ impl DataGrid {
                     .id("grid-h")
                     .size_full()
                     .overflow_x_scroll()
+                    // Only sideways gestures scroll the columns: a plain wheel turn would
+                    // otherwise move them as well as the rows.
+                    .restrict_scroll_to_axis()
                     .track_scroll(&self.h_scroll)
                     .child(
                         v_flex()
@@ -232,6 +237,28 @@ impl DataGrid {
                             .child(header)
                             .child(body),
                     ),
+            )
+            // Scroll bars over the rows (below the header) and along the bottom, so it is
+            // clear when there are more rows or columns than fit.
+            .when(rows > 0, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(r(ROW_HEIGHT))
+                        .right_0()
+                        .bottom_0()
+                        .w(Scrollbar::width())
+                        .child(Scrollbar::vertical(&self.list).viewport_from_layout()),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(Scrollbar::width())
+                    .child(Scrollbar::horizontal(&self.h_scroll).viewport_from_layout()),
             )
             .children(self.editor_overlay(&t, unit, window, cx))
     }

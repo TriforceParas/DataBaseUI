@@ -12,7 +12,7 @@ use std::rc::Rc;
 use dbplus_app::dialogs::DialogHost;
 use dbplus_app::services::Services;
 use dbplus_app::shell::WindowRoot;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::{WorkspaceSession, WorkspaceWindow};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -291,7 +291,7 @@ pub fn setup(
     std::fs::create_dir_all(&dir).unwrap();
     // Removes the folder even if the rest of the setup panics.
     let scratch = Scratch(dir.clone());
-    let booted = boot(&dir.join("store")).expect("boot");
+    let booted = boot_in(&dir.join("store"), None).expect("boot");
     let state = booted.backend.state().clone();
     let (host, port, database, read_only) = (
         t.host.clone(),

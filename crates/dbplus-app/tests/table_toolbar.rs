@@ -2,7 +2,7 @@
 //! auto refresh keeping the selection, and exporting the whole table page by page.
 
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::{ExportFormat, TableView, TableViewEvent, WorkspaceSession};
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -22,7 +22,7 @@ fn setup(
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("sample.sqlite");
     seed(&file, rows);
-    let booted = boot(&dir.join("store")).expect("boot");
+    let booted = boot_in(&dir.join("store"), None).expect("boot");
     let state = booted.backend.state().clone();
     let path = file.to_string_lossy().to_string();
     let id = booted.backend.block_on(async move {

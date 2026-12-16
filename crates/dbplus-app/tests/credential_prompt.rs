@@ -2,7 +2,7 @@
 
 use dbplus_app::aux_windows::CredentialPrompt;
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::ui::loader::LoaderHost;
 use gpui::{
@@ -39,7 +39,7 @@ fn setup(
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     let state = booted.backend.state().clone();
     // A Postgres profile on a closed local port: verification fails fast.
     let id = booted.backend.block_on(async move {

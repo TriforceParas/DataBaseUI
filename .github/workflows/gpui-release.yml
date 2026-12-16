@@ -176,5 +176,7 @@ jobs:
                   - Windows: \`_x64-setup.exe\`
                   - macOS: \`_universal.dmg\` (not code-signed yet: right-click, then Open, the first time)
                   - Linux: \`.AppImage\` (updates itself), \`.deb\` or \`.rpm\`
+
+                  Oracle connections need Oracle Instant Client 11.2 or newer; the other engines need nothing extra.
                   NOTES
                   gh release create "v$VERSION" "${flags[@]}" --notes-file notes.md dist/*

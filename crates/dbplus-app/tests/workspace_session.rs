@@ -2,7 +2,7 @@
 //! removed from the backend when closed.
 
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::WorkspaceSession;
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -15,7 +15,7 @@ fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("sample.sqlite");
     std::fs::File::create(&file).unwrap();
-    let booted = boot(&dir.join("store")).expect("boot");
+    let booted = boot_in(&dir.join("store"), None).expect("boot");
     let state = booted.backend.state().clone();
     let path = file.to_string_lossy().to_string();
     let id = booted.backend.block_on(async move {

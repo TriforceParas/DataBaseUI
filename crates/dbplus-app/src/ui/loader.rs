@@ -286,13 +286,23 @@ impl Render for LoaderHost {
             .rounded(r(16.0))
             .opacity(card_opacity)
             .mt(px(8.0 * (1.0 - rise)))
-            .shadow(vec![BoxShadow {
-                color: gpui_kit::black().opacity(0.32),
-                offset: point(px(0.), px(24.)),
-                blur_radius: px(60.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .shadow(vec![
+                BoxShadow {
+                    color: gpui_kit::black().opacity(0.32),
+                    offset: point(px(0.), px(24.)),
+                    blur_radius: px(60.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                BoxShadow {
+                    // `inset 0 1px 0 rgb(255 255 255 / 0.05)`: a highlight along the top edge.
+                    color: gpui_kit::white().opacity(0.05),
+                    offset: point(px(0.), px(1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: true,
+                },
+            ])
             .child(loading_badge(68.0, &t, {
                 let (size, color) = (68.0 * 0.7 * 0.5, hsla(t.accent_primary));
                 match spec.icon {

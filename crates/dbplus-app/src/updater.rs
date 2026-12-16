@@ -62,6 +62,9 @@ fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .user_agent(concat!("DB+ SQL Manager/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
+        // Release metadata and downloads come over HTTPS only; plain HTTP is allowed just for the
+        // local test endpoint. Downloads are signature-checked either way.
+        .https_only(std::env::var_os("DBPLUS_UPDATE_ENDPOINT").is_none())
         .build()
         .map_err(|e| e.to_string())
 }
@@ -162,12 +165,42 @@ pub enum Restart {
     ByInstaller,
 }
 
+/// Writes a verified download into a fresh, randomly named, owner-only folder in the temp
+/// directory. A shared, predictable path (`/tmp/dbplus-update-<pid>`) would let another local
+/// user create that folder first and swap the package between the signature check and the
+/// install, which for .deb / .rpm runs as root.
 fn temp_file(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join(format!("dbplus-update-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = private_dir(&std::env::temp_dir())?;
     let path = dir.join(name);
-    std::fs::write(&path, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
+    write_new(&path, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
     Ok(path)
+}
+
+/// Creates `<parent>/dbplus-update-<random>`, failing if anything is already there; on Unix only
+/// the owner may enter it.
+pub fn private_dir(parent: &Path) -> Result<PathBuf, String> {
+    let dir = parent.join(format!("dbplus-update-{}", uuid::Uuid::new_v4().simple()));
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&dir)
+        .map_err(|e| format!("The update could not be saved: {e}"))?;
+    Ok(dir)
+}
+
+/// Writes a file that must not exist yet (never follows a planted link).
+fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Puts the verified update in place, as the Tauri updater does for each kind of install.
@@ -255,7 +288,9 @@ pub fn install(bytes: &[u8], installer: Installer) -> Result<Restart, String> {
 /// executable.
 pub fn replace_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
     let staged = target.with_extension("update");
-    std::fs::write(&staged, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
+    // A leftover from an interrupted update is replaced, never written through.
+    let _ = std::fs::remove_file(&staged);
+    write_new(&staged, bytes).map_err(|e| format!("The update could not be saved: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -440,6 +475,22 @@ mod tests {
             footer_label(Err("offline")),
             ("Couldn\u{2019}t check for updates".into(), false)
         );
+    }
+
+    #[test]
+    fn downloads_go_to_a_new_private_folder() {
+        let parent = std::env::temp_dir().join(format!("dbplus-private-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let a = super::private_dir(&parent).unwrap();
+        let b = super::private_dir(&parent).unwrap();
+        assert_ne!(a, b, "a new name each time");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&a).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let _ = std::fs::remove_dir_all(parent);
     }
 
     #[test]

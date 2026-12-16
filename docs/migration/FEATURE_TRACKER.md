@@ -240,7 +240,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | Q-10 | Status bar: line, column, selected chars, shortcut hints                                            |                               | In progress |
 | Q-11 | Running state (spinner on Run button)                                                               |                               | In progress |
 | Q-12 | Destructive/production write typed confirmation (backend-issued phrase) then re-run                 | `useTableData.handleRunQuery` | In progress |
-| Q-13 | Monaco-level editor features: see section 5d (ED-01 … ED-21)                                        | All required                  | Not started |
+| Q-13 | Monaco-level editor features: see section 5d (ED-01 … ED-21)                                        | All required                  | In progress |
 | Q-14 | Editor text preserved per tab; saved-query tabs track `savedQueryId`                                |                               | In progress |
 
 ### 5b. Results (`layout/QueryResults.tsx`, `useResultsPane.ts`, `views/QueryView.tsx`)
@@ -424,7 +424,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | DG-08 | Dot-grid background                                                 | In progress |
 | DG-09 | Minimap (pannable, zoomable)                                        | In progress |
 | DG-10 | Controls (zoom in/out, fit, lock, Save Image)                       | In progress |
-| DG-11 | Render only visible elements                                        | Not started |
+| DG-11 | Render only visible elements                                        | In progress |
 | DG-12 | Save Image flow: processing window → PNG → toast with reveal        | In progress |
 
 ## 8. Logs, preferences, export
@@ -526,7 +526,7 @@ One row per spec item. These are checked side by side with the React build; a fe
 | AN-24 | Tab drag reorder motion             | In progress |
 | AN-25 | Sidebar drag overlay                | In progress |
 | AN-26 | Tag swatch hover                    | Deferred    |
-| AN-27 | Editor caret and smooth scrolling   | Not started |
+| AN-27 | Editor caret and smooth scrolling   | In progress |
 
 ### Vd. Transitions
 
@@ -571,7 +571,7 @@ One row per spec item. These are checked side by side with the React build; a fe
 | EL-18 | Preferences modal                       | In progress |
 | EL-19 | Changelog and edit pane                 | In progress |
 | EL-20 | Table creator                           | In progress |
-| EL-21 | Loaders and processing window           | Not started |
+| EL-21 | Loaders and processing window           | In progress |
 | EL-22 | Empty states and kbd chips              | In progress |
 
 ### Vf. Browser-native controls
@@ -589,18 +589,18 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 | ID     | Item                                           | Status      |
 | ------ | ---------------------------------------------- | ----------- |
-| GAP-01 | Conic-gradient border                          | Not started |
-| GAP-02 | Inset shadows                                  | Not started |
+| GAP-01 | Conic-gradient border                          | In progress |
+| GAP-02 | Inset shadows                                  | In progress |
 | GAP-03 | color-mix / brightness helpers                 | In progress |
 | GAP-04 | Keyframe helper with delay, fill, cubic-bezier | In progress |
-| GAP-05 | SVG stroke-dash animations                     | Not started |
+| GAP-05 | SVG stroke-dash animations                     | In progress |
 | GAP-06 | OS reduced-motion detection                    | In progress |
 | GAP-07 | Whole-UI zoom via rem                          | In progress |
 | GAP-08 | Bundle Inter + JetBrains Mono                  | Done        |
 | GAP-09 | Icon SVG export from react-icons               | In progress |
-| GAP-10 | Transparent undecorated window                 | Not started |
+| GAP-10 | Transparent undecorated window                 | Dropped     |
 | GAP-11 | Marquee scroll                                 | Deferred    |
-| GAP-12 | Monaco-level editor features                   | Not started |
+| GAP-12 | Monaco-level editor features                   | In progress |
 | GAP-13 | Diagram canvas                                 | In progress |
 
 ## G. GPUI-only changes (owner requested, not in the React app)
@@ -647,13 +647,13 @@ Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The 
 | D-08 | Pre-release versions for `-suffix` tags                                                                           | In progress |
 | D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | In progress |
 | D-10 | New `release.yml`                                                                                                 | In progress |
-| D-11 | Oracle Instant Client runtime note retained                                                                       | Not started |
+| D-11 | Oracle Instant Client runtime note retained                                                                       | In progress |
 | D-12 | Manual parity pass (port `ideas/test.md` checklist)                                                               | Not started |
-| D-13 | Security re-audit; update `ideas/SECURITY_AUDIT.md`                                                               | Not started |
+| D-13 | Security re-audit; update `ideas/SECURITY_AUDIT.md`                                                               | In progress |
 | D-14 | Delete `src/`, `src-tauri/`, `index.html`, `public/`, JS toolchain files                                          | Not started |
 | D-15 | Rewrite README.md and CLAUDE.md                                                                                   | Not started |
 | D-16 | Rewrite `.claude/skills/*` (add-tauri-command → obsolete; verify, engine-support, app-db-migration updated)       | Not started |
-| D-17 | Existing users' `app_data.db`, keyring entries and settings carry over (localStorage prefs migration best-effort) | Not started |
+| D-17 | Existing users' `app_data.db`, keyring entries and settings carry over (localStorage prefs migration best-effort) | In progress |
 | D-18 | Merge `gpui-migration` → `main` in one go (owner decision); release `1.0.0-Snapshot-1`                            | Not started |
 
 ---

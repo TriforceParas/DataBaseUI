@@ -2,7 +2,7 @@
 //! their own once it is known, not wait for an unrelated update.
 
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::preferences::{Preferences, Section};
 use dbplus_app::workspace::schema_diagram::SchemaDiagram;
@@ -14,7 +14,7 @@ fn init(cx: &mut TestAppContext, tag: &str) -> std::path::PathBuf {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-first-frame-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));

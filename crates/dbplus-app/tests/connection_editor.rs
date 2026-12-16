@@ -6,7 +6,7 @@ use std::rc::Rc;
 use dbplus_app::connection_editor::{ConnectionEditor, EditorEvent};
 use dbplus_app::dialogs::DialogHost;
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_core::features::engines::Engine;
 use gpui::{
@@ -56,7 +56,7 @@ fn open_with(cx: &mut TestAppContext, edit: Option<i64>, seed: bool) -> Fixture<
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     let backend = booted.backend.clone();
     if seed {
         let state = backend.state().clone();

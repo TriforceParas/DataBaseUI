@@ -4,7 +4,7 @@
 //!
 //! Preferences fail open: a missing or unreadable file means defaults, never a refused start.
 //! (The app's own database, by contrast, fails closed.) Values from earlier Tauri builds lived in
-//! the webview's storage and are not migrated.
+//! the webview's storage; `prefs_import` carries them over on the first launch (D-17).
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -98,7 +98,7 @@ impl Prefs {
         }
     }
 
-    fn sanitized(mut self) -> Prefs {
+    pub(crate) fn sanitized(mut self) -> Prefs {
         self.zoom = clamp_zoom(self.zoom);
         self.ui_font = clean_font_name(&self.ui_font);
         self.code_font = clean_font_name(&self.code_font);

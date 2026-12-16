@@ -2,7 +2,7 @@
 
 use dbplus_app::dialogs::DialogHost;
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::ui::loader::LoaderHost;
 use dbplus_app::welcome::WelcomeScreen;
@@ -85,7 +85,7 @@ fn open<'a>(
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     seed(&booted, environment, read_only);
     cx.update(|cx| {
         gpui_kit::init(cx);

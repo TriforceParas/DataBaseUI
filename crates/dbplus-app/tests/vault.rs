@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use dbplus_app::dialogs::DialogHost;
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::vault::{Kind, VaultEvent, VaultWindow};
 use gpui::{
@@ -45,7 +45,7 @@ fn open(cx: &mut TestAppContext) -> Fixture<'_> {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     ));
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));

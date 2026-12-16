@@ -1,7 +1,7 @@
 //! The Preferences modal changes and persists zoom, export directory and the change-log switch.
 
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use dbplus_app::theme::{gpui_theme, resolve};
 use dbplus_app::workspace::preferences::{Preferences, Section};
 use gpui::{AppContext as _, TestAppContext};
@@ -11,7 +11,7 @@ async fn preferences_persist_their_settings(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-prefs-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));
@@ -53,7 +53,7 @@ async fn the_font_pickers_search_save_and_apply_the_choice(cx: &mut TestAppConte
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-fonts-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         fonts::register_bundled(cx);

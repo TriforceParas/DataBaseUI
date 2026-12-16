@@ -68,6 +68,26 @@ pub struct SchemaDiagram {
 }
 
 /// Pure viewport maths, kept out of the view so it can be tested.
+/// The diagram-space rectangle `(x0, y0, x1, y1)` shown in a canvas of `size` (CSS px), grown by
+/// `margin` screen px so cards and lines start drawing just before they scroll in (DG-11).
+pub fn visible_rect(view: Viewport, size: (f32, f32), margin: f32) -> (f32, f32, f32, f32) {
+    let z = view.zoom.max(f32::EPSILON);
+    (
+        (-margin - view.x) / z,
+        (-margin - view.y) / z,
+        (size.0 + margin - view.x) / z,
+        (size.1 + margin - view.y) / z,
+    )
+}
+
+/// Whether the box `(x, y, w, h)` touches `rect` (from [`visible_rect`]).
+pub fn overlaps(rect: (f32, f32, f32, f32), (x, y, w, h): (f32, f32, f32, f32)) -> bool {
+    x <= rect.2 && x + w >= rect.0 && y <= rect.3 && y + h >= rect.1
+}
+
+/// Screen px drawn beyond the edges, so fast pans do not show cards popping in.
+const CULL_MARGIN: f32 = 200.0;
+
 pub fn zoom_at(view: Viewport, anchor: (f32, f32), factor: f32) -> Viewport {
     let zoom = (view.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
     let ratio = zoom / view.zoom;
@@ -205,6 +225,23 @@ impl SchemaDiagram {
         let expanded = self.expanded.contains(table);
         let (rows, hidden) = model::visible_columns(columns, expanded, connected);
         model::card_height(rows.len(), hidden > 0 || expanded).max(72.0)
+    }
+
+    /// The visible diagram area, or `None` (draw everything) before the canvas has a size.
+    fn visible_area(&self, window: &Window) -> Option<(f32, f32, f32, f32)> {
+        let (w, h) = self.canvas_size();
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let unit = self.unit(window);
+        Some(visible_rect(self.view, (w / unit, h / unit), CULL_MARGIN))
+    }
+
+    fn table_visible(&self, table: &str, visible: Option<(f32, f32, f32, f32)>) -> bool {
+        let (Some(rect), Some((x, y))) = (visible, self.position(table)) else {
+            return true;
+        };
+        overlaps(rect, (x, y, NODE_WIDTH, self.node_height(table)))
     }
 
     fn content_bounds(&self) -> Option<(f32, f32, f32, f32)> {
@@ -657,7 +694,12 @@ fn control(t: &Tokens, id: &'static str, glyph: AppIcon) -> Stateful<Div> {
 
 impl SchemaDiagram {
     /// One paint pass for dots, relationship lines and arrowheads.
-    fn lines_canvas(&self, t: &Tokens, me: EntityId) -> impl IntoElement {
+    fn lines_canvas(
+        &self,
+        t: &Tokens,
+        me: EntityId,
+        visible: Option<(f32, f32, f32, f32)>,
+    ) -> impl IntoElement {
         struct Line {
             points: Vec<(f32, f32)>,
             color: Hsla,
@@ -669,6 +711,17 @@ impl SchemaDiagram {
             .iter()
             .filter_map(|rel| {
                 let points = self.line(rel)?;
+                if let Some(rect) = visible {
+                    let (x0, x1) = points
+                        .iter()
+                        .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+                    let (y0, y1) = points
+                        .iter()
+                        .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+                    if !overlaps(rect, (x0, y0, x1 - x0, y1 - y0)) {
+                        return None;
+                    }
+                }
                 let connected = focus
                     .as_ref()
                     .is_none_or(|f| rel.source_table == *f || rel.target_table == *f);
@@ -890,10 +943,13 @@ impl Render for SchemaDiagram {
                 self.view = fit(content, (w / unit, h / unit));
             }
         }
+        // DG-11: only what is on screen (React Flow's onlyRenderVisibleElements).
+        let visible = self.visible_area(window);
         let cards: Vec<AnyElement> = self
             .tables
             .clone()
             .iter()
+            .filter(|table| self.table_visible(table, visible))
             .filter_map(|table| self.card(table, &t, cx))
             .collect();
         let labels: Vec<AnyElement> = match &self.focused {
@@ -1022,7 +1078,7 @@ impl Render for SchemaDiagram {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.on_up(cx)),
             )
-            .child(self.lines_canvas(&t, cx.entity_id()))
+            .child(self.lines_canvas(&t, cx.entity_id(), visible))
             // Until the first fit the viewport is unplaced; showing the cards would draw them in
             // the top-left corner for a frame.
             .when(self.fitted, |el| el.children(cards).children(labels))
@@ -1033,7 +1089,7 @@ impl Render for SchemaDiagram {
 
 #[cfg(test)]
 mod tests {
-    use super::{fit, zoom_at, Viewport, MAX_ZOOM, MIN_ZOOM};
+    use super::{fit, overlaps, visible_rect, zoom_at, Viewport, MAX_ZOOM, MIN_ZOOM};
 
     #[test]
     fn zooming_keeps_the_point_under_the_cursor() {
@@ -1069,5 +1125,33 @@ mod tests {
         let big = fit((0.0, 0.0, 4000.0, 1000.0), (1000.0, 800.0));
         assert!(big.zoom < 0.2 && big.zoom >= 0.12);
         assert_eq!(fit((0.0, 0.0, 0.0, 0.0), (10.0, 10.0)).zoom, 0.8);
+    }
+
+    #[test]
+    fn only_boxes_near_the_viewport_are_visible() {
+        // Panned 100 px right and 50 px down at zoom 2: screen (0, 0) is diagram (-50, -25).
+        let view = Viewport {
+            x: 100.0,
+            y: 50.0,
+            zoom: 2.0,
+        };
+        let rect = visible_rect(view, (800.0, 600.0), 0.0);
+        assert_eq!(rect, (-50.0, -25.0, 350.0, 275.0));
+        assert!(overlaps(rect, (0.0, 0.0, 240.0, 100.0)));
+        assert!(
+            overlaps(rect, (-200.0, 0.0, 160.0, 50.0)),
+            "touching the left edge"
+        );
+        assert!(
+            !overlaps(rect, (400.0, 0.0, 240.0, 100.0)),
+            "right of the screen"
+        );
+        assert!(
+            !overlaps(rect, (0.0, 300.0, 240.0, 100.0)),
+            "below the screen"
+        );
+        // The margin (screen px) brings near neighbours in.
+        let wide = visible_rect(view, (800.0, 600.0), 200.0);
+        assert!(overlaps(wide, (400.0, 0.0, 240.0, 100.0)));
     }
 }

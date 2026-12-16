@@ -2,7 +2,7 @@
 
 use dbplus_app::app::{apply_zoom, bind_global_keys};
 use dbplus_app::services::Services;
-use dbplus_app::startup::boot;
+use dbplus_app::startup::boot_in;
 use gpui::{div, Context, IntoElement, Render, Styled as _, TestAppContext, Window};
 
 struct Blank;
@@ -16,7 +16,7 @@ impl Render for Blank {
 async fn ctrl_plus_minus_zero_change_and_persist_the_zoom(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-zoom-test-{}", std::process::id()));
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));
@@ -63,7 +63,7 @@ async fn a_zoom_change_resizes_what_is_drawn(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-zoom-probe-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));
@@ -92,7 +92,7 @@ async fn a_real_shell_window_follows_the_zoom(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-zoom-shell-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let booted = boot(&dir).expect("boot");
+    let booted = boot_in(&dir, None).expect("boot");
     cx.update(|cx| {
         gpui_kit::init(cx);
         cx.set_global(Services::new(booted));

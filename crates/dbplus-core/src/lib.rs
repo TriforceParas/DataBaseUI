@@ -8,5 +8,6 @@ pub mod models;
 pub mod ops;
 pub mod paths;
 pub mod prefs;
+pub mod prefs_import;
 pub mod services;
 pub mod utils;

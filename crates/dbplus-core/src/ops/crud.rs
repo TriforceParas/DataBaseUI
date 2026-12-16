@@ -1,4 +1,5 @@
 use crate::db::PoolWrapper;
+use crate::features::engines::Engine;
 use crate::utils::escape_identifier;
 use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
@@ -127,7 +128,7 @@ pub fn parse_change(change: &BatchChange) -> CoreResult<ChangeOp<'_>> {
 }
 
 pub fn change_sql(
-    db_type: &str,
+    engine: Engine,
     table: &str,
     op: &ChangeOp<'_>,
     pg_types: Option<&HashMap<String, String>>,
@@ -136,9 +137,9 @@ pub fn change_sql(
         ChangeOp::Update {
             identifier,
             updates,
-        } => build_update_query(db_type, table, identifier, updates, pg_types),
-        ChangeOp::Delete { identifier } => build_delete_query(db_type, table, identifier, pg_types),
-        ChangeOp::Insert { values } => build_insert_query(db_type, table, values, pg_types),
+        } => build_update_query(engine, table, identifier, updates, pg_types),
+        ChangeOp::Delete { identifier } => build_delete_query(engine, table, identifier, pg_types),
+        ChangeOp::Insert { values } => build_insert_query(engine, table, values, pg_types),
     }
 }
 
@@ -221,7 +222,7 @@ pub async fn table_metadata_counts(pool: &PoolWrapper, table_name: &str) -> (u64
             .max(0) as u64;
             let foreign_keys = sqlx::query(crate::db::dynamic_sql(format!(
                 "PRAGMA foreign_key_list({})",
-                escape_identifier(table, "sqlite")
+                escape_identifier(table, Engine::Sqlite)
             )))
             .fetch_all(database)
             .await
@@ -274,7 +275,7 @@ pub async fn table_metadata_counts(pool: &PoolWrapper, table_name: &str) -> (u64
 }
 
 pub fn build_update_query(
-    db_type: &str,
+    engine: Engine,
     table: &str,
     identifier: &RowIdentifier,
     updates: &Vec<CellUpdate>,
@@ -293,7 +294,7 @@ pub fn build_update_query(
     let mut placeholder_idx = 1usize;
 
     for update in updates {
-        let placeholder = if db_type == "postgres" {
+        let placeholder = if engine == Engine::Postgres {
             let cast = get_postgres_cast(update.column.trim(), pg_types);
             format!("${}{}", placeholder_idx, cast)
         } else {
@@ -302,7 +303,7 @@ pub fn build_update_query(
         placeholder_idx += 1;
         set_clauses.push(format!(
             "{} = {}",
-            escape_identifier(update.column.trim(), db_type),
+            escape_identifier(update.column.trim(), engine),
             placeholder
         ));
         args.push(update.value.clone());
@@ -312,12 +313,9 @@ pub fn build_update_query(
     for (i, col) in identifier.columns.iter().enumerate() {
         let val = &identifier.values[i];
         if val.is_none() {
-            where_clauses.push(format!(
-                "{} IS NULL",
-                escape_identifier(col.trim(), db_type)
-            ));
+            where_clauses.push(format!("{} IS NULL", escape_identifier(col.trim(), engine)));
         } else {
-            let placeholder = if db_type == "postgres" {
+            let placeholder = if engine == Engine::Postgres {
                 let cast = get_postgres_cast(col.trim(), pg_types);
                 format!("${}{}", placeholder_idx, cast)
             } else {
@@ -326,7 +324,7 @@ pub fn build_update_query(
             placeholder_idx += 1;
             where_clauses.push(format!(
                 "{} = {}",
-                escape_identifier(col.trim(), db_type),
+                escape_identifier(col.trim(), engine),
                 placeholder
             ));
             args.push(val.clone());
@@ -335,7 +333,7 @@ pub fn build_update_query(
 
     let sql = format!(
         "UPDATE {} SET {} WHERE {}",
-        escape_identifier(table.trim(), db_type),
+        escape_identifier(table.trim(), engine),
         set_clauses.join(", "),
         where_clauses.join(" AND ")
     );
@@ -345,7 +343,7 @@ pub fn build_update_query(
 }
 
 pub fn build_delete_query(
-    db_type: &str,
+    engine: Engine,
     table: &str,
     identifier: &RowIdentifier,
     pg_types: Option<&std::collections::HashMap<String, String>>,
@@ -359,12 +357,9 @@ pub fn build_delete_query(
     for (i, col) in identifier.columns.iter().enumerate() {
         let val = &identifier.values[i];
         if val.is_none() {
-            where_clauses.push(format!(
-                "{} IS NULL",
-                escape_identifier(col.trim(), db_type)
-            ));
+            where_clauses.push(format!("{} IS NULL", escape_identifier(col.trim(), engine)));
         } else {
-            let placeholder = if db_type == "postgres" {
+            let placeholder = if engine == Engine::Postgres {
                 let cast = get_postgres_cast(col.trim(), pg_types);
                 format!("${}{}", placeholder_idx, cast)
             } else {
@@ -373,7 +368,7 @@ pub fn build_delete_query(
             placeholder_idx += 1;
             where_clauses.push(format!(
                 "{} = {}",
-                escape_identifier(col.trim(), db_type),
+                escape_identifier(col.trim(), engine),
                 placeholder
             ));
             args.push(val.clone());
@@ -382,7 +377,7 @@ pub fn build_delete_query(
 
     let sql = format!(
         "DELETE FROM {} WHERE {}",
-        escape_identifier(table.trim(), db_type),
+        escape_identifier(table.trim(), engine),
         where_clauses.join(" AND ")
     );
 
@@ -391,7 +386,7 @@ pub fn build_delete_query(
 }
 
 pub fn build_insert_query(
-    db_type: &str,
+    engine: Engine,
     table: &str,
     values: &std::collections::HashMap<String, Option<String>>,
     pg_types: Option<&std::collections::HashMap<String, String>>,
@@ -416,10 +411,10 @@ pub fn build_insert_query(
         values.iter().filter(|(_, val)| val.is_some()).collect();
     given.sort_by(|a, b| a.0.cmp(b.0));
     if given.is_empty() {
-        let table = escape_identifier(table.trim(), db_type);
+        let table = escape_identifier(table.trim(), engine);
         return Ok((
-            match db_type {
-                "mysql" => format!("INSERT INTO {table} () VALUES ()"),
+            match engine {
+                Engine::Mysql => format!("INSERT INTO {table} () VALUES ()"),
                 _ => format!("INSERT INTO {table} DEFAULT VALUES"),
             },
             Vec::new(),
@@ -427,8 +422,8 @@ pub fn build_insert_query(
     }
 
     for (placeholder_idx, (col, val)) in (1usize..).zip(given) {
-        cols.push(escape_identifier(col.trim(), db_type));
-        let placeholder = if db_type == "postgres" {
+        cols.push(escape_identifier(col.trim(), engine));
+        let placeholder = if engine == Engine::Postgres {
             let cast = get_postgres_cast(col.trim(), pg_types);
             format!("${}{}", placeholder_idx, cast)
         } else {
@@ -440,7 +435,7 @@ pub fn build_insert_query(
 
     let sql = format!(
         "INSERT INTO {} ({}) VALUES ({})",
-        escape_identifier(table.trim(), db_type),
+        escape_identifier(table.trim(), engine),
         cols.join(", "),
         placeholders.join(", ")
     );
@@ -503,13 +498,8 @@ pub async fn update_record(
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
-    let (sql, args) = build_update_query(
-        pool.engine_name(),
-        &table_name,
-        &identifier,
-        &updates,
-        pg_types,
-    )?;
+    let (sql, args) =
+        build_update_query(pool.engine(), &table_name, &identifier, &updates, pg_types)?;
     pool.execute(&sql, &args).await
 }
 
@@ -522,7 +512,7 @@ pub async fn delete_record(
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
-    let (sql, args) = build_delete_query(pool.engine_name(), &table_name, &identifier, pg_types)?;
+    let (sql, args) = build_delete_query(pool.engine(), &table_name, &identifier, pg_types)?;
     pool.execute(&sql, &args).await
 }
 
@@ -542,7 +532,7 @@ pub async fn preview_batch_changes(
         .query_timeout_seconds
         .clamp(1, 60);
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let db_type = pool.engine_name();
+    let engine = pool.engine();
 
     let mut schema_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
     let mut operations = Vec::with_capacity(changes.len());
@@ -556,13 +546,13 @@ pub async fn preview_batch_changes(
         operation_cancelled(&cancelled)?;
         let op = parse_change(change)?;
         let pg_types = cached_postgres_types(&pool, &mut schema_cache, &change.table_name).await;
-        let (sql, args) = change_sql(db_type, &change.table_name, &op, pg_types)?;
+        let (sql, args) = change_sql(engine, &change.table_name, &op, pg_types)?;
         // Rows an UPDATE or DELETE would touch are counted with the matching DELETE's WHERE clause.
         let estimate_query = match op {
             ChangeOp::Update { identifier, .. } => {
                 update_count += 1;
                 Some(build_delete_query(
-                    db_type,
+                    engine,
                     &change.table_name,
                     identifier,
                     pg_types,
@@ -624,13 +614,13 @@ pub async fn preview_batch_changes(
         } else {
             "low"
         };
-    let limitations = match db_type {
-        "sqlite" => vec![
+    let limitations = match engine {
+        Engine::Sqlite => vec![
             "SQLite serializes writes; another writer can block this transaction.".to_string(),
             "Constraint count covers foreign keys; CHECK constraints are not separately counted."
                 .to_string(),
         ],
-        "mysql" => vec![
+        Engine::Mysql => vec![
             "Row estimates are a point-in-time COUNT and can change before commit.".to_string(),
             "Transactional rollback depends on the target tables using a transactional engine."
                 .to_string(),
@@ -684,7 +674,7 @@ pub async fn apply_batch_changes(
         id: operation_id,
     };
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let db_type = pool.engine_name();
+    let engine = pool.engine();
 
     // Build and validate every statement before opening the transaction, so a malformed change
     // fails without touching the database.
@@ -694,7 +684,7 @@ pub async fn apply_batch_changes(
         operation_cancelled(&cancelled)?;
         let op = parse_change(change)?;
         let pg_types = cached_postgres_types(&pool, &mut schema_cache, &change.table_name).await;
-        statements.push(change_sql(db_type, &change.table_name, &op, pg_types)?);
+        statements.push(change_sql(engine, &change.table_name, &op, pg_types)?);
     }
 
     macro_rules! apply_in_transaction {
@@ -745,7 +735,7 @@ pub fn validate_retry_statements(statements: &[String]) -> CoreResult<()> {
         )));
     }
     for sql in statements {
-        if split_statements(sql, SplitOptions::for_engine("mysql")).len() != 1 {
+        if split_statements(sql, SplitOptions::for_engine(Engine::Mysql)).len() != 1 {
             return Err(CoreError::invalid(
                 "Each retried change must be a single SQL statement",
             ));
@@ -879,6 +869,7 @@ mod retry_tests {
 #[cfg(test)]
 mod insert_tests {
     use super::build_insert_query;
+    use crate::features::engines::Engine;
     use std::collections::HashMap;
 
     fn values(pairs: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
@@ -891,7 +882,7 @@ mod insert_tests {
     #[test]
     fn empty_columns_are_left_to_their_defaults() {
         let (sql, args) = build_insert_query(
-            "postgres",
+            Engine::Postgres,
             "users",
             &values(&[("id", None), ("name", Some("ann")), ("email", None)]),
             None,
@@ -901,7 +892,7 @@ mod insert_tests {
         assert_eq!(args, [Some("ann".to_string())]);
 
         let (sql, _) = build_insert_query(
-            "mysql",
+            Engine::Mysql,
             "users",
             &values(&[("name", Some("a")), ("email", Some("b"))]),
             None,
@@ -914,17 +905,23 @@ mod insert_tests {
     fn a_row_with_nothing_filled_in_inserts_defaults() {
         let empty = values(&[("id", None), ("name", None)]);
         assert_eq!(
-            build_insert_query("postgres", "t", &empty, None).unwrap().0,
+            build_insert_query(Engine::Postgres, "t", &empty, None)
+                .unwrap()
+                .0,
             "INSERT INTO \"t\" DEFAULT VALUES"
         );
         assert_eq!(
-            build_insert_query("sqlite", "t", &empty, None).unwrap().0,
+            build_insert_query(Engine::Sqlite, "t", &empty, None)
+                .unwrap()
+                .0,
             "INSERT INTO \"t\" DEFAULT VALUES"
         );
         assert_eq!(
-            build_insert_query("mysql", "t", &empty, None).unwrap().0,
+            build_insert_query(Engine::Mysql, "t", &empty, None)
+                .unwrap()
+                .0,
             "INSERT INTO `t` () VALUES ()"
         );
-        assert!(build_insert_query("mysql", "t", &values(&[(" ", None)]), None).is_err());
+        assert!(build_insert_query(Engine::Mysql, "t", &values(&[(" ", None)]), None).is_err());
     }
 }

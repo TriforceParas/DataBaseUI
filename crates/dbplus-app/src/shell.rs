@@ -2,6 +2,7 @@
 //! (dialogs, toasts, loader, context menu), and the welcome/editor/vault/prompt events open and
 //! close each other's windows.
 
+use dbplus_core::features::engines::Engine;
 use gpui_kit::*;
 
 use crate::aux_windows::{open_error_window, CredentialPrompt, CredentialPromptEvent};
@@ -324,7 +325,7 @@ pub fn forget_workspace(handle: AnyWindowHandle, cx: &mut App) {
 pub fn switch_connection(connection: dbplus_core::models::Connection, cx: &mut App) {
     let welcome = cx.default_global::<Open>().welcome.clone();
     let needs_flow = (connection.environment == "production" && !connection.read_only)
-        || (connection.credential_id.is_none() && connection.db_type != "sqlite");
+        || (connection.credential_id.is_none() && connection.engine() != Engine::Sqlite);
     if needs_flow {
         if let Some((handle, weak)) = welcome {
             let _ = handle.update(cx, |_, window, cx| {

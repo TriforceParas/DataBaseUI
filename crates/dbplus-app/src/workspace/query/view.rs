@@ -1,5 +1,6 @@
 //! A query tab: toolbar, SQL editor, status bar and the resizable Results / Messages pane.
 
+use dbplus_core::features::engines::Engine;
 use std::time::Instant;
 
 use dbplus_core::models::{Connection, QueryResult};
@@ -715,8 +716,8 @@ impl QueryView {
         self.editor.update(cx, |e, cx| e.focus(window, cx));
     }
 
-    fn engine(&self, cx: &App) -> String {
-        self.session.read(cx).connection().db_type.clone()
+    fn engine(&self, cx: &App) -> Engine {
+        self.session.read(cx).connection().engine()
     }
 
     fn connection(&self, cx: &App) -> Connection {
@@ -726,10 +727,10 @@ impl QueryView {
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         let engine = self.engine(cx);
         let text = self.text(cx);
-        self.statements = model::statement_count(&text, &engine);
+        self.statements = model::statement_count(&text, engine);
         *self.minimap_blocks.borrow_mut() = super::minimap::blocks(&text);
         // ED-11: parentheses coloured by depth (`bracketPairColorization`).
-        let brackets = super::brackets::scan(&text, &engine);
+        let brackets = super::brackets::scan(&text, engine);
         self.bracket_colours.set(
             brackets
                 .iter()
@@ -746,7 +747,7 @@ impl QueryView {
             cx,
         );
         *self.brackets.borrow_mut() = brackets;
-        let lenses = model::run_lenses(&text, &engine);
+        let lenses = model::run_lenses(&text, engine);
         if *self.lenses.borrow() != lenses {
             *self.lenses.borrow_mut() = lenses;
             self.editor.update(cx, |e, cx| e.refresh_spacers(cx));
@@ -1028,7 +1029,7 @@ impl QueryView {
             self.mark_snippet(cx);
         }
         let engine = self.engine(cx);
-        let current = model::current_statement(&text, caret, range.start != range.end, &engine);
+        let current = model::current_statement(&text, caret, range.start != range.end, engine);
         let accent = hsla(cx.global::<AppTheme>().tokens().accent_primary);
         *self.band.borrow_mut() = current.as_ref().map(|(_, rows)| rows.clone());
         // ED-02 bracket match: `editorBracketMatch.background` accent 25 hex, border 80 hex.
@@ -1073,8 +1074,7 @@ impl QueryView {
             )
         };
         let engine = self.engine(cx);
-        if let Some(query) =
-            model::statement_to_run(&text, caret, (range.start, range.end), &engine)
+        if let Some(query) = model::statement_to_run(&text, caret, (range.start, range.end), engine)
         {
             self.run(query, None, window, cx);
         }
@@ -1566,7 +1566,7 @@ impl Render for QueryView {
                     .border_color(hsla(t.border_color))
                     .text_color(accent)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(model::dialect_label(&connection.db_type)),
+                    .child(model::dialect_label(connection.engine())),
             );
 
         let panel = self.results_panel(&t, window, cx);

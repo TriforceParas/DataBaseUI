@@ -1,4 +1,5 @@
 use crate::db::AppState;
+use crate::features::engines::Engine;
 use crate::models::Credential;
 use crate::{CoreError, CoreResult};
 use keyring::Entry;
@@ -103,7 +104,7 @@ pub fn get_password_from_keyring(credential_id: &str) -> CoreResult<String> {
 }
 
 pub fn build_connection_string(
-    db_type: &str,
+    engine: Engine,
     host: &str,
     port: i32,
     database_name: Option<&str>,
@@ -111,10 +112,10 @@ pub fn build_connection_string(
     password: Option<&str>,
     ssl_mode: Option<&str>,
 ) -> CoreResult<String> {
-    let mut url = match db_type {
-        "mysql" => "mysql://".to_string(),
-        "postgres" => "postgres://".to_string(),
-        "sqlite" => return Ok(format!("sqlite://{}", host)),
+    let mut url = match engine {
+        Engine::Mysql => "mysql://".to_string(),
+        Engine::Postgres => "postgres://".to_string(),
+        Engine::Sqlite => return Ok(format!("sqlite://{}", host)),
         _ => return Err(CoreError::not_supported("Unsupported database type")),
     };
 

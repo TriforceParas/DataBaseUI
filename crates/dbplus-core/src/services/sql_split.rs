@@ -4,6 +4,7 @@
 //!
 //! The editor, execution and the read-only / risky-query checks all use this splitter
 //! (`utils::split_sql_statements` delegates here), so the checks see the statements that run.
+use crate::features::engines::Engine;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SqlStatement {
@@ -28,12 +29,12 @@ pub struct SplitOptions {
 }
 
 impl SplitOptions {
-    pub fn for_engine(engine: &str) -> Self {
+    pub fn for_engine(engine: Engine) -> Self {
         Self {
-            backslash_escapes: engine == "mysql",
-            dollar_quotes: engine == "postgres",
-            bracket_identifiers: engine == "mssql",
-            hash_comments: engine == "mysql",
+            backslash_escapes: engine == Engine::Mysql,
+            dollar_quotes: engine == Engine::Postgres,
+            bracket_identifiers: engine == Engine::Mssql,
+            hash_comments: engine == Engine::Mysql,
         }
     }
 }
@@ -168,8 +169,9 @@ pub fn statement_at(statements: &[SqlStatement], offset: usize) -> Option<&SqlSt
 #[cfg(test)]
 mod tests {
     use super::{split_statements, statement_at, SplitOptions};
+    use crate::features::engines::Engine;
 
-    fn texts(sql: &str, engine: &str) -> Vec<String> {
+    fn texts(sql: &str, engine: Engine) -> Vec<String> {
         split_statements(sql, SplitOptions::for_engine(engine))
             .into_iter()
             .map(|s| s.text)
@@ -179,7 +181,7 @@ mod tests {
     #[test]
     fn splits_on_semicolons_and_trims() {
         assert_eq!(
-            texts("SELECT 1;\n  SELECT 2 ;", "sqlite"),
+            texts("SELECT 1;\n  SELECT 2 ;", Engine::Sqlite),
             ["SELECT 1", "SELECT 2"]
         );
     }
@@ -187,13 +189,13 @@ mod tests {
     #[test]
     fn ignores_semicolons_in_strings_identifiers_and_comments() {
         let sql = "SELECT 'a;b', \"c;d\", `e;f` -- x;y\n; /* ;; */ SELECT 2";
-        assert_eq!(texts(sql, "mysql").len(), 2);
+        assert_eq!(texts(sql, Engine::Mysql).len(), 2);
     }
 
     #[test]
     fn comment_only_segments_are_not_statements() {
         assert_eq!(
-            texts("-- nothing\n; /* x */ ;  ;", "sqlite"),
+            texts("-- nothing\n; /* x */ ;  ;", Engine::Sqlite),
             Vec::<String>::new()
         );
     }
@@ -201,32 +203,35 @@ mod tests {
     #[test]
     fn postgres_dollar_quoted_bodies_stay_whole() {
         let sql = "CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END $$ LANGUAGE plpgsql; SELECT 2";
-        let found = texts(sql, "postgres");
+        let found = texts(sql, Engine::Postgres);
         assert_eq!(found.len(), 2);
         assert!(found[0].contains("RETURN 1; END"));
         let tagged = "DO $body$ BEGIN PERFORM 1; END $body$; SELECT 3";
-        assert_eq!(texts(tagged, "postgres").len(), 2);
+        assert_eq!(texts(tagged, Engine::Postgres).len(), 2);
         // Other engines do not treat `$` specially.
-        assert!(texts(sql, "sqlite").len() > 2);
+        assert!(texts(sql, Engine::Sqlite).len() > 2);
     }
 
     #[test]
     fn mysql_backslash_escapes_only_apply_to_mysql() {
         let sql = r"SELECT 'it\'s;fine'; SELECT 2";
-        assert_eq!(texts(sql, "mysql").len(), 2);
+        assert_eq!(texts(sql, Engine::Mysql).len(), 2);
         // Postgres: the backslash does not escape, so the string ends at `it\` and the `;` splits.
-        assert_eq!(texts(sql, "postgres")[0], r"SELECT 'it\'s");
+        assert_eq!(texts(sql, Engine::Postgres)[0], r"SELECT 'it\'s");
     }
 
     #[test]
     fn mssql_bracketed_identifiers() {
-        assert_eq!(texts("SELECT [a;b] FROM t; SELECT 2", "mssql").len(), 2);
+        assert_eq!(
+            texts("SELECT [a;b] FROM t; SELECT 2", Engine::Mssql).len(),
+            2
+        );
     }
 
     #[test]
     fn offsets_are_byte_positions_and_handle_multibyte_text() {
         let sql = "SELECT 'é';  SELECT 2";
-        let s = split_statements(sql, SplitOptions::for_engine("sqlite"));
+        let s = split_statements(sql, SplitOptions::for_engine(Engine::Sqlite));
         assert_eq!(&sql[s[0].start..s[0].end], "SELECT 'é'");
         assert_eq!(&sql[s[1].start..s[1].end], "SELECT 2");
     }
@@ -234,7 +239,7 @@ mod tests {
     #[test]
     fn statement_at_prefers_the_preceding_statement() {
         let sql = "SELECT 1;\n\nSELECT 2;";
-        let s = split_statements(sql, SplitOptions::for_engine("sqlite"));
+        let s = split_statements(sql, SplitOptions::for_engine(Engine::Sqlite));
         assert_eq!(statement_at(&s, 3).unwrap().text, "SELECT 1");
         // cursor on the blank line between them
         assert_eq!(statement_at(&s, 10).unwrap().text, "SELECT 1");
@@ -252,7 +257,7 @@ mod tests {
             "SELECT [x",
             "SELECT 'a\\",
         ] {
-            for engine in ["mysql", "postgres", "mssql", "sqlite"] {
+            for engine in Engine::ALL {
                 let _ = split_statements(sql, SplitOptions::for_engine(engine));
             }
         }
@@ -261,6 +266,7 @@ mod tests {
 
 #[cfg(test)]
 mod execution_tests {
+    use crate::features::engines::Engine;
     use crate::services::query_policy::is_read_only_query;
     use crate::utils::split_sql_statements;
 
@@ -269,7 +275,7 @@ mod execution_tests {
         let sql = "CREATE FUNCTION f() RETURNS int AS $$ BEGIN RETURN 1; END; $$ LANGUAGE plpgsql;
                    CREATE FUNCTION g() RETURNS int AS $body1$ SELECT 2; $body1$ LANGUAGE sql;
                    SELECT f()";
-        let statements = split_sql_statements(sql, "postgres");
+        let statements = split_sql_statements(sql, Engine::Postgres);
         assert_eq!(statements.len(), 3, "{statements:#?}");
         assert!(statements[0].ends_with("LANGUAGE plpgsql"));
         assert!(statements[1].contains("$body1$ SELECT 2; $body1$"));
@@ -279,11 +285,11 @@ mod execution_tests {
     fn a_dollar_inside_a_name_or_parameter_does_not_open_a_quote() {
         // Postgres reads `a$b$` as one identifier, so the `;` after it ends the statement.
         let sql = "SELECT a$b$ FROM t; DROP TABLE x; SELECT $b$";
-        let statements = split_sql_statements(sql, "postgres");
+        let statements = split_sql_statements(sql, Engine::Postgres);
         assert_eq!(statements.len(), 3, "{statements:#?}");
-        assert!(!is_read_only_query(sql, "postgres"));
+        assert!(!is_read_only_query(sql, Engine::Postgres));
         assert_eq!(
-            split_sql_statements("SELECT $1; SELECT $2", "postgres").len(),
+            split_sql_statements("SELECT $1; SELECT $2", Engine::Postgres).len(),
             2
         );
     }
@@ -291,10 +297,10 @@ mod execution_tests {
     #[test]
     fn mysql_hash_comments_and_comment_only_segments() {
         let sql = "SELECT 1 # it's a comment ; not a split\n; -- only a comment\n";
-        assert_eq!(split_sql_statements(sql, "mysql").len(), 1);
+        assert_eq!(split_sql_statements(sql, Engine::Mysql).len(), 1);
         // Elsewhere `#` is not a comment, so the quote opens a string as the server sees it.
         assert_eq!(
-            split_sql_statements("SELECT '#'; SELECT 2", "postgres").len(),
+            split_sql_statements("SELECT '#'; SELECT 2", Engine::Postgres).len(),
             2
         );
     }

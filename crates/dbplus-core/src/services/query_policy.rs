@@ -1,3 +1,4 @@
+use crate::features::engines::Engine;
 use crate::models::QueryResult;
 use crate::utils::split_sql_statements;
 use crate::CoreError;
@@ -206,7 +207,7 @@ fn destructive_statement_reason(statement: &str) -> Option<&'static str> {
 
 pub fn query_safety_confirmation(
     query: &str,
-    engine: &str,
+    engine: Engine,
     environment: &str,
 ) -> Option<QuerySafetyConfirmation> {
     let statements = split_sql_statements(query, engine);
@@ -231,7 +232,7 @@ pub fn query_safety_confirmation(
     None
 }
 
-pub fn is_read_only_query(query: &str, engine: &str) -> bool {
+pub fn is_read_only_query(query: &str, engine: Engine) -> bool {
     split_sql_statements(query, engine)
         .iter()
         .filter(|statement| !statement.trim().is_empty())
@@ -244,6 +245,7 @@ mod tests {
         account_query_result, is_read_only_statement, query_safety_confirmation,
         DESTRUCTIVE_QUERY_CONFIRMATION, PRODUCTION_QUERY_CONFIRMATION,
     };
+    use crate::features::engines::Engine;
     use crate::models::QueryResult;
 
     #[test]
@@ -298,30 +300,34 @@ mod tests {
 
     #[test]
     fn destructive_queries_require_an_explicit_phrase() {
-        let unbounded =
-            query_safety_confirmation("UPDATE users SET active = 0", "postgres", "development")
-                .expect("unbounded update should be detected");
+        let unbounded = query_safety_confirmation(
+            "UPDATE users SET active = 0",
+            Engine::Postgres,
+            "development",
+        )
+        .expect("unbounded update should be detected");
         assert_eq!(unbounded.phrase, DESTRUCTIVE_QUERY_CONFIRMATION);
         assert!(query_safety_confirmation(
             "UPDATE users SET active = 0 WHERE id = 42",
-            "postgres",
+            Engine::Postgres,
             "development"
         )
         .is_none());
-        assert!(query_safety_confirmation("DROP TABLE users", "postgres", "test").is_some());
+        assert!(query_safety_confirmation("DROP TABLE users", Engine::Postgres, "test").is_some());
     }
 
     #[test]
     fn production_writes_require_a_separate_confirmation() {
         let risk = query_safety_confirmation(
             "UPDATE users SET active = 0 WHERE id = 42",
-            "postgres",
+            Engine::Postgres,
             "production",
         )
         .expect("production write should require confirmation");
         assert_eq!(risk.phrase, PRODUCTION_QUERY_CONFIRMATION);
         assert!(
-            query_safety_confirmation("SELECT * FROM users", "postgres", "production").is_none()
+            query_safety_confirmation("SELECT * FROM users", Engine::Postgres, "production")
+                .is_none()
         );
     }
 }

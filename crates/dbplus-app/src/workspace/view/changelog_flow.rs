@@ -1,5 +1,6 @@
 //! Confirming, discarding and undoing pending changes.
 
+use dbplus_core::features::engines::Engine;
 use dbplus_core::ops::crud::BatchChange;
 
 use super::*;
@@ -518,7 +519,7 @@ impl WorkspaceWindow {
                     foreign_key: false,
                 }),
         );
-        let mysql = self.session.read(cx).connection().db_type == "mysql";
+        let mysql = self.session.read(cx).connection().engine() == Engine::Mysql;
         let summary = cx.new(|_| ErrorSummary::new(rows, mysql));
         cx.subscribe_in(
             &summary,

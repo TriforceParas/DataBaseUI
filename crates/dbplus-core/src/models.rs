@@ -35,6 +35,16 @@ pub struct Connection {
     pub created_at: String,
 }
 
+impl Connection {
+    /// The engine of this profile, for dialect decisions in the UI. Profiles are validated when
+    /// they are saved or imported, so an unknown id only comes from a store edited by hand; it
+    /// reads as SQLite (no dialect extras), and connecting still fails with an error.
+    pub fn engine(&self) -> crate::features::engines::Engine {
+        crate::features::engines::Engine::from_id(&self.db_type)
+            .unwrap_or(crate::features::engines::Engine::Sqlite)
+    }
+}
+
 /// Credential entry - stored in app DB, actual password in OS keyring
 #[derive(Serialize, Deserialize, Clone, Debug, FromRow)]
 pub struct Credential {

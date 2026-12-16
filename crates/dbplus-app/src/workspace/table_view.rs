@@ -783,10 +783,10 @@ impl TableView {
             ExportFormat::Csv => data_text::generate(Format::Csv, columns, rows, &all),
             ExportFormat::Json => data_text::generate(Format::Json, columns, rows, &all),
             ExportFormat::Sql => {
-                let db_type = self.session.read(cx).connection().db_type.clone();
+                let engine = self.session.read(cx).connection().engine();
                 data_text::sql_inserts(
                     &self.table,
-                    &db_type,
+                    engine,
                     columns,
                     &self.numeric_columns(columns),
                     rows,

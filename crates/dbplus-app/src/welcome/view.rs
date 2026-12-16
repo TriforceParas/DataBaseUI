@@ -641,7 +641,7 @@ impl WelcomeScreen {
                 }
             }
             // A credential is required but missing (except for SQLite): ask for it first.
-            if connection.db_type != "sqlite" && connection.credential_id.is_none() {
+            if connection.engine() != Engine::Sqlite && connection.credential_id.is_none() {
                 let _ = this.update(cx, |this, cx| {
                     this.connect_pending = false;
                     cx.emit(WelcomeEvent::PromptCredential { id: connection.id, name: connection.name.clone() })

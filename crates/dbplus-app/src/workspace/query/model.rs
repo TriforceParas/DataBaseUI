@@ -1,6 +1,7 @@
 //! Pure state of a query tab (no GPUI): what a run produced, the messages shown for it, the
 //! editor status line and the per-run budget label.
 
+use dbplus_core::features::engines::Engine;
 use dbplus_core::models::{Connection, QueryResult};
 
 /// What the last run of a tab produced.
@@ -174,14 +175,13 @@ pub fn cursor_info(text: &str, caret: usize, anchor: usize) -> Cursor {
 }
 
 /// Label of the dialect chip in the status bar (`DIALECT_LABEL`).
-pub fn dialect_label(db_type: &str) -> &'static str {
-    match db_type {
-        "postgres" => "PostgreSQL",
-        "mysql" => "MySQL",
-        "sqlite" => "SQLite",
-        "mssql" => "SQL Server",
-        "oracle" => "Oracle",
-        _ => "SQL",
+pub fn dialect_label(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Postgres => "PostgreSQL",
+        Engine::Mysql => "MySQL",
+        Engine::Sqlite => "SQLite",
+        Engine::Mssql => "SQL Server",
+        Engine::Oracle => "Oracle",
     }
 }
 
@@ -191,7 +191,7 @@ pub fn statement_to_run(
     text: &str,
     caret: usize,
     selection: (usize, usize),
-    engine: &str,
+    engine: Engine,
 ) -> Option<String> {
     use dbplus_core::services::sql_split::{split_statements, statement_at, SplitOptions};
     let (a, b) = (selection.0.min(selection.1), selection.0.max(selection.1));
@@ -210,7 +210,7 @@ pub fn current_statement(
     text: &str,
     caret: usize,
     has_selection: bool,
-    engine: &str,
+    engine: Engine,
 ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
     use dbplus_core::services::sql_split::{split_statements, statement_at, SplitOptions};
     if has_selection {
@@ -228,7 +228,7 @@ pub fn current_statement(
 
 /// One "▶ Run" code lens per statement: the
 /// zero-based line of the statement's first character, its byte offset and its text.
-pub fn run_lenses(text: &str, engine: &str) -> Vec<RunLens> {
+pub fn run_lenses(text: &str, engine: Engine) -> Vec<RunLens> {
     use dbplus_core::services::sql_split::{split_statements, SplitOptions};
     split_statements(text, SplitOptions::for_engine(engine))
         .into_iter()
@@ -248,7 +248,7 @@ pub struct RunLens {
 }
 
 /// Number of statements, for the status bar ("2 statements").
-pub fn statement_count(text: &str, engine: &str) -> usize {
+pub fn statement_count(text: &str, engine: Engine) -> usize {
     use dbplus_core::services::sql_split::{split_statements, SplitOptions};
     split_statements(text, SplitOptions::for_engine(engine)).len()
 }
@@ -333,12 +333,12 @@ mod tests {
 
     #[test]
     fn budget_and_dialect_labels() {
-        let mut c = crate::workspace::model::test_connection("postgres", None);
+        let mut c = crate::workspace::model::test_connection(Engine::Postgres, None);
         c.query_timeout_seconds = 30;
         c.query_row_limit = 1000;
         c.query_result_limit_bytes = 10 * 1024 * 1024;
         assert_eq!(budget_label(&c), "30s · 1,000 rows · 10 MiB");
-        assert_eq!(dialect_label("mssql"), "SQL Server");
+        assert_eq!(dialect_label(Engine::Mssql), "SQL Server");
     }
 
     #[test]
@@ -367,16 +367,16 @@ mod tests {
     fn ctrl_enter_runs_the_selection_or_the_statement_at_the_caret() {
         let text = "select 1;\nselect 2;\n\nselect 3";
         assert_eq!(
-            statement_to_run(text, 12, (12, 12), "sqlite").as_deref(),
+            statement_to_run(text, 12, (12, 12), Engine::Sqlite).as_deref(),
             Some("select 2")
         );
         assert_eq!(
-            statement_to_run(text, 0, (7, 8), "sqlite").as_deref(),
+            statement_to_run(text, 0, (7, 8), Engine::Sqlite).as_deref(),
             Some("1")
         );
-        assert_eq!(statement_to_run("  \n ", 0, (0, 0), "sqlite"), None);
-        assert_eq!(statement_to_run("   ", 0, (0, 3), "sqlite"), None);
-        assert_eq!(statement_count(text, "sqlite"), 3);
+        assert_eq!(statement_to_run("  \n ", 0, (0, 0), Engine::Sqlite), None);
+        assert_eq!(statement_to_run("   ", 0, (0, 3), Engine::Sqlite), None);
+        assert_eq!(statement_count(text, Engine::Sqlite), 3);
         assert_eq!(statements_label(1), "1 statement");
         assert_eq!(statements_label(3), "3 statements");
     }
@@ -384,17 +384,20 @@ mod tests {
     #[test]
     fn the_current_statement_is_tinted_only_with_several_statements() {
         let text = "select 1;\nselect 2,\n  3;\nselect 4";
-        let (bytes, rows) = current_statement(text, 14, false, "sqlite").unwrap();
+        let (bytes, rows) = current_statement(text, 14, false, Engine::Sqlite).unwrap();
         assert_eq!(&text[bytes], "select 2,\n  3");
         assert_eq!(rows, 1..3);
-        assert_eq!(current_statement("select 1", 2, false, "sqlite"), None);
-        assert_eq!(current_statement(text, 14, true, "sqlite"), None);
+        assert_eq!(
+            current_statement("select 1", 2, false, Engine::Sqlite),
+            None
+        );
+        assert_eq!(current_statement(text, 14, true, Engine::Sqlite), None);
     }
 
     #[test]
     fn a_run_lens_sits_on_the_first_line_of_each_statement() {
         let text = "SELECT 1;\n\n  -- totals\n  SELECT count(*)\n  FROM t; SELECT 2";
-        let lenses = super::run_lenses(text, "postgres");
+        let lenses = super::run_lenses(text, Engine::Postgres);
         let at: Vec<(usize, &str)> = lenses
             .iter()
             .map(|l| (l.line, l.statement.as_str()))
@@ -408,6 +411,6 @@ mod tests {
             ]
         );
         assert_eq!(&text[lenses[2].offset..lenses[2].offset + 8], "SELECT 2");
-        assert!(super::run_lenses("  \n ", "mysql").is_empty());
+        assert!(super::run_lenses("  \n ", Engine::Mysql).is_empty());
     }
 }

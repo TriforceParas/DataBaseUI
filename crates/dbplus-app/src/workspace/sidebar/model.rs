@@ -1,5 +1,6 @@
 //! Sidebar data and rules, free of GPUI.
 
+use dbplus_core::features::engines::Engine;
 use std::collections::HashSet;
 
 use dbplus_core::models::{Connection, Tag};
@@ -7,7 +8,7 @@ use dbplus_core::ops::sidebar::SidebarView;
 
 /// The database a connection points at, as the sidebar and tags scope it: the file for SQLite.
 pub fn current_database(connection: &Connection) -> Option<String> {
-    if connection.db_type == "sqlite" {
+    if connection.engine() == Engine::Sqlite {
         Some(connection.host.clone())
     } else {
         connection.database_name.clone().filter(|d| !d.is_empty())
@@ -184,10 +185,10 @@ mod tests {
 
     #[test]
     fn sqlite_scopes_by_file() {
-        let mut c = crate::workspace::model::test_connection("sqlite", None);
+        let mut c = crate::workspace::model::test_connection(Engine::Sqlite, None);
         c.host = "/data/shop.sqlite".into();
         assert_eq!(current_database(&c).as_deref(), Some("/data/shop.sqlite"));
-        let mut p = crate::workspace::model::test_connection("postgres", None);
+        let mut p = crate::workspace::model::test_connection(Engine::Postgres, None);
         p.database_name = Some("app".into());
         assert_eq!(current_database(&p).as_deref(), Some("app"));
         p.database_name = Some(String::new());

@@ -1,6 +1,7 @@
 //! The table designer tab: columns with their constraints, foreign keys, and the Create Table
 //! action.
 
+use dbplus_core::features::engines::Engine;
 use std::collections::HashMap;
 
 use dbplus_core::features::defaults::{default_value_options, CUSTOM_DEFAULT_VALUE};
@@ -57,7 +58,7 @@ struct ForeignKeyWidgets {
 }
 
 pub struct TableCreator {
-    engine: String,
+    engine: Engine,
     connection_id: i64,
     database: Option<String>,
     state: CreatorState,
@@ -77,7 +78,7 @@ pub struct TableCreator {
 
 impl TableCreator {
     pub fn new(
-        engine: &str,
+        engine: Engine,
         connection_id: i64,
         database: Option<String>,
         window: &mut Window,
@@ -92,7 +93,7 @@ impl TableCreator {
             }
         });
         let mut creator = Self {
-            engine: engine.to_string(),
+            engine,
             connection_id,
             database,
             state: initial_state(engine),
@@ -114,7 +115,7 @@ impl TableCreator {
 
     /// The designer for an existing table ("Edit: name"), prefilled from its schema.
     pub fn new_edit(
-        engine: &str,
+        engine: Engine,
         connection_id: i64,
         database: Option<String>,
         table: &str,
@@ -156,7 +157,7 @@ impl TableCreator {
             return;
         };
         let changes = match schema_changes(
-            &self.engine,
+            self.engine,
             &self.state.table_name,
             original,
             &self.state.columns,
@@ -249,14 +250,14 @@ impl TableCreator {
 
     pub fn edit(&mut self, index: usize, edit: ColumnEdit, cx: &mut Context<Self>) {
         if let Some(column) = self.state.columns.get(index) {
-            self.state.columns[index] = edit_column(&self.engine, column, edit);
+            self.state.columns[index] = edit_column(self.engine, column, edit);
             self.error = None;
             cx.notify();
         }
     }
 
     pub fn add_column(&mut self, cx: &mut Context<Self>) {
-        self.state.columns.push(blank_column(&self.engine));
+        self.state.columns.push(blank_column(self.engine));
         cx.notify();
     }
 
@@ -359,7 +360,7 @@ impl TableCreator {
         }
         self.error = None;
         let table = self.state.table_name.clone();
-        let columns = schema_columns(&self.engine, &self.state.columns);
+        let columns = schema_columns(self.engine, &self.state.columns);
         let keys = foreign_key_inputs(&self.state.foreign_keys);
         let (id, database) = (self.connection_id, self.database.clone());
         let backend = cx.global::<Services>().backend.clone();
@@ -385,7 +386,7 @@ impl TableCreator {
 
     /// Brings the inputs and selects in line with the state (counts and values).
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let engine = self.engine.clone();
+        let engine = self.engine;
         while self.columns.len() < self.state.columns.len() {
             let index = self.columns.len();
             let widgets = self.new_column_widgets(index, window, cx);
@@ -413,7 +414,7 @@ impl TableCreator {
                 .type_select
                 .update(cx, |s, cx| s.set_value(column.type_name.clone(), cx));
             let options = default_value_options(
-                &engine,
+                engine,
                 &column.type_name,
                 column.is_nullable,
                 column.is_primary_key,
@@ -566,7 +567,7 @@ impl TableCreator {
                 .compact()
             })
         };
-        let types = column_types(&self.engine)
+        let types = column_types(self.engine)
             .iter()
             .map(|t| SelectOption::new(*t, *t))
             .collect();
@@ -691,7 +692,7 @@ impl TableCreator {
         };
         let sized = takes_length(&column.type_name);
         let preset = default_value_options(
-            &self.engine,
+            self.engine,
             &column.type_name,
             column.is_nullable,
             column.is_primary_key,

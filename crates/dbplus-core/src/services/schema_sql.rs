@@ -1,3 +1,4 @@
+use crate::features::engines::Engine;
 use crate::models::ColumnSchema;
 use crate::utils::escape_identifier;
 use crate::CoreError;
@@ -100,7 +101,7 @@ pub fn generate_create_table_sql(
     table_name: &str,
     columns: &[ColumnSchema],
     foreign_keys: &[ForeignKeyInput],
-    db_type: &str,
+    engine: Engine,
 ) -> CoreResult<String> {
     if table_name.trim().is_empty() || columns.is_empty() || columns.len() > 256 {
         return Err(CoreError::other(
@@ -121,7 +122,7 @@ pub fn generate_create_table_sql(
                 return Err(CoreError::invalid("Column names cannot be empty"));
             }
 
-            let is_postgres_auto = db_type == "postgres"
+            let is_postgres_auto = engine == Engine::Postgres
                 && (column.is_auto_increment
                     || column.default_value.as_deref() == Some("AUTO_INCREMENT"));
             let type_name = if is_postgres_auto {
@@ -136,7 +137,7 @@ pub fn generate_create_table_sql(
             };
 
             let mut definition =
-                format!("{} {}", escape_identifier(&column.name, db_type), type_name);
+                format!("{} {}", escape_identifier(&column.name, engine), type_name);
             if !column.is_nullable && !is_postgres_auto {
                 definition.push_str(" NOT NULL");
             }
@@ -155,7 +156,7 @@ pub fn generate_create_table_sql(
             if column.is_primary_key {
                 definition.push_str(" PRIMARY KEY");
             }
-            if column.is_auto_increment && db_type == "mysql" {
+            if column.is_auto_increment && engine == Engine::Mysql {
                 definition.push_str(" AUTO_INCREMENT");
             }
             if column.is_unique && !column.is_primary_key {
@@ -177,9 +178,9 @@ pub fn generate_create_table_sql(
         }
         definitions.push(format!(
             "FOREIGN KEY ({}) REFERENCES {}({}) ON DELETE {} ON UPDATE {}",
-            escape_identifier(&foreign_key.column, db_type),
-            escape_identifier(&foreign_key.ref_table, db_type),
-            escape_identifier(&foreign_key.ref_column, db_type),
+            escape_identifier(&foreign_key.column, engine),
+            escape_identifier(&foreign_key.ref_table, engine),
+            escape_identifier(&foreign_key.ref_column, engine),
             normalize_referential_action(&foreign_key.on_delete)?,
             normalize_referential_action(&foreign_key.on_update)?,
         ));
@@ -187,7 +188,7 @@ pub fn generate_create_table_sql(
 
     Ok(format!(
         "CREATE TABLE IF NOT EXISTS {} (\n    {}\n);",
-        escape_identifier(table_name, db_type),
+        escape_identifier(table_name, engine),
         definitions.join(",\n    ")
     ))
 }

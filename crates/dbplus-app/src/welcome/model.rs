@@ -1,6 +1,7 @@
 //! Welcome-screen logic: ranking, the "Continue" hero, filtering and endpoint text.
 
 use chrono::{DateTime, Utc};
+use dbplus_core::features::engines::Engine;
 use dbplus_core::models::Connection;
 
 use super::relative_time::parse_sqlite_utc;
@@ -76,7 +77,7 @@ pub fn has_others(ranked: &[Ranked]) -> bool {
 
 /// `host:port/database`, or just the file name for SQLite.
 pub fn format_endpoint(connection: &Connection) -> String {
-    if connection.db_type == "sqlite" {
+    if connection.engine() == Engine::Sqlite {
         let name = connection.host.rsplit(['/', '\\']).next().unwrap_or("");
         return if name.is_empty() {
             connection.host.clone()
@@ -94,11 +95,11 @@ pub fn format_endpoint(connection: &Connection) -> String {
 mod tests {
     use super::*;
 
-    fn conn(name: &str, db_type: &str, opened: Option<&str>) -> Connection {
+    fn conn(name: &str, engine: Engine, opened: Option<&str>) -> Connection {
         Connection {
             id: 0,
             name: name.into(),
-            db_type: db_type.into(),
+            db_type: engine.id().into(),
             host: "db.local".into(),
             port: 5432,
             database_name: Some("app".into()),
@@ -133,10 +134,10 @@ mod tests {
     #[test]
     fn recent_first_then_never_opened_alphabetically() {
         let ranked = rank(vec![
-            conn("zeta", "postgres", None),
-            conn("old", "mysql", Some("2026-01-01 10:00:00")),
-            conn("Alpha", "sqlite", None),
-            conn("new", "postgres", Some("2026-12-01 10:00:00")),
+            conn("zeta", Engine::Postgres, None),
+            conn("old", Engine::Mysql, Some("2026-01-01 10:00:00")),
+            conn("Alpha", Engine::Sqlite, None),
+            conn("new", Engine::Postgres, Some("2026-12-01 10:00:00")),
         ]);
         let order: Vec<_> = ranked.iter().map(|r| r.connection.name.as_str()).collect();
         assert_eq!(order, ["new", "old", "Alpha", "zeta"]);
@@ -145,13 +146,16 @@ mod tests {
     #[test]
     fn the_hero_is_the_latest_opened_connection_only() {
         let ranked = rank(vec![
-            conn("a", "postgres", None),
-            conn("b", "mysql", Some("2026-12-01 10:00:00")),
+            conn("a", Engine::Postgres, None),
+            conn("b", Engine::Mysql, Some("2026-12-01 10:00:00")),
         ]);
         assert_eq!(hero(&ranked).unwrap().connection.name, "b");
         assert_eq!(names(&others(&ranked, "")), ["a"]);
 
-        let never = rank(vec![conn("a", "postgres", None), conn("b", "mysql", None)]);
+        let never = rank(vec![
+            conn("a", Engine::Postgres, None),
+            conn("b", Engine::Mysql, None),
+        ]);
         assert!(hero(&never).is_none());
         assert_eq!(
             names(&others(&never, "")),
@@ -164,23 +168,23 @@ mod tests {
     fn has_others_ignores_the_hero() {
         assert!(!has_others(&rank(vec![conn(
             "a",
-            "postgres",
+            Engine::Postgres,
             Some("2026-12-01 10:00:00")
         )])));
-        assert!(has_others(&rank(vec![conn("a", "postgres", None)])));
+        assert!(has_others(&rank(vec![conn("a", Engine::Postgres, None)])));
         assert!(has_others(&rank(vec![
-            conn("a", "postgres", Some("2026-12-01 10:00:00")),
-            conn("b", "mysql", None)
+            conn("a", Engine::Postgres, Some("2026-12-01 10:00:00")),
+            conn("b", Engine::Mysql, None)
         ])));
         assert!(!has_others(&[]));
     }
 
     #[test]
     fn the_filter_matches_name_host_database_and_engine_case_insensitively() {
-        let mut staging = conn("Staging", "mysql", None);
+        let mut staging = conn("Staging", Engine::Mysql, None);
         staging.host = "stage.example.com".into();
         staging.database_name = Some("Orders".into());
-        let ranked = rank(vec![staging, conn("Prod", "postgres", None)]);
+        let ranked = rank(vec![staging, conn("Prod", Engine::Postgres, None)]);
         assert_eq!(names(&others(&ranked, "  STAG ")), ["Staging"]);
         assert_eq!(names(&others(&ranked, "example")), ["Staging"]);
         assert_eq!(names(&others(&ranked, "orders")), ["Staging"]);
@@ -191,13 +195,13 @@ mod tests {
     #[test]
     fn endpoints() {
         assert_eq!(
-            format_endpoint(&conn("a", "postgres", None)),
+            format_endpoint(&conn("a", Engine::Postgres, None)),
             "db.local:5432/app"
         );
-        let mut no_db = conn("a", "postgres", None);
+        let mut no_db = conn("a", Engine::Postgres, None);
         no_db.database_name = None;
         assert_eq!(format_endpoint(&no_db), "db.local:5432");
-        let mut file = conn("a", "sqlite", None);
+        let mut file = conn("a", Engine::Sqlite, None);
         file.host = "/home/me/data/app.db".into();
         assert_eq!(format_endpoint(&file), "app.db");
         file.host = r"C:\data\app.db".into();

@@ -2,6 +2,7 @@
 //! sorted, so the sidebar and the `get_tables` / `get_databases` commands always agree.
 
 use crate::db::PoolWrapper;
+use crate::features::engines::Engine;
 use crate::utils::escape_identifier;
 use crate::{CoreError, CoreResult};
 use sqlx::Row;
@@ -23,7 +24,7 @@ pub async fn list_tables(pool: &PoolWrapper, database: Option<&str>) -> CoreResu
             let sql = match database.filter(|db| !db.is_empty()) {
                 Some(db) => format!(
                     "SHOW FULL TABLES FROM {} WHERE Table_type = 'BASE TABLE'",
-                    escape_identifier(db, "mysql")
+                    escape_identifier(db, Engine::Mysql)
                 ),
                 None => "SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'".to_string(),
             };

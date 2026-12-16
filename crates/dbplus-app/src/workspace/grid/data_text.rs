@@ -1,5 +1,6 @@
 //! CSV / JSON text of selected rows, and SQL `INSERT`s for table exports (GPUI only).
 
+use dbplus_core::features::engines::Engine;
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,7 +85,7 @@ pub fn is_numeric_type(type_name: &str) -> bool {
 /// string literals (MySQL also escapes backslashes, which it treats as escapes by default).
 pub fn sql_inserts(
     table: &str,
-    db_type: &str,
+    engine: Engine,
     columns: &[String],
     numeric: &[bool],
     rows: &[Vec<String>],
@@ -92,10 +93,10 @@ pub fn sql_inserts(
     use dbplus_core::utils::escape_identifier;
     let head = format!(
         "INSERT INTO {} ({}) VALUES ",
-        escape_identifier(table, db_type),
+        escape_identifier(table, engine),
         columns
             .iter()
-            .map(|c| escape_identifier(c, db_type))
+            .map(|c| escape_identifier(c, engine))
             .collect::<Vec<_>>()
             .join(", ")
     );
@@ -113,7 +114,7 @@ pub fn sql_inserts(
                     value.trim().to_string()
                 } else {
                     let mut escaped = value.replace('\'', "\'\'");
-                    if db_type == "mysql" {
+                    if engine == Engine::Mysql {
                         escaped = escaped.replace('\\', "\\\\");
                     }
                     format!("'{escaped}'")
@@ -138,18 +139,18 @@ mod tests {
         ];
         let numeric = [true, false, true];
         assert_eq!(
-            sql_inserts("t", "postgres", &columns, &numeric, &rows),
+            sql_inserts("t", Engine::Postgres, &columns, &numeric, &rows),
             "INSERT INTO \"t\" (\"id\", \"note\", \"price\") VALUES (1, 'it''s', NULL);\n\
              INSERT INTO \"t\" (\"id\", \"note\", \"price\") VALUES (2, 'a\\b', 9.5);\n"
         );
-        let mysql = sql_inserts("t", "mysql", &columns, &numeric, &rows[1..]);
+        let mysql = sql_inserts("t", Engine::Mysql, &columns, &numeric, &rows[1..]);
         assert_eq!(
             mysql,
             "INSERT INTO `t` (`id`, `note`, `price`) VALUES (2, 'a\\\\b', 9.5);\n"
         );
         // A numeric column holding something that is not a number is still quoted.
         let odd = vec![vec!["x".to_string(), "y".to_string(), "1e999".to_string()]];
-        assert!(sql_inserts("t", "sqlite", &columns, &numeric, &odd)
+        assert!(sql_inserts("t", Engine::Sqlite, &columns, &numeric, &odd)
             .ends_with("('x', 'y', '1e999');\n"));
         assert!(is_numeric_type("BIGINT UNSIGNED") && is_numeric_type("numeric(10,2)"));
         assert!(!is_numeric_type("varchar(20)") && !is_numeric_type("interval"));

@@ -1,5 +1,6 @@
 //! `PoolWrapper`: one connection handle per database engine, plus the shared execute helpers.
 
+use crate::features::engines::Engine;
 use crate::models::TlsMaterial;
 use crate::{CoreError, CoreResult, ErrorKind};
 use sqlx::{
@@ -30,7 +31,7 @@ pub enum PoolWrapper {
 /// Opens and closes one connection before the pool is built. A pool retries failed connects
 /// until its acquire timeout and then reports only "pool timed out"; a direct connection fails
 /// at once with the real cause (connection refused, wrong password, unknown database).
-async fn probe<O>(options: &O, timeout: Duration, engine: &str) -> CoreResult<()>
+async fn probe<O>(options: &O, timeout: Duration, label: &str) -> CoreResult<()>
 where
     O: sqlx::ConnectOptions,
     O::Connection: Sized,
@@ -38,12 +39,12 @@ where
     let connection = tokio::time::timeout(timeout, options.connect())
         .await
         .map_err(|_| {
-            format!(
-                "{engine} connection timed out after {} seconds",
+            CoreError::timeout(format!(
+                "{label} connection timed out after {} seconds",
                 timeout.as_secs()
-            )
+            ))
         })?
-        .map_err(|error| CoreError::from(error).context(format!("{engine} connection failed")))?;
+        .map_err(|error| CoreError::from(error).context(format!("{label} connection failed")))?;
     let _ = sqlx::Connection::close(connection).await;
     Ok(())
 }
@@ -68,6 +69,16 @@ pub fn worth_retrying(error: &CoreError) -> bool {
 }
 
 impl PoolWrapper {
+    pub fn engine(&self) -> Engine {
+        match self {
+            PoolWrapper::Mysql(_) => Engine::Mysql,
+            PoolWrapper::Postgres(_) => Engine::Postgres,
+            PoolWrapper::Sqlite(_) => Engine::Sqlite,
+            PoolWrapper::Mssql(_) => Engine::Mssql,
+            PoolWrapper::Oracle(_) => Engine::Oracle,
+        }
+    }
+
     pub fn engine_name(&self) -> &'static str {
         match self {
             PoolWrapper::Mysql(_) => "mysql",
@@ -146,7 +157,7 @@ impl PoolWrapper {
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
         connection_string: Option<&str>,
-        db_type: &str,
+        engine: Engine,
         host: &str,
         port: i32,
         database_name: Option<&str>,
@@ -161,7 +172,7 @@ impl PoolWrapper {
     ) -> CoreResult<Self> {
         let connect_timeout = Duration::from_secs(connect_timeout_seconds);
         let idle_timeout = Duration::from_secs(idle_timeout_seconds);
-        if db_type == "mssql" {
+        if engine == Engine::Mssql {
             let username = username
                 .ok_or_else(|| CoreError::invalid("SQL Server requires a database username"))?;
             let password = password
@@ -209,7 +220,7 @@ impl PoolWrapper {
                 )
             })?;
             Ok(PoolWrapper::Mssql(Arc::new(Mutex::new(client))))
-        } else if db_type == "oracle" {
+        } else if engine == Engine::Oracle {
             let username = username
                 .ok_or_else(|| CoreError::invalid("Oracle requires a database username"))?;
             let password = password

@@ -34,6 +34,12 @@ impl Engine {
         Engine::ALL.into_iter().find(|engine| engine.id() == id)
     }
 
+    /// [`Engine::from_id`] for input from outside the core (profiles, imports, the UI).
+    pub fn parse(id: &str) -> crate::CoreResult<Engine> {
+        Engine::from_id(id)
+            .ok_or_else(|| crate::CoreError::not_supported("Unsupported database type"))
+    }
+
     pub fn definition(self) -> &'static EngineDefinition {
         match self {
             Engine::Mysql => &MYSQL,
@@ -46,6 +52,13 @@ impl Engine {
 
     pub fn supports(self, capability: Capability) -> bool {
         self.definition().capabilities.has(capability)
+    }
+}
+
+/// The stored id (`mysql`, `postgres`, …), as in messages and profiles.
+impl std::fmt::Display for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id())
     }
 }
 

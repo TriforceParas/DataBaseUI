@@ -1,4 +1,5 @@
 use crate::db::{AppState, NewSession};
+use crate::features::engines::Engine;
 use crate::ops::connection::{
     connect_pool, connection_by_id, credentials_for_connection, validate_connection_config_fields,
 };
@@ -116,7 +117,7 @@ pub async fn create_session(
         query_timeout_seconds: connection.query_timeout_seconds as u64,
         query_row_limit: connection.query_row_limit as usize,
         query_result_limit_bytes: connection.query_result_limit_bytes as usize,
-        transaction_pooler: connection.db_type == "postgres"
+        transaction_pooler: connection.engine() == Engine::Postgres
             && crate::services::cloud_postgres::is_transaction_pooler(
                 &connection.host,
                 connection.port,

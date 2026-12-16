@@ -233,7 +233,7 @@ impl WorkspaceWindow {
         let database = crate::workspace::sidebar::model::current_database(&connection);
         let creator = cx.new(|cx| {
             crate::workspace::table_creator::TableCreator::new(
-                &connection.db_type,
+                connection.engine(),
                 connection.id,
                 database,
                 window,
@@ -281,7 +281,7 @@ impl WorkspaceWindow {
     pub fn edit_schema(&mut self, table: &str, window: &mut Window, cx: &mut Context<Self>) {
         let (id, db, engine) = {
             let c = self.session.read(cx).connection();
-            (c.id, c.database_name.clone(), c.db_type.clone())
+            (c.id, c.database_name.clone(), c.engine())
         };
         let name = table.to_string();
         let backend = cx.global::<crate::services::Services>().backend.clone();
@@ -300,7 +300,7 @@ impl WorkspaceWindow {
                     let tab = this.tabs.add_table_editor(&name, db.clone());
                     let creator = cx.new(|cx| {
                         crate::workspace::table_creator::TableCreator::new_edit(
-                            &engine, id, database, &name, &schema, window, cx,
+                            engine, id, database, &name, &schema, window, cx,
                         )
                     });
                     this.watch_creator(&tab, &creator, window, cx);

@@ -3,6 +3,7 @@
 //! Edits are queued, shown in the grid, previewed and applied in one batch. Rows are addressed by
 //! their index on the loaded page; inserted rows sit after the loaded rows (`index >= loaded`).
 
+use dbplus_core::features::engines::Engine;
 use std::collections::HashMap;
 
 use dbplus_core::models::ColumnSchema;
@@ -376,12 +377,12 @@ fn mysql_where(identifier: &RowIdentifier) -> String {
         .map(|(column, value)| match value {
             Some(v) => format!(
                 "{} = {}",
-                dbplus_core::utils::escape_identifier(column, "mysql"),
+                dbplus_core::utils::escape_identifier(column, Engine::Mysql),
                 mysql_literal(Some(v))
             ),
             None => format!(
                 "{} IS NULL",
-                dbplus_core::utils::escape_identifier(column, "mysql")
+                dbplus_core::utils::escape_identifier(column, Engine::Mysql)
             ),
         })
         .collect::<Vec<_>>()
@@ -392,7 +393,7 @@ impl Change {
     /// The change as one literal MySQL statement, for the foreign-key-checks-disabled retry.
     /// `None` when the row cannot be identified safely.
     pub fn mysql_statement(&self, table: &str, columns: &[String]) -> Option<String> {
-        let table = dbplus_core::utils::escape_identifier(table, "mysql");
+        let table = dbplus_core::utils::escape_identifier(table, Engine::Mysql);
         match self {
             Change::Update {
                 column,
@@ -405,7 +406,7 @@ impl Change {
                 }
                 Some(format!(
                     "UPDATE {table} SET {} = {} WHERE {}",
-                    dbplus_core::utils::escape_identifier(column.trim(), "mysql"),
+                    dbplus_core::utils::escape_identifier(column.trim(), Engine::Mysql),
                     mysql_literal(new.as_deref()),
                     mysql_where(identifier)
                 ))
@@ -432,7 +433,10 @@ impl Change {
                     "INSERT INTO {table} ({}) VALUES ({})",
                     filled
                         .iter()
-                        .map(|(c, _)| dbplus_core::utils::escape_identifier(c.trim(), "mysql"))
+                        .map(|(c, _)| dbplus_core::utils::escape_identifier(
+                            c.trim(),
+                            Engine::Mysql
+                        ))
                         .collect::<Vec<_>>()
                         .join(", "),
                     filled

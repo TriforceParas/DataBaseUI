@@ -1,5 +1,6 @@
 //! Default-value choices in the table designer.
 
+use crate::features::engines::Engine;
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -54,27 +55,27 @@ pub fn normalize_column_type(column_type: &str) -> String {
         .into_owned()
 }
 
-pub fn is_generated_column_type(engine: &str, column_type: &str) -> bool {
-    engine == "postgres"
+pub fn is_generated_column_type(engine: Engine, column_type: &str) -> bool {
+    engine == Engine::Postgres
         && matches!(
             normalize_column_type(column_type).as_str(),
             "SERIAL" | "BIGSERIAL" | "SMALLSERIAL"
         )
 }
 
-pub fn supports_auto_increment_default(engine: &str, column_type: &str) -> bool {
+pub fn supports_auto_increment_default(engine: Engine, column_type: &str) -> bool {
     let kind = normalize_column_type(column_type);
     if !INTEGER_TYPES.contains(&kind.as_str()) {
         return false;
     }
-    if engine == "sqlite" {
+    if engine == Engine::Sqlite {
         return kind == "INTEGER";
     }
-    engine == "mysql" || engine == "postgres"
+    engine == Engine::Mysql || engine == Engine::Postgres
 }
 
 pub fn default_value_options(
-    engine: &str,
+    engine: Engine,
     column_type: &str,
     is_nullable: bool,
     is_primary_key: bool,
@@ -92,14 +93,14 @@ pub fn default_value_options(
         options.push(opt(
             "AUTO_INCREMENT",
             match engine {
-                "postgres" => "Generated identity (SERIAL)",
-                "sqlite" => "AUTOINCREMENT",
+                Engine::Postgres => "Generated identity (SERIAL)",
+                Engine::Sqlite => "AUTOINCREMENT",
                 _ => "AUTO_INCREMENT",
             },
         ));
     }
     if BOOLEAN_TYPES.contains(&kind) {
-        if engine == "mssql" {
+        if engine == Engine::Mssql {
             options.extend([opt("0", "0 (False)"), opt("1", "1 (True)")]);
         } else {
             options.extend([opt("TRUE", "TRUE"), opt("FALSE", "FALSE")]);
@@ -116,7 +117,7 @@ pub fn default_value_options(
     if DATE_TIME_TYPES.contains(&kind) {
         options.push(opt("CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP"));
     }
-    if matches!(kind, "UUID" | "UNIQUEIDENTIFIER") && engine == "postgres" {
+    if matches!(kind, "UUID" | "UNIQUEIDENTIFIER") && engine == Engine::Postgres {
         options.push(opt("gen_random_uuid()", "gen_random_uuid()"));
     }
     if matches!(kind, "JSON" | "JSONB") {
@@ -132,8 +133,9 @@ pub fn default_value_options(
 #[cfg(test)]
 mod tests {
     use super::{default_value_options, normalize_column_type, supports_auto_increment_default};
+    use crate::features::engines::Engine;
 
-    fn values(engine: &str, kind: &str, nullable: bool, pk: bool) -> Vec<&'static str> {
+    fn values(engine: Engine, kind: &str, nullable: bool, pk: bool) -> Vec<&'static str> {
         default_value_options(engine, kind, nullable, pk)
             .into_iter()
             .map(|o| o.value)
@@ -152,25 +154,25 @@ mod tests {
 
     #[test]
     fn postgres_serial_is_a_single_generated_option() {
-        let options = default_value_options("postgres", "serial", false, true);
+        let options = default_value_options(Engine::Postgres, "serial", false, true);
         assert_eq!(options.len(), 1);
         assert_eq!(options[0].value, "AUTO_INCREMENT");
     }
 
     #[test]
     fn primary_key_integers_offer_auto_increment_per_engine() {
-        assert!(supports_auto_increment_default("mysql", "INT"));
-        assert!(supports_auto_increment_default("sqlite", "INTEGER"));
-        assert!(!supports_auto_increment_default("sqlite", "BIGINT"));
-        assert!(!supports_auto_increment_default("mssql", "INT"));
-        let sqlite = default_value_options("sqlite", "INTEGER", false, true);
+        assert!(supports_auto_increment_default(Engine::Mysql, "INT"));
+        assert!(supports_auto_increment_default(Engine::Sqlite, "INTEGER"));
+        assert!(!supports_auto_increment_default(Engine::Sqlite, "BIGINT"));
+        assert!(!supports_auto_increment_default(Engine::Mssql, "INT"));
+        let sqlite = default_value_options(Engine::Sqlite, "INTEGER", false, true);
         assert_eq!(sqlite[1].label, "AUTOINCREMENT");
         assert_eq!(
-            default_value_options("mysql", "INT", false, true)[1].label,
+            default_value_options(Engine::Mysql, "INT", false, true)[1].label,
             "AUTO_INCREMENT"
         );
         assert_eq!(
-            default_value_options("postgres", "INTEGER", false, true)[1].label,
+            default_value_options(Engine::Postgres, "INTEGER", false, true)[1].label,
             "Generated identity (SERIAL)"
         );
     }
@@ -178,40 +180,43 @@ mod tests {
     #[test]
     fn option_lists_by_type() {
         assert_eq!(
-            values("mysql", "VARCHAR(20)", true, false),
+            values(Engine::Mysql, "VARCHAR(20)", true, false),
             ["", "NULL", "_CUSTOM_"]
         );
         assert_eq!(
-            values("postgres", "boolean", false, false),
+            values(Engine::Postgres, "boolean", false, false),
             ["", "TRUE", "FALSE", "_CUSTOM_"]
         );
         assert_eq!(
-            values("mssql", "BIT", false, false),
+            values(Engine::Mssql, "BIT", false, false),
             ["", "0", "1", "_CUSTOM_"]
         );
         assert_eq!(
-            values("mysql", "DECIMAL(5,2)", false, false),
+            values(Engine::Mysql, "DECIMAL(5,2)", false, false),
             ["", "0", "1", "_CUSTOM_"]
         );
         assert_eq!(
-            values("mysql", "DATE", false, false),
+            values(Engine::Mysql, "DATE", false, false),
             ["", "CURRENT_DATE", "_CUSTOM_"]
         );
         assert_eq!(
-            values("mysql", "TIME", false, false),
+            values(Engine::Mysql, "TIME", false, false),
             ["", "CURRENT_TIME", "_CUSTOM_"]
         );
         assert_eq!(
-            values("postgres", "timestamptz", false, false),
+            values(Engine::Postgres, "timestamptz", false, false),
             ["", "CURRENT_TIMESTAMP", "_CUSTOM_"]
         );
         assert_eq!(
-            values("postgres", "uuid", false, false),
+            values(Engine::Postgres, "uuid", false, false),
             ["", "gen_random_uuid()", "_CUSTOM_"]
         );
-        assert_eq!(values("mysql", "uuid", false, false), ["", "_CUSTOM_"]);
         assert_eq!(
-            values("postgres", "jsonb", true, false),
+            values(Engine::Mysql, "uuid", false, false),
+            ["", "_CUSTOM_"]
+        );
+        assert_eq!(
+            values(Engine::Postgres, "jsonb", true, false),
             ["", "NULL", "{}", "[]", "_CUSTOM_"]
         );
     }

@@ -1,4 +1,5 @@
 use crate::db::{AppState, NewSession, PoolWrapper};
+use crate::features::engines::Engine;
 use crate::models::{Connection, Credential};
 use crate::ops::credential::{build_connection_string, get_password_from_keyring};
 use crate::ops::ssh::tunnel_for_connection;
@@ -95,24 +96,23 @@ pub fn validate_network_host(host: &str, field: &str) -> CoreResult<()> {
     Ok(())
 }
 
-pub fn validate_ssl_mode(db_type: &str, ssl_mode: Option<&str>) -> CoreResult<()> {
+pub fn validate_ssl_mode(engine: Engine, ssl_mode: Option<&str>) -> CoreResult<()> {
     let mode = ssl_mode.unwrap_or_default();
     if mode.is_empty() {
         return Ok(());
     }
-    let allowed = match db_type {
-        "postgres" => matches!(
+    let allowed = match engine {
+        Engine::Postgres => matches!(
             mode,
             "disable" | "allow" | "prefer" | "require" | "verify-ca" | "verify-full"
         ),
-        "mysql" => matches!(
+        Engine::Mysql => matches!(
             mode,
             "disabled" | "preferred" | "required" | "verify_ca" | "verify_identity"
         ),
-        "mssql" => matches!(mode, "required" | "trust-server-certificate"),
-        "oracle" => matches!(mode, "required" | "disabled"),
-        "sqlite" => false,
-        _ => false,
+        Engine::Mssql => matches!(mode, "required" | "trust-server-certificate"),
+        Engine::Oracle => matches!(mode, "required" | "disabled"),
+        Engine::Sqlite => false,
     };
     if allowed {
         Ok(())
@@ -135,12 +135,12 @@ pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<
     ) {
         return Err(CoreError::not_supported("Unsupported database type"));
     }
-    if !(1..=65535).contains(&connection.port) && connection.db_type != "sqlite" {
+    if !(1..=65535).contains(&connection.port) && connection.engine() != Engine::Sqlite {
         return Err(CoreError::invalid(
             "Database port must be between 1 and 65535",
         ));
     }
-    if connection.db_type == "postgres"
+    if connection.engine() == Engine::Postgres
         && connection.read_only
         && cloud_postgres::is_transaction_pooler(&connection.host, connection.port)
     {
@@ -148,7 +148,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<
             cloud_postgres::TRANSACTION_POOLER_READ_ONLY_ERROR.to_string(),
         ));
     }
-    if connection.db_type == "sqlite" {
+    if connection.engine() == Engine::Sqlite {
         if connection.host.trim().is_empty()
             || connection.host.len() > 4096
             || connection.host.chars().any(char::is_control)
@@ -165,7 +165,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<
     {
         return Err(CoreError::invalid("Invalid database name"));
     }
-    if connection.db_type == "oracle"
+    if connection.engine() == Engine::Oracle
         && connection
             .database_name
             .as_deref()
@@ -173,7 +173,10 @@ pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<
     {
         return Err(CoreError::invalid("Oracle service name is required"));
     }
-    validate_ssl_mode(&connection.db_type, connection.ssl_mode.as_deref())?;
+    validate_ssl_mode(
+        Engine::parse(&connection.db_type)?,
+        connection.ssl_mode.as_deref(),
+    )?;
 
     if let Some(id) = &connection.credential_id {
         Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid credential ID"))?;
@@ -181,7 +184,10 @@ pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<
     if let Some(id) = &connection.tls_certificate_id {
         Uuid::parse_str(id)
             .map_err(|_| CoreError::invalid("Invalid TLS certificate profile ID"))?;
-        if matches!(connection.db_type.as_str(), "sqlite" | "mssql" | "oracle") {
+        if matches!(
+            connection.engine(),
+            Engine::Sqlite | Engine::Mssql | Engine::Oracle
+        ) {
             return Err(CoreError::other(format!(
                 "{} connections do not use DB+ PEM certificate profiles",
                 connection.db_type
@@ -388,13 +394,14 @@ pub async fn connect_pool(
     username: Option<&Zeroizing<String>>,
     password: Option<&Zeroizing<String>>,
 ) -> CoreResult<(PoolWrapper, Option<Arc<Mutex<Child>>>)> {
+    let engine = Engine::parse(&connection.db_type)?;
     let tls = get_tls_material(state, connection.tls_certificate_id.as_deref()).await?;
     let (database_host, database_port, tunnel) = tunnel_for_connection(connection).await?;
-    let url = if matches!(connection.db_type.as_str(), "mssql" | "oracle") {
+    let url = if matches!(engine, Engine::Mssql | Engine::Oracle) {
         None
     } else {
         Some(Zeroizing::new(build_connection_string(
-            &connection.db_type,
+            engine,
             &database_host,
             database_port,
             selected_database,
@@ -408,7 +415,7 @@ pub async fn connect_pool(
     for attempt in 0..3 {
         match PoolWrapper::new(
             url.as_ref().map(|value| value.as_str()),
-            &connection.db_type,
+            engine,
             &database_host,
             database_port,
             selected_database,
@@ -421,7 +428,7 @@ pub async fn connect_pool(
             connection.read_only,
             // Detect from the profile's real endpoint; through an SSH tunnel the pool sees
             // 127.0.0.1.
-            connection.db_type == "postgres"
+            engine == Engine::Postgres
                 && cloud_postgres::is_transaction_pooler(&connection.host, connection.port),
         )
         .await
@@ -626,7 +633,7 @@ pub async fn diagnose_connection_config(
         "Connection settings are valid",
         started,
     ));
-    let supabase = (connection.db_type == "postgres")
+    let supabase = (connection.engine() == Engine::Postgres)
         .then(|| cloud_postgres::supabase_endpoint(&connection.host, connection.port))
         .flatten();
     if let Some(endpoint) = supabase {
@@ -647,7 +654,7 @@ pub async fn diagnose_connection_config(
         return Ok(stages);
     }
 
-    if connection.db_type != "sqlite" {
+    if connection.engine() != Engine::Sqlite {
         let target_host = if connection.ssh_enabled {
             connection.ssh_host.as_deref().unwrap_or_default()
         } else {
@@ -739,19 +746,19 @@ pub async fn diagnose_connection_config(
         }
         Some("verify-ca" | "verify_ca") => "TLS encryption and CA verification are required",
         Some("require" | "required") => "TLS encryption is required",
-        _ if connection.db_type == "sqlite" => "TLS is not applicable to local SQLite files",
+        _ if connection.engine() == Engine::Sqlite => "TLS is not applicable to local SQLite files",
         _ => "TLS is optional; use a verification mode for untrusted networks",
     };
     stages.push(DiagnosticStage {
         stage: "TLS negotiation".into(),
-        status: if connection.db_type == "sqlite" {
+        status: if connection.engine() == Engine::Sqlite {
             "passed"
         } else {
             "pending"
         }
         .into(),
         message: tls_message.into(),
-        recovery: if connection.db_type != "sqlite"
+        recovery: if connection.engine() != Engine::Sqlite
             && !matches!(
                 connection.ssl_mode.as_deref(),
                 Some("verify-full" | "verify_identity")
@@ -802,7 +809,7 @@ pub async fn diagnose_connection_config(
                     stage.duration_ms = started.elapsed().as_millis();
                 }
             }
-            if connection.db_type != "sqlite" {
+            if connection.engine() != Engine::Sqlite {
                 if let Some(stage) = stages
                     .iter_mut()
                     .find(|stage| stage.stage == "TLS negotiation")
@@ -968,7 +975,7 @@ pub async fn get_connection_string_internal(
         query_timeout_seconds: connection.query_timeout_seconds as u64,
         query_row_limit: connection.query_row_limit as usize,
         query_result_limit_bytes: connection.query_result_limit_bytes as usize,
-        transaction_pooler: connection.db_type == "postgres"
+        transaction_pooler: connection.engine() == Engine::Postgres
             && crate::services::cloud_postgres::is_transaction_pooler(
                 &connection.host,
                 connection.port,

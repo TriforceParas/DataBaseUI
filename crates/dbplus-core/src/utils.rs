@@ -1,7 +1,8 @@
 /// The statements of `sql` for `engine` ("mysql", "postgres", "sqlite", "mssql", "oracle"):
 /// semicolons inside literals, quoted identifiers, comments and Postgres dollar-quoted bodies do
 /// not split. Comment-only segments are dropped. Same splitter as the editor.
-pub fn split_sql_statements(sql: &str, engine: &str) -> Vec<String> {
+use crate::features::engines::Engine;
+pub fn split_sql_statements(sql: &str, engine: Engine) -> Vec<String> {
     use crate::services::sql_split::{split_statements, SplitOptions};
     split_statements(sql, SplitOptions::for_engine(engine))
         .into_iter()
@@ -15,10 +16,10 @@ pub fn split_sql_statements(sql: &str, engine: &str) -> Vec<String> {
 /// - PostgreSQL, SQLite, and Oracle use double quotes: "table_name"
 ///
 /// Internal quotes are doubled to escape them.
-pub fn escape_identifier(name: &str, db_type: &str) -> String {
-    match db_type {
-        "mysql" => format!("`{}`", name.replace('`', "``")),
-        "mssql" => format!("[{}]", name.replace(']', "]]")),
+pub fn escape_identifier(name: &str, engine: Engine) -> String {
+    match engine {
+        Engine::Mysql => format!("`{}`", name.replace('`', "``")),
+        Engine::Mssql => format!("[{}]", name.replace(']', "]]")),
         _ => format!("\"{}\"", name.replace('"', "\"\"")), // postgres/sqlite
     }
 }
@@ -26,19 +27,20 @@ pub fn escape_identifier(name: &str, db_type: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{escape_identifier, split_sql_statements};
+    use crate::features::engines::Engine;
 
     #[test]
     fn identifiers_escape_embedded_delimiters() {
         assert_eq!(
-            escape_identifier("users` DROP TABLE x", "mysql"),
+            escape_identifier("users` DROP TABLE x", Engine::Mysql),
             "`users`` DROP TABLE x`"
         );
         assert_eq!(
-            escape_identifier("users\" DROP TABLE x", "postgres"),
+            escape_identifier("users\" DROP TABLE x", Engine::Postgres),
             "\"users\"\" DROP TABLE x\""
         );
         assert_eq!(
-            escape_identifier("users] DROP TABLE x", "mssql"),
+            escape_identifier("users] DROP TABLE x", Engine::Mssql),
             "[users]] DROP TABLE x]"
         );
     }
@@ -46,7 +48,7 @@ mod tests {
     #[test]
     fn sql_splitter_ignores_semicolons_inside_literals_and_comments() {
         let sql = "SELECT 'a;b'; -- keep ; here\nSELECT \"c;d\"; /* ; */ SELECT 3";
-        let statements = split_sql_statements(sql, "sqlite");
+        let statements = split_sql_statements(sql, Engine::Sqlite);
 
         assert_eq!(statements.len(), 3);
         assert_eq!(statements[0], "SELECT 'a;b'");

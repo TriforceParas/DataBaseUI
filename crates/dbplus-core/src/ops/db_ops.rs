@@ -1,4 +1,5 @@
 use crate::db::{AppState, PoolWrapper};
+use crate::features::engines::Engine;
 use crate::models::{ColumnSchema, QueryResult};
 use crate::ops::filter::FilterGroup;
 #[cfg(test)]
@@ -272,7 +273,7 @@ pub async fn execute_query(
     };
     let pool = crate::db::get_connection(state, &connection_string).await?;
 
-    let engine = pool.engine_name();
+    let engine = pool.engine();
     if policy.read_only && !is_read_only_query(&query, engine) {
         return Err(CoreError::blocked(
             "This connection is read-only; only explicitly read-only SQL statements are allowed"
@@ -290,7 +291,7 @@ pub async fn execute_query(
 
     match pool {
         PoolWrapper::Mysql(p) => {
-            let stmts = split_sql_statements(&query, "mysql");
+            let stmts = split_sql_statements(&query, Engine::Mysql);
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err(CoreError::invalid(
                     "A query batch cannot exceed 100 statements",
@@ -350,7 +351,7 @@ pub async fn execute_query(
             }
         }
         PoolWrapper::Postgres(p) => {
-            let stmts = split_sql_statements(&query, "postgres");
+            let stmts = split_sql_statements(&query, Engine::Postgres);
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err(CoreError::invalid(
                     "A query batch cannot exceed 100 statements",
@@ -431,7 +432,7 @@ pub async fn execute_query(
             }
         }
         PoolWrapper::Sqlite(p) => {
-            let stmts = split_sql_statements(&query, "sqlite");
+            let stmts = split_sql_statements(&query, Engine::Sqlite);
             if stmts.len() > MAX_QUERY_STATEMENTS {
                 return Err(CoreError::invalid(
                     "A query batch cannot exceed 100 statements",
@@ -469,7 +470,7 @@ pub async fn execute_query(
             Ok(results)
         }
         PoolWrapper::Mssql(client) => {
-            let statements = split_sql_statements(&query, "mssql");
+            let statements = split_sql_statements(&query, Engine::Mssql);
             if statements.len() > MAX_QUERY_STATEMENTS {
                 return Err(CoreError::invalid(
                     "A query batch cannot exceed 100 statements",
@@ -524,7 +525,7 @@ pub async fn execute_query(
             Ok(results)
         }
         PoolWrapper::Oracle(connection) => {
-            let statements = split_sql_statements(&query, "oracle");
+            let statements = split_sql_statements(&query, Engine::Oracle);
             if statements.len() > MAX_QUERY_STATEMENTS {
                 return Err(CoreError::invalid(
                     "A query batch cannot exceed 100 statements",
@@ -532,7 +533,7 @@ pub async fn execute_query(
             }
             let read_only_statements: Vec<bool> = statements
                 .iter()
-                .map(|statement| is_read_only_query(statement, "oracle"))
+                .map(|statement| is_read_only_query(statement, Engine::Oracle))
                 .collect();
             let connection = connection.clone();
             let task = tokio::task::spawn_blocking(move || {
@@ -591,7 +592,7 @@ pub async fn get_columns(
         PoolWrapper::Mysql(p) => {
             let query = format!(
                 "SHOW COLUMNS FROM {}",
-                escape_identifier(&table_name, "mysql")
+                escape_identifier(&table_name, Engine::Mysql)
             );
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
@@ -656,7 +657,7 @@ pub async fn get_columns(
         PoolWrapper::Sqlite(p) => {
             let query = format!(
                 "PRAGMA table_info({})",
-                escape_identifier(&table_name, "sqlite")
+                escape_identifier(&table_name, Engine::Sqlite)
             );
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
@@ -846,7 +847,7 @@ pub async fn get_table_schema(
         PoolWrapper::Sqlite(p) => {
             let query = format!(
                 "PRAGMA table_info({})",
-                escape_identifier(&table_name, "sqlite")
+                escape_identifier(&table_name, Engine::Sqlite)
             );
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
@@ -858,7 +859,7 @@ pub async fn get_table_schema(
             // SQLite FK
             let fk_query = format!(
                 "PRAGMA foreign_key_list({})",
-                escape_identifier(&table_name, "sqlite")
+                escape_identifier(&table_name, Engine::Sqlite)
             );
             if let Ok(fk_rows) = sqlx::query(crate::db::dynamic_sql(&fk_query))
                 .fetch_all(&p)
@@ -945,7 +946,7 @@ pub async fn truncate_table(
     table_name: String,
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let sql = ddl_sql::truncate_table(pool.engine_name(), &table_name)
+    let sql = ddl_sql::truncate_table(pool.engine(), &table_name)
         .ok_or("Table truncation is not available for this database engine yet")?;
     pool.execute(&sql, &[])
         .await
@@ -959,7 +960,7 @@ pub async fn drop_table(
     table_name: String,
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let sql = ddl_sql::drop_table(pool.engine_name(), &table_name)
+    let sql = ddl_sql::drop_table(pool.engine(), &table_name)
         .ok_or("Dropping tables is not available for this database engine yet")?;
     pool.execute(&sql, &[])
         .await
@@ -976,7 +977,7 @@ pub async fn duplicate_table(
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let statements =
-        ddl_sql::duplicate_table(pool.engine_name(), &source_table, &new_table, include_data)
+        ddl_sql::duplicate_table(pool.engine(), &source_table, &new_table, include_data)
             .ok_or("Duplicating tables is not available for this database engine yet")?;
     pool.execute_all(&statements)
         .await
@@ -994,7 +995,7 @@ pub async fn create_database(
     database_name: String,
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let sql = ddl_sql::create_database(pool.engine_name(), &database_name)
+    let sql = ddl_sql::create_database(pool.engine(), &database_name)
         .ok_or("Creating databases is not available for this database engine")?;
     pool.execute(&sql, &[])
         .await
@@ -1011,7 +1012,7 @@ pub async fn duplicate_database(
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     match pool.engine_name() {
         "mysql" => {
-            let create = ddl_sql::create_database("mysql", &target_database)
+            let create = ddl_sql::create_database(Engine::Mysql, &target_database)
                 .ok_or("Creating databases is not available for this database engine")?;
             pool.execute(&create, &[])
                 .await
@@ -1033,8 +1034,8 @@ pub async fn duplicate_database(
             // The source must have no other active connections for TEMPLATE to succeed.
             let sql = format!(
                 "CREATE DATABASE {} WITH TEMPLATE {}",
-                escape_identifier(&target_database, "postgres"),
-                escape_identifier(&source_database, "postgres")
+                escape_identifier(&target_database, Engine::Postgres),
+                escape_identifier(&source_database, Engine::Postgres)
             );
             pool.execute(&sql, &[]).await.map(|_| ()).map_err(|e| {
                 if e.message().contains("is being accessed by other users") {
@@ -1065,9 +1066,9 @@ pub async fn create_table(
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
 
-    let db_type = pool.engine_name();
+    let engine = pool.engine();
 
-    let sql = generate_create_table_sql(&table_name, &columns, &foreign_keys, db_type)?;
+    let sql = generate_create_table_sql(&table_name, &columns, &foreign_keys, engine)?;
 
     match pool {
         PoolWrapper::Mysql(p) => {
@@ -1105,7 +1106,7 @@ pub async fn delete_database(
     database_name: String,
 ) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
-    let sql = ddl_sql::drop_database(pool.engine_name(), &database_name)
+    let sql = ddl_sql::drop_database(pool.engine(), &database_name)
         .ok_or("Deleting databases is not available for this database engine")?;
     pool.execute(&sql, &[])
         .await
@@ -1131,9 +1132,9 @@ pub async fn get_table_data(
 
     match pool {
         PoolWrapper::Mysql(p) => {
-            let escaped_table = escape_identifier(&table_name, "mysql");
-            let (where_clause, values) = build_where_clause(&filters, "mysql")?;
-            let order_by = build_order_by(&sort, "mysql")?;
+            let escaped_table = escape_identifier(&table_name, Engine::Mysql);
+            let (where_clause, values) = build_where_clause(&filters, Engine::Mysql)?;
+            let order_by = build_order_by(&sort, Engine::Mysql)?;
 
             let data_query = format!(
                 "SELECT * FROM {} {} {} LIMIT {} OFFSET {}",
@@ -1183,9 +1184,9 @@ pub async fn get_table_data(
             })
         }
         PoolWrapper::Postgres(p) => {
-            let escaped_table = escape_identifier(&table_name, "postgres");
-            let (where_clause, values) = build_where_clause(&filters, "postgres")?;
-            let order_by = build_order_by(&sort, "postgres")?;
+            let escaped_table = escape_identifier(&table_name, Engine::Postgres);
+            let (where_clause, values) = build_where_clause(&filters, Engine::Postgres)?;
+            let order_by = build_order_by(&sort, Engine::Postgres)?;
 
             let data_query = format!(
                 "SELECT * FROM {} {} {} LIMIT {} OFFSET {}",
@@ -1237,9 +1238,9 @@ pub async fn get_table_data(
             })
         }
         PoolWrapper::Sqlite(p) => {
-            let escaped_table = escape_identifier(&table_name, "sqlite");
-            let (where_clause, values) = build_where_clause(&filters, "sqlite")?;
-            let order_by = build_order_by(&sort, "sqlite")?;
+            let escaped_table = escape_identifier(&table_name, Engine::Sqlite);
+            let (where_clause, values) = build_where_clause(&filters, Engine::Sqlite)?;
+            let order_by = build_order_by(&sort, Engine::Sqlite)?;
 
             let data_query = format!(
                 "SELECT * FROM {} {} {} LIMIT {} OFFSET {}",
@@ -1291,15 +1292,15 @@ pub async fn get_table_data(
             })
         }
         PoolWrapper::Mssql(client) => {
-            let (where_clause, values) = build_where_clause(&filters, "mssql")?;
+            let (where_clause, values) = build_where_clause(&filters, Engine::Mssql)?;
             if !where_clause.is_empty() || !values.is_empty() {
                 return Err(
                     CoreError::not_supported("Grid filters are not available for SQL Server in this release; use the SQL editor for filtered queries"
                         .to_string()),
                 );
             }
-            let escaped_table = escape_identifier(&table_name, "mssql");
-            let order_by = build_order_by(&sort, "mssql")?;
+            let escaped_table = escape_identifier(&table_name, Engine::Mssql);
+            let order_by = build_order_by(&sort, Engine::Mssql)?;
             let order_by = if order_by.is_empty() {
                 "ORDER BY (SELECT NULL)".to_string()
             } else {
@@ -1349,15 +1350,15 @@ pub async fn get_table_data(
             Ok(TableDataResponse { data, total_count })
         }
         PoolWrapper::Oracle(connection) => {
-            let (where_clause, values) = build_where_clause(&filters, "oracle")?;
+            let (where_clause, values) = build_where_clause(&filters, Engine::Oracle)?;
             if !where_clause.is_empty() || !values.is_empty() {
                 return Err(
                     CoreError::not_supported("Grid filters are not available for Oracle in this release; use the SQL editor for filtered queries"
                         .to_string()),
                 );
             }
-            let escaped_table = escape_identifier(&table_name, "oracle");
-            let order_by = build_order_by(&sort, "oracle")?;
+            let escaped_table = escape_identifier(&table_name, Engine::Oracle);
+            let order_by = build_order_by(&sort, Engine::Oracle)?;
             let data_query = format!(
                 "SELECT * FROM {escaped_table} {order_by} OFFSET {offset} ROWS FETCH NEXT {page_size} ROWS ONLY"
             );
@@ -1404,7 +1405,7 @@ pub async fn export_schema(
 
     let pool = crate::db::get_connection(state, &connection_string).await?;
 
-    let db_type = pool.engine_name();
+    let engine = pool.engine();
 
     let tables = get_tables(state, connection_string.clone()).await?;
 
@@ -1429,7 +1430,7 @@ pub async fn export_schema(
     let mut schemas: Vec<(String, Vec<ColumnSchema>)> = Vec::new();
     for table in tables {
         let schema = match get_table_schema(state, connection_string.clone(), table.clone()).await {
-            Ok(cols) if db_type == "mysql" => mysql_full_types(&pool, &table, cols).await,
+            Ok(cols) if engine == Engine::Mysql => mysql_full_types(&pool, &table, cols).await,
             other => other,
         };
         match schema {
@@ -1475,7 +1476,7 @@ pub async fn export_schema(
                 on_update,
             });
         }
-        let sql = match generate_create_table_sql(table, cols, &foreign_keys, db_type) {
+        let sql = match generate_create_table_sql(table, cols, &foreign_keys, engine) {
             Ok(sql) => sql,
             Err(e) => {
                 log.push_str(&format!("Failed to export {}: {}\n", table, e));
@@ -1698,7 +1699,7 @@ pub async fn import_schema(
                         let mut file_error = false;
                         match pool {
                             PoolWrapper::Mysql(ref p) => {
-                                let stmts = split_sql_statements(&sql, "mysql");
+                                let stmts = split_sql_statements(&sql, Engine::Mysql);
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;
@@ -1713,7 +1714,7 @@ pub async fn import_schema(
                                 }
                             }
                             PoolWrapper::Postgres(ref p) => {
-                                let stmts = split_sql_statements(&sql, "postgres");
+                                let stmts = split_sql_statements(&sql, Engine::Postgres);
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;
@@ -1728,7 +1729,7 @@ pub async fn import_schema(
                                 }
                             }
                             PoolWrapper::Sqlite(ref p) => {
-                                let stmts = split_sql_statements(&sql, "sqlite");
+                                let stmts = split_sql_statements(&sql, Engine::Sqlite);
                                 for stmt in stmts {
                                     if stmt.trim().is_empty() {
                                         continue;
@@ -1781,6 +1782,7 @@ mod security_tests {
         normalize_referential_action, safe_export_filename, validate_table_page_request,
         validate_type_name, FilterCondition, FilterGroup, FilterNode, QueryResult, SortState,
     };
+    use crate::features::engines::Engine;
 
     #[test]
     fn filter_payloads_are_kept_out_of_query_structure() {
@@ -1800,7 +1802,7 @@ mod security_tests {
             })],
         };
 
-        let (clause, values) = build_where_clause(&filters, "postgres").unwrap();
+        let (clause, values) = build_where_clause(&filters, Engine::Postgres).unwrap();
 
         assert_eq!(clause, "WHERE (\"name\"\" OR 1=1 --\" = $1)");
         assert!(!clause.contains("DROP TABLE"));
@@ -1824,13 +1826,13 @@ mod security_tests {
                 path: String::new(),
             })],
         };
-        assert!(build_where_clause(&filters, "sqlite").is_err());
+        assert!(build_where_clause(&filters, Engine::Sqlite).is_err());
 
         let sort = Some(SortState {
             column: "id".into(),
             direction: "DESC; DROP TABLE users".into(),
         });
-        assert!(build_order_by(&sort, "sqlite").is_err());
+        assert!(build_order_by(&sort, Engine::Sqlite).is_err());
     }
 
     #[test]

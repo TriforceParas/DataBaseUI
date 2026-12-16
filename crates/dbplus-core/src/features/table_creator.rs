@@ -3,6 +3,7 @@
 use super::defaults::{
     default_value_options, is_generated_column_type, supports_auto_increment_default,
 };
+use crate::features::engines::Engine;
 use crate::models::ColumnSchema;
 use crate::services::schema_sql::ForeignKeyInput;
 use crate::CoreError;
@@ -66,17 +67,17 @@ pub fn takes_length(type_name: &str) -> bool {
     SIZED_TYPES.contains(&type_name)
 }
 
-pub fn initial_id_type(engine: &str) -> &'static str {
+pub fn initial_id_type(engine: Engine) -> &'static str {
     match engine {
-        "mysql" | "mssql" => "INT",
-        "postgres" => "SERIAL",
-        "sqlite" => "INTEGER",
+        Engine::Mysql | Engine::Mssql => "INT",
+        Engine::Postgres => "SERIAL",
+        Engine::Sqlite => "INTEGER",
         _ => "NUMBER",
     }
 }
 
-pub fn new_column_type(engine: &str) -> &'static str {
-    if engine == "oracle" {
+pub fn new_column_type(engine: Engine) -> &'static str {
+    if engine == Engine::Oracle {
         "VARCHAR2"
     } else {
         "TEXT"
@@ -84,9 +85,9 @@ pub fn new_column_type(engine: &str) -> &'static str {
 }
 
 /// The type choices per engine, in the order the select shows them.
-pub fn column_types(engine: &str) -> &'static [&'static str] {
+pub fn column_types(engine: Engine) -> &'static [&'static str] {
     match engine {
-        "mysql" => &[
+        Engine::Mysql => &[
             "INT",
             "BIGINT",
             "SMALLINT",
@@ -107,7 +108,7 @@ pub fn column_types(engine: &str) -> &'static [&'static str] {
             "BLOB",
             "JSON",
         ],
-        "postgres" => &[
+        Engine::Postgres => &[
             "INTEGER",
             "BIGINT",
             "SMALLINT",
@@ -129,8 +130,8 @@ pub fn column_types(engine: &str) -> &'static [&'static str] {
             "JSONB",
             "UUID",
         ],
-        "sqlite" => &["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"],
-        "mssql" => &[
+        Engine::Sqlite => &["INTEGER", "TEXT", "REAL", "BLOB", "NUMERIC"],
+        Engine::Mssql => &[
             "INT",
             "BIGINT",
             "SMALLINT",
@@ -164,7 +165,7 @@ pub fn column_types(engine: &str) -> &'static [&'static str] {
     }
 }
 
-pub fn blank_column(engine: &str) -> ColumnDef {
+pub fn blank_column(engine: Engine) -> ColumnDef {
     ColumnDef {
         name: String::new(),
         type_name: new_column_type(engine).into(),
@@ -178,8 +179,8 @@ pub fn blank_column(engine: &str) -> ColumnDef {
 }
 
 /// A fresh designer: an `id` primary key with a generated default where the engine has one.
-pub fn initial_state(engine: &str) -> CreatorState {
-    let generated = matches!(engine, "mysql" | "postgres" | "sqlite");
+pub fn initial_state(engine: Engine) -> CreatorState {
+    let generated = matches!(engine, Engine::Mysql | Engine::Postgres | Engine::Sqlite);
     CreatorState {
         table_name: String::new(),
         columns: vec![ColumnDef {
@@ -198,7 +199,7 @@ pub fn initial_state(engine: &str) -> CreatorState {
 
 /// Applies one edit, keeping the default value consistent with the type and constraints
 /// (`updateColumn`).
-pub fn edit_column(engine: &str, column: &ColumnDef, edit: ColumnEdit) -> ColumnDef {
+pub fn edit_column(engine: Engine, column: &ColumnDef, edit: ColumnEdit) -> ColumnDef {
     let mut next = column.clone();
     match &edit {
         ColumnEdit::Name(v) => next.name = v.clone(),
@@ -265,7 +266,7 @@ pub fn type_with_length(column: &ColumnDef) -> String {
 }
 
 /// The columns sent to `create_table`.
-pub fn schema_columns(engine: &str, columns: &[ColumnDef]) -> Vec<ColumnSchema> {
+pub fn schema_columns(engine: Engine, columns: &[ColumnDef]) -> Vec<ColumnSchema> {
     columns
         .iter()
         .map(|c| {
@@ -278,7 +279,7 @@ pub fn schema_columns(engine: &str, columns: &[ColumnDef]) -> Vec<ColumnSchema> 
                 type_name: type_with_length(c),
                 is_nullable: c.is_nullable,
                 is_primary_key: c.is_primary_key,
-                is_auto_increment: if engine == "postgres" {
+                is_auto_increment: if engine == Engine::Postgres {
                     serial
                 } else {
                     c.is_auto_increment || c.default_value == "AUTO_INCREMENT"
@@ -322,8 +323,8 @@ pub struct SchemaChange {
 }
 
 /// `name` quoted for `engine`, with embedded quote characters doubled.
-fn ident(engine: &str, name: &str) -> String {
-    if engine == "mysql" {
+fn ident(engine: Engine, name: &str) -> String {
+    if engine == Engine::Mysql {
         format!("`{}`", name.replace('`', "``"))
     } else {
         format!("\"{}\"", name.replace('"', "\"\""))
@@ -359,7 +360,7 @@ fn default_literal(value: &str) -> String {
 }
 
 /// One column definition as the table designer writes it (`buildColumnDef`).
-pub fn column_sql(engine: &str, column: &ColumnDef) -> String {
+pub fn column_sql(engine: Engine, column: &ColumnDef) -> String {
     let mut sql = format!(
         "{} {}",
         ident(engine, &column.name),
@@ -368,9 +369,9 @@ pub fn column_sql(engine: &str, column: &ColumnDef) -> String {
     if column.is_primary_key {
         sql.push_str(" PRIMARY KEY");
         if column.default_value == "AUTO_INCREMENT" {
-            if engine == "mysql" {
+            if engine == Engine::Mysql {
                 sql.push_str(" AUTO_INCREMENT");
-            } else if engine == "sqlite" && column.type_name == "INTEGER" {
+            } else if engine == Engine::Sqlite && column.type_name == "INTEGER" {
                 sql.push_str(" AUTOINCREMENT");
             }
         }
@@ -416,7 +417,7 @@ pub fn column_from_schema(column: &ColumnSchema) -> ColumnDef {
 /// The `ALTER TABLE` statements for an edit: drops of marked original columns first, then adds
 /// of columns that were not there originally.
 pub fn schema_changes(
-    engine: &str,
+    engine: Engine,
     table: &str,
     original: &[ColumnDef],
     current: &[ColumnDef],
@@ -464,71 +465,82 @@ mod tests {
 
     #[test]
     fn a_new_table_starts_with_an_engine_correct_id() {
-        let pg = initial_state("postgres");
+        let pg = initial_state(Engine::Postgres);
         assert_eq!(pg.columns[0].type_name, "SERIAL");
         assert_eq!(pg.columns[0].default_value, "AUTO_INCREMENT");
-        let mssql = initial_state("mssql");
+        let mssql = initial_state(Engine::Mssql);
         assert_eq!(mssql.columns[0].default_value, "");
         assert!(!mssql.columns[0].is_auto_increment);
-        assert_eq!(initial_state("sqlite").columns[0].type_name, "INTEGER");
+        assert_eq!(
+            initial_state(Engine::Sqlite).columns[0].type_name,
+            "INTEGER"
+        );
     }
 
     #[test]
     fn changing_the_type_clears_a_default_that_no_longer_fits() {
-        let mut col = blank_column("mysql");
+        let mut col = blank_column(Engine::Mysql);
         col.type_name = "BOOLEAN".into();
         col.default_value = "TRUE".into();
-        let col = edit_column("mysql", &col, ColumnEdit::Type("TEXT".into()));
+        let col = edit_column(Engine::Mysql, &col, ColumnEdit::Type("TEXT".into()));
         assert_eq!(col.default_value, "");
-        let mut keep = blank_column("mysql");
+        let mut keep = blank_column(Engine::Mysql);
         keep.type_name = "INT".into();
         keep.default_value = "0".into();
         assert_eq!(
-            edit_column("mysql", &keep, ColumnEdit::Type("BIGINT".into())).default_value,
+            edit_column(Engine::Mysql, &keep, ColumnEdit::Type("BIGINT".into())).default_value,
             "0"
         );
     }
 
     #[test]
     fn serial_types_force_a_generated_identity() {
-        let col = blank_column("postgres");
-        let col = edit_column("postgres", &col, ColumnEdit::Type("SERIAL".into()));
+        let col = blank_column(Engine::Postgres);
+        let col = edit_column(Engine::Postgres, &col, ColumnEdit::Type("SERIAL".into()));
         assert_eq!(col.default_value, "AUTO_INCREMENT");
         assert!(col.is_auto_increment);
     }
 
     #[test]
     fn dropping_nullable_or_primary_key_removes_defaults_that_depend_on_them() {
-        let mut col = blank_column("mysql");
+        let mut col = blank_column(Engine::Mysql);
         col.default_value = "NULL".into();
         assert_eq!(
-            edit_column("mysql", &col, ColumnEdit::Nullable(false)).default_value,
+            edit_column(Engine::Mysql, &col, ColumnEdit::Nullable(false)).default_value,
             ""
         );
-        let id = initial_state("mysql").columns.remove(0);
-        let loose = edit_column("mysql", &id, ColumnEdit::PrimaryKey(false));
+        let id = initial_state(Engine::Mysql).columns.remove(0);
+        let loose = edit_column(Engine::Mysql, &id, ColumnEdit::PrimaryKey(false));
         assert_eq!(loose.default_value, "");
         assert!(!loose.is_auto_increment);
     }
 
     #[test]
     fn auto_increment_needs_a_key_on_an_integer_type() {
-        let mut col = blank_column("mysql");
+        let mut col = blank_column(Engine::Mysql);
         col.type_name = "INT".into();
         assert!(
-            !edit_column("mysql", &col, ColumnEdit::Default("AUTO_INCREMENT".into()))
-                .is_auto_increment
+            !edit_column(
+                Engine::Mysql,
+                &col,
+                ColumnEdit::Default("AUTO_INCREMENT".into())
+            )
+            .is_auto_increment
         );
         col.is_primary_key = true;
         assert!(
-            edit_column("mysql", &col, ColumnEdit::Default("AUTO_INCREMENT".into()))
-                .is_auto_increment
+            edit_column(
+                Engine::Mysql,
+                &col,
+                ColumnEdit::Default("AUTO_INCREMENT".into())
+            )
+            .is_auto_increment
         );
     }
 
     #[test]
     fn lengths_apply_only_to_sized_types() {
-        let mut col = blank_column("mysql");
+        let mut col = blank_column(Engine::Mysql);
         col.type_name = "VARCHAR".into();
         col.length = "255".into();
         assert_eq!(type_with_length(&col), "VARCHAR(255)");
@@ -539,11 +551,11 @@ mod tests {
 
     #[test]
     fn create_payload_matches_the_react_mapping() {
-        let state = initial_state("postgres");
-        let cols = schema_columns("postgres", &state.columns);
+        let state = initial_state(Engine::Postgres);
+        let cols = schema_columns(Engine::Postgres, &state.columns);
         assert!(cols[0].is_auto_increment, "SERIAL implies it on postgres");
         assert_eq!(cols[0].default_value.as_deref(), Some("AUTO_INCREMENT"));
-        let mysql = schema_columns("mysql", &initial_state("mysql").columns);
+        let mysql = schema_columns(Engine::Mysql, &initial_state(Engine::Mysql).columns);
         assert!(mysql[0].is_auto_increment);
         let keys = vec![
             ForeignKeyDef {
@@ -559,20 +571,20 @@ mod tests {
 
     #[test]
     fn every_engine_lists_types() {
-        for e in ["mysql", "postgres", "sqlite", "mssql", "oracle"] {
-            assert!(column_types(e).contains(&initial_id_type(e)) || e == "oracle");
+        for e in Engine::ALL {
+            assert!(column_types(e).contains(&initial_id_type(e)) || e == Engine::Oracle);
             assert!(column_types(e).contains(&new_column_type(e)));
         }
     }
 
     #[test]
     fn column_sql_follows_the_designer_rules() {
-        let id = initial_state("mysql").columns.remove(0);
+        let id = initial_state(Engine::Mysql).columns.remove(0);
         assert_eq!(
-            column_sql("mysql", &id),
+            column_sql(Engine::Mysql, &id),
             "`id` INT PRIMARY KEY AUTO_INCREMENT"
         );
-        let mut name = blank_column("postgres");
+        let mut name = blank_column(Engine::Postgres);
         name.name = "name".into();
         name.type_name = "VARCHAR".into();
         name.length = "40".into();
@@ -580,17 +592,17 @@ mod tests {
         name.is_unique = true;
         name.default_value = "o'neil".into();
         assert_eq!(
-            column_sql("postgres", &name),
+            column_sql(Engine::Postgres, &name),
             "\"name\" VARCHAR(40) NOT NULL UNIQUE DEFAULT 'o''neil'"
         );
         name.default_value = "CURRENT_TIMESTAMP".into();
-        assert!(column_sql("postgres", &name).ends_with("DEFAULT CURRENT_TIMESTAMP"));
+        assert!(column_sql(Engine::Postgres, &name).ends_with("DEFAULT CURRENT_TIMESTAMP"));
         name.default_value = "7".into();
-        assert!(column_sql("postgres", &name).ends_with("DEFAULT 7"));
+        assert!(column_sql(Engine::Postgres, &name).ends_with("DEFAULT 7"));
         name.default_value = "inf".into();
-        assert!(column_sql("postgres", &name).ends_with("DEFAULT 'inf'"));
+        assert!(column_sql(Engine::Postgres, &name).ends_with("DEFAULT 'inf'"));
         name.name = "a\"b".into();
-        assert!(column_sql("postgres", &name).starts_with("\"a\"\"b\" "));
+        assert!(column_sql(Engine::Postgres, &name).starts_with("\"a\"\"b\" "));
     }
 
     #[test]
@@ -615,28 +627,32 @@ mod tests {
 
     #[test]
     fn edits_become_drops_then_adds() {
-        let mut original = vec![blank_column("sqlite"), blank_column("sqlite")];
+        let mut original = vec![blank_column(Engine::Sqlite), blank_column(Engine::Sqlite)];
         original[0].name = "a".into();
         original[1].name = "b".into();
         let mut current = original.clone();
-        let mut added = blank_column("sqlite");
+        let mut added = blank_column(Engine::Sqlite);
         added.name = "c".into();
         added.is_primary_key = true;
         current.push(added);
         let deleted: std::collections::HashSet<String> = ["b".to_string()].into();
-        let changes = schema_changes("sqlite", "t", &original, &current, &deleted).unwrap();
+        let changes = schema_changes(Engine::Sqlite, "t", &original, &current, &deleted).unwrap();
         assert_eq!(changes.len(), 2);
         assert_eq!(changes[0].kind, SchemaChangeKind::DropColumn);
         assert_eq!(changes[0].sql, "ALTER TABLE \"t\" DROP COLUMN \"b\"");
         assert_eq!(changes[1].sql, "ALTER TABLE \"t\" ADD COLUMN \"c\" TEXT");
-        assert!(
-            schema_changes("sqlite", "t", &original, &original, &Default::default())
-                .unwrap()
-                .is_empty()
-        );
+        assert!(schema_changes(
+            Engine::Sqlite,
+            "t",
+            &original,
+            &original,
+            &Default::default()
+        )
+        .unwrap()
+        .is_empty());
         let mut bad = current.clone();
         bad[2].type_name = "VARCHAR".into();
         bad[2].length = "10); DROP TABLE t; --".into();
-        assert!(schema_changes("sqlite", "t", &original, &bad, &deleted).is_err());
+        assert!(schema_changes(Engine::Sqlite, "t", &original, &bad, &deleted).is_err());
     }
 }

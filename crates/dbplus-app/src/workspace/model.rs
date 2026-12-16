@@ -1,5 +1,6 @@
 //! Session policy of a workspace (no UI, no I/O).
 
+use dbplus_core::features::engines::Engine;
 use dbplus_core::models::Connection;
 use dbplus_core::ops::session::SessionHealth;
 use std::time::Duration;
@@ -12,7 +13,7 @@ pub const HEALTH_INTERVAL: Duration = Duration::from_secs(30);
 /// A dropped session is only re-created when the app can authenticate again without asking:
 /// a vault credential, or SQLite (no credentials).
 pub fn can_reconnect(connection: &Connection) -> bool {
-    connection.credential_id.is_some() || connection.db_type == "sqlite"
+    connection.credential_id.is_some() || connection.engine() == Engine::Sqlite
 }
 
 /// Health shown right after a session was created.
@@ -39,11 +40,11 @@ pub fn failed(connection: &Connection, message: String) -> SessionHealth {
 
 /// A fully populated connection for tests.
 #[cfg(test)]
-pub(crate) fn test_connection(db_type: &str, credential: Option<&str>) -> Connection {
+pub(crate) fn test_connection(engine: Engine, credential: Option<&str>) -> Connection {
     Connection {
         id: 1,
         name: "c".into(),
-        db_type: db_type.into(),
+        db_type: engine.id().into(),
         host: "h".into(),
         port: 1,
         database_name: None,
@@ -112,14 +113,14 @@ mod tests {
 
     #[test]
     fn only_silent_connections_reconnect() {
-        assert!(can_reconnect(&connection("postgres", Some("c"))));
-        assert!(can_reconnect(&connection("sqlite", None)));
-        assert!(!can_reconnect(&connection("postgres", None)));
+        assert!(can_reconnect(&connection(Engine::Postgres, Some("c"))));
+        assert!(can_reconnect(&connection(Engine::Sqlite, None)));
+        assert!(!can_reconnect(&connection(Engine::Postgres, None)));
     }
 
     #[test]
     fn health_carries_the_profile_flags() {
-        let mut c = connection("mysql", None);
+        let mut c = connection(Engine::Mysql, None);
         c.read_only = true;
         c.environment = "production".into();
         let h = failed(&c, "down".into());
@@ -129,14 +130,14 @@ mod tests {
 
     #[test]
     fn writes_are_guarded_by_read_only_and_engine_support() {
-        let mut c = test_connection("mysql", None);
+        let mut c = test_connection(Engine::Mysql, None);
         assert_eq!(write_guard(&c, Write::Grid), None);
         c.read_only = true;
         assert_eq!(
             write_guard(&c, Write::Schema).unwrap().0,
             "Read-only connection"
         );
-        let mssql = test_connection("mssql", None);
+        let mssql = test_connection(Engine::Mssql, None);
         let (title, message) = write_guard(&mssql, Write::Grid).expect("mssql grid writes are off");
         assert_eq!(title, "Action unavailable");
         assert!(message.starts_with("Grid editing"));

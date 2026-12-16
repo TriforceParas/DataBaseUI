@@ -1,14 +1,15 @@
 //! DDL for table and database management, per engine. Pure functions so the SQL can be unit
 //! tested; `None` means the engine does not support the operation (yet).
 
+use crate::features::engines::Engine;
 use crate::models::ColumnSchema;
 use crate::services::schema_sql::{format_default_value, validate_type_name};
 use crate::utils::escape_identifier;
 use crate::CoreError;
 use crate::CoreResult;
 
-fn supports_alter_column(engine: &str) -> CoreResult<()> {
-    if matches!(engine, "mysql" | "postgres" | "sqlite") {
+fn supports_alter_column(engine: Engine) -> CoreResult<()> {
+    if matches!(engine, Engine::Mysql | Engine::Postgres | Engine::Sqlite) {
         Ok(())
     } else {
         Err(CoreError::other(format!(
@@ -18,7 +19,7 @@ fn supports_alter_column(engine: &str) -> CoreResult<()> {
 }
 
 /// `ALTER TABLE … DROP COLUMN …`.
-pub fn drop_column(engine: &str, table: &str, column: &str) -> CoreResult<String> {
+pub fn drop_column(engine: Engine, table: &str, column: &str) -> CoreResult<String> {
     supports_alter_column(engine)?;
     if table.trim().is_empty() || column.trim().is_empty() {
         return Err(CoreError::invalid("Table and column names cannot be empty"));
@@ -33,7 +34,7 @@ pub fn drop_column(engine: &str, table: &str, column: &str) -> CoreResult<String
 /// `ALTER TABLE … ADD COLUMN …`. `column.type_name` already carries any length, e.g. `VARCHAR(255)`.
 /// Primary-key and auto-increment markers are never added: those cannot be added to an existing
 /// table this way, and a primary-key column is also never given NOT NULL or UNIQUE here.
-pub fn add_column(engine: &str, table: &str, column: &ColumnSchema) -> CoreResult<String> {
+pub fn add_column(engine: Engine, table: &str, column: &ColumnSchema) -> CoreResult<String> {
     supports_alter_column(engine)?;
     if table.trim().is_empty() || column.name.trim().is_empty() {
         return Err(CoreError::invalid("Table and column names cannot be empty"));
@@ -61,18 +62,18 @@ pub fn add_column(engine: &str, table: &str, column: &ColumnSchema) -> CoreResul
     ))
 }
 
-pub fn truncate_table(engine: &str, table: &str) -> Option<String> {
+pub fn truncate_table(engine: Engine, table: &str) -> Option<String> {
     let name = escape_identifier(table, engine);
     match engine {
-        "mysql" | "postgres" => Some(format!("TRUNCATE TABLE {name}")),
+        Engine::Mysql | Engine::Postgres => Some(format!("TRUNCATE TABLE {name}")),
         // SQLite has no TRUNCATE; an unqualified DELETE uses its truncate optimization.
-        "sqlite" => Some(format!("DELETE FROM {name}")),
+        Engine::Sqlite => Some(format!("DELETE FROM {name}")),
         _ => None,
     }
 }
 
-pub fn drop_table(engine: &str, table: &str) -> Option<String> {
-    matches!(engine, "mysql" | "postgres" | "sqlite")
+pub fn drop_table(engine: Engine, table: &str) -> Option<String> {
+    matches!(engine, Engine::Mysql | Engine::Postgres | Engine::Sqlite)
         .then(|| format!("DROP TABLE {}", escape_identifier(table, engine)))
 }
 
@@ -80,7 +81,7 @@ pub fn drop_table(engine: &str, table: &str) -> Option<String> {
 /// primary keys, indexes, defaults, and auto-increment columns survive (a plain
 /// `CREATE TABLE … AS SELECT` drops them); data is then copied when requested.
 pub fn duplicate_table(
-    engine: &str,
+    engine: Engine,
     source: &str,
     target: &str,
     include_data: bool,
@@ -90,12 +91,12 @@ pub fn duplicate_table(
         escape_identifier(target, engine),
     );
     let mut statements = match engine {
-        "mysql" => vec![format!("CREATE TABLE {target} LIKE {source}")],
-        "postgres" => vec![format!(
+        Engine::Mysql => vec![format!("CREATE TABLE {target} LIKE {source}")],
+        Engine::Postgres => vec![format!(
             "CREATE TABLE {target} (LIKE {source} INCLUDING ALL)"
         )],
         // SQLite cannot clone a definition; CREATE … AS SELECT keeps columns and (optionally) rows.
-        "sqlite" => {
+        Engine::Sqlite => {
             let filter = if include_data { "" } else { " WHERE 1 = 0" };
             return Some(vec![format!(
                 "CREATE TABLE {target} AS SELECT * FROM {source}{filter}"
@@ -117,13 +118,13 @@ pub fn mysql_copy_table_between_databases(
 ) -> Vec<String> {
     let source = format!(
         "{}.{}",
-        escape_identifier(source_db, "mysql"),
-        escape_identifier(table, "mysql")
+        escape_identifier(source_db, Engine::Mysql),
+        escape_identifier(table, Engine::Mysql)
     );
     let target = format!(
         "{}.{}",
-        escape_identifier(target_db, "mysql"),
-        escape_identifier(table, "mysql")
+        escape_identifier(target_db, Engine::Mysql),
+        escape_identifier(table, Engine::Mysql)
     );
     vec![
         format!("CREATE TABLE {target} LIKE {source}"),
@@ -131,59 +132,63 @@ pub fn mysql_copy_table_between_databases(
     ]
 }
 
-pub fn create_database(engine: &str, name: &str) -> Option<String> {
-    matches!(engine, "mysql" | "postgres")
+pub fn create_database(engine: Engine, name: &str) -> Option<String> {
+    matches!(engine, Engine::Mysql | Engine::Postgres)
         .then(|| format!("CREATE DATABASE {}", escape_identifier(name, engine)))
 }
 
-pub fn drop_database(engine: &str, name: &str) -> Option<String> {
-    matches!(engine, "mysql" | "postgres")
+pub fn drop_database(engine: Engine, name: &str) -> Option<String> {
+    matches!(engine, Engine::Mysql | Engine::Postgres)
         .then(|| format!("DROP DATABASE {}", escape_identifier(name, engine)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::engines::Engine;
 
     #[test]
     fn truncate_and_drop_per_engine() {
         assert_eq!(
-            truncate_table("postgres", "users").unwrap(),
+            truncate_table(Engine::Postgres, "users").unwrap(),
             r#"TRUNCATE TABLE "users""#
         );
         assert_eq!(
-            truncate_table("sqlite", "users").unwrap(),
+            truncate_table(Engine::Sqlite, "users").unwrap(),
             r#"DELETE FROM "users""#
         );
-        assert_eq!(drop_table("mysql", "users").unwrap(), "DROP TABLE `users`");
-        assert!(truncate_table("mssql", "users").is_none());
-        assert!(drop_table("oracle", "users").is_none());
+        assert_eq!(
+            drop_table(Engine::Mysql, "users").unwrap(),
+            "DROP TABLE `users`"
+        );
+        assert!(truncate_table(Engine::Mssql, "users").is_none());
+        assert!(drop_table(Engine::Oracle, "users").is_none());
     }
 
     #[test]
     fn duplicate_keeps_structure_on_mysql_and_postgres() {
         assert_eq!(
-            duplicate_table("mysql", "users", "users_copy", true).unwrap(),
+            duplicate_table(Engine::Mysql, "users", "users_copy", true).unwrap(),
             vec![
                 "CREATE TABLE `users_copy` LIKE `users`",
                 "INSERT INTO `users_copy` SELECT * FROM `users`",
             ]
         );
         assert_eq!(
-            duplicate_table("postgres", "users", "users_copy", false).unwrap(),
+            duplicate_table(Engine::Postgres, "users", "users_copy", false).unwrap(),
             vec![r#"CREATE TABLE "users_copy" (LIKE "users" INCLUDING ALL)"#]
         );
         assert_eq!(
-            duplicate_table("sqlite", "users", "users_copy", false).unwrap(),
+            duplicate_table(Engine::Sqlite, "users", "users_copy", false).unwrap(),
             vec![r#"CREATE TABLE "users_copy" AS SELECT * FROM "users" WHERE 1 = 0"#]
         );
-        assert!(duplicate_table("mssql", "a", "b", true).is_none());
+        assert!(duplicate_table(Engine::Mssql, "a", "b", true).is_none());
     }
 
     #[test]
     fn identifiers_are_escaped() {
         assert_eq!(
-            drop_table("mysql", "x` ; DROP DATABASE y; --").unwrap(),
+            drop_table(Engine::Mysql, "x` ; DROP DATABASE y; --").unwrap(),
             "DROP TABLE `x`` ; DROP DATABASE y; --`"
         );
         assert_eq!(
@@ -191,10 +196,10 @@ mod tests {
             "CREATE TABLE `dst`.`t` LIKE `src`.`t`"
         );
         assert_eq!(
-            create_database("postgres", "app").unwrap(),
+            create_database(Engine::Postgres, "app").unwrap(),
             r#"CREATE DATABASE "app""#
         );
-        assert!(create_database("sqlite", "app").is_none());
+        assert!(create_database(Engine::Sqlite, "app").is_none());
     }
 
     #[tokio::test]
@@ -216,7 +221,7 @@ mod tests {
         .await
         .unwrap();
 
-        pool.execute_all(&duplicate_table("sqlite", "users", "users_copy", true).unwrap())
+        pool.execute_all(&duplicate_table(Engine::Sqlite, "users", "users_copy", true).unwrap())
             .await
             .unwrap();
         assert_eq!(
@@ -239,6 +244,7 @@ mod tests {
 #[cfg(test)]
 mod alter_tests {
     use super::{add_column, drop_column};
+    use crate::features::engines::Engine;
     use crate::models::ColumnSchema;
 
     fn column(name: &str, type_name: &str) -> ColumnSchema {
@@ -257,15 +263,15 @@ mod alter_tests {
     #[test]
     fn drop_column_quotes_per_engine_and_escapes() {
         assert_eq!(
-            drop_column("mysql", "users", "email").unwrap(),
+            drop_column(Engine::Mysql, "users", "email").unwrap(),
             "ALTER TABLE `users` DROP COLUMN `email`"
         );
         assert_eq!(
-            drop_column("postgres", "users", "e\"x").unwrap(),
+            drop_column(Engine::Postgres, "users", "e\"x").unwrap(),
             "ALTER TABLE \"users\" DROP COLUMN \"e\"\"x\""
         );
-        assert!(drop_column("mssql", "users", "email").is_err());
-        assert!(drop_column("mysql", "", "email").is_err());
+        assert!(drop_column(Engine::Mssql, "users", "email").is_err());
+        assert!(drop_column(Engine::Mysql, "", "email").is_err());
     }
 
     #[test]
@@ -275,7 +281,7 @@ mod alter_tests {
         c.is_unique = true;
         c.default_value = Some("0".into());
         assert_eq!(
-            add_column("sqlite", "users", &c).unwrap(),
+            add_column(Engine::Sqlite, "users", &c).unwrap(),
             "ALTER TABLE \"users\" ADD COLUMN \"age\" INTEGER NOT NULL UNIQUE DEFAULT 0"
         );
     }
@@ -289,18 +295,18 @@ mod alter_tests {
         c.is_auto_increment = true;
         c.default_value = Some("AUTO_INCREMENT".into());
         assert_eq!(
-            add_column("mysql", "t", &c).unwrap(),
+            add_column(Engine::Mysql, "t", &c).unwrap(),
             "ALTER TABLE `t` ADD COLUMN `id` INTEGER"
         );
     }
 
     #[test]
     fn add_column_rejects_injection_in_type_and_quotes_defaults() {
-        assert!(add_column("postgres", "t", &column("a", "INT; DROP TABLE t")).is_err());
+        assert!(add_column(Engine::Postgres, "t", &column("a", "INT; DROP TABLE t")).is_err());
         let mut c = column("note", "TEXT");
         c.default_value = Some("it's".into());
         assert_eq!(
-            add_column("postgres", "t", &c).unwrap(),
+            add_column(Engine::Postgres, "t", &c).unwrap(),
             "ALTER TABLE \"t\" ADD COLUMN \"note\" TEXT DEFAULT 'it''s'"
         );
     }

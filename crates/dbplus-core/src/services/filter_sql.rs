@@ -1,3 +1,4 @@
+use crate::features::engines::Engine;
 use crate::filter::{validate_filter_group, FilterCondition, FilterGroup, FilterNode};
 use crate::utils::escape_identifier;
 use crate::CoreResult;
@@ -13,14 +14,14 @@ pub struct SortState {
 /// bound separately, so renderer input can never alter query structure.
 pub fn build_where_clause(
     filters: &FilterGroup,
-    db_type: &str,
+    engine: Engine,
 ) -> CoreResult<(String, Vec<String>)> {
     validate_filter_group(filters)?;
     let mut values = Vec::new();
 
-    fn bind(values: &mut Vec<String>, value: String, db_type: &str) -> String {
+    fn bind(values: &mut Vec<String>, value: String, engine: Engine) -> String {
         values.push(value);
-        if db_type == "postgres" {
+        if engine == Engine::Postgres {
             format!("${}", values.len())
         } else {
             "?".to_string()
@@ -29,10 +30,10 @@ pub fn build_where_clause(
 
     fn condition_sql(
         filter: &FilterCondition,
-        db_type: &str,
+        engine: Engine,
         values: &mut Vec<String>,
     ) -> CoreResult<String> {
-        let column = escape_identifier(filter.column.trim(), db_type);
+        let column = escape_identifier(filter.column.trim(), engine);
         if filter.operator == "is_null" {
             return Ok(format!("{column} IS NULL"));
         }
@@ -40,8 +41,8 @@ pub fn build_where_clause(
             return Ok(format!("{column} IS NOT NULL"));
         }
         if filter.operator == "between" {
-            let first = bind(values, filter.value.clone(), db_type);
-            let second = bind(values, filter.value2.clone(), db_type);
+            let first = bind(values, filter.value.clone(), engine);
+            let second = bind(values, filter.value2.clone(), engine);
             return Ok(format!("{column} BETWEEN {first} AND {second}"));
         }
         if matches!(filter.operator.as_str(), "in_list" | "not_in_list") {
@@ -57,7 +58,7 @@ pub fn build_where_clause(
             }
             let placeholders: Vec<String> = items
                 .into_iter()
-                .map(|value| bind(values, value, db_type))
+                .map(|value| bind(values, value, engine))
                 .collect();
             let keyword = if filter.operator == "not_in_list" {
                 "NOT IN"
@@ -75,17 +76,21 @@ pub fn build_where_clause(
             {
                 return Err("JSON paths may contain only names separated by dots".into());
             }
-            let path_value = if db_type == "postgres" {
+            let path_value = if engine == Engine::Postgres {
                 path.to_string()
             } else {
                 format!("$.{path}")
             };
-            let path_placeholder = bind(values, path_value, db_type);
-            let value_placeholder = bind(values, filter.value.clone(), db_type);
-            let expression = match db_type {
-                "postgres" => format!("({column} #>> string_to_array({path_placeholder}, '.'))"),
-                "mysql" => format!("JSON_UNQUOTE(JSON_EXTRACT({column}, {path_placeholder}))"),
-                "sqlite" => format!("json_extract({column}, {path_placeholder})"),
+            let path_placeholder = bind(values, path_value, engine);
+            let value_placeholder = bind(values, filter.value.clone(), engine);
+            let expression = match engine {
+                Engine::Postgres => {
+                    format!("({column} #>> string_to_array({path_placeholder}, '.'))")
+                }
+                Engine::Mysql => {
+                    format!("JSON_UNQUOTE(JSON_EXTRACT({column}, {path_placeholder}))")
+                }
+                Engine::Sqlite => format!("json_extract({column}, {path_placeholder})"),
                 _ => return Err("JSON path filters are unavailable for this database".into()),
             };
             return Ok(format!("{expression} = {value_placeholder}"));
@@ -110,13 +115,13 @@ pub fn build_where_clause(
             "ends_with" => format!("%{}", filter.value),
             _ => filter.value.clone(),
         };
-        let placeholder = bind(values, value, db_type);
+        let placeholder = bind(values, value, engine);
         Ok(format!("{column} {comparison} {placeholder}"))
     }
 
     fn group_sql(
         group: &FilterGroup,
-        db_type: &str,
+        engine: Engine,
         values: &mut Vec<String>,
     ) -> CoreResult<Option<String>> {
         if !group.enabled {
@@ -126,10 +131,10 @@ pub fn build_where_clause(
         for child in &group.children {
             match child {
                 FilterNode::Condition(condition) if condition.enabled => {
-                    clauses.push(condition_sql(condition, db_type, values)?);
+                    clauses.push(condition_sql(condition, engine, values)?);
                 }
                 FilterNode::Group(nested) => {
-                    if let Some(clause) = group_sql(nested, db_type, values)? {
+                    if let Some(clause) = group_sql(nested, engine, values)? {
                         clauses.push(clause);
                     }
                 }
@@ -147,7 +152,7 @@ pub fn build_where_clause(
         Ok(Some(format!("({})", clauses.join(joiner))))
     }
 
-    let clause = group_sql(filters, db_type, &mut values)?;
+    let clause = group_sql(filters, engine, &mut values)?;
     Ok((
         clause
             .map(|value| format!("WHERE {value}"))
@@ -156,7 +161,7 @@ pub fn build_where_clause(
     ))
 }
 
-pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> CoreResult<String> {
+pub fn build_order_by(sort: &Option<SortState>, engine: Engine) -> CoreResult<String> {
     let Some(sort) = sort else {
         return Ok(String::new());
     };
@@ -170,7 +175,7 @@ pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> CoreResult<Str
     };
     Ok(format!(
         "ORDER BY {} {}",
-        escape_identifier(sort.column.trim(), db_type),
+        escape_identifier(sort.column.trim(), engine),
         direction
     ))
 }
@@ -178,6 +183,7 @@ pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> CoreResult<Str
 #[cfg(test)]
 mod tests {
     use super::{build_order_by, build_where_clause, SortState};
+    use crate::features::engines::Engine;
     use crate::filter::{FilterCondition, FilterGroup, FilterNode};
 
     #[test]
@@ -198,7 +204,7 @@ mod tests {
             })],
         };
 
-        let (clause, values) = build_where_clause(&filters, "postgres").unwrap();
+        let (clause, values) = build_where_clause(&filters, Engine::Postgres).unwrap();
         assert_eq!(clause, "WHERE (\"name\"\" OR 1=1 --\" = $1)");
         assert!(!clause.contains("DROP TABLE"));
         assert_eq!(values, vec!["'; DROP TABLE users; --"]);
@@ -210,6 +216,6 @@ mod tests {
             column: "id".into(),
             direction: "DESC; DROP TABLE users".into(),
         });
-        assert!(build_order_by(&sort, "sqlite").is_err());
+        assert!(build_order_by(&sort, Engine::Sqlite).is_err());
     }
 }

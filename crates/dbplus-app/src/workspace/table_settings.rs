@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::Global;
 use serde::{Deserialize, Serialize};
 
 pub const FILE: &str = "table_view_settings.json";
@@ -41,10 +42,13 @@ pub fn poll_label(seconds: u64) -> String {
     }
 }
 
+/// A global (installed by `app::install_globals`): `cx.global::<TableSettingsStore>()`.
 pub struct TableSettingsStore {
     path: PathBuf,
     entries: BTreeMap<String, TableSettings>,
 }
+
+impl Global for TableSettingsStore {}
 
 impl TableSettingsStore {
     /// Reads the file in `data_dir`; a missing or unreadable file starts empty.

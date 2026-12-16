@@ -1,26 +1,14 @@
-//! Process-wide services every window can reach through `cx.global::<Services>()`. Preferences
-//! are the separate [`Settings`](crate::settings::Settings) global.
-
-use std::path::Path;
+//! The backend handle every window reaches through `cx.global::<Services>()`. The other app-wide
+//! state has its own global: [`Settings`](crate::settings::Settings) (preferences),
+//! [`stores`](crate::stores) (connections, vault lists) and
+//! [`TableSettingsStore`](crate::workspace::table_settings::TableSettingsStore).
 
 use gpui_kit::Global;
 
 use crate::backend::BackendHandle;
-use crate::workspace::table_settings::TableSettingsStore;
 
 pub struct Services {
     pub backend: BackendHandle,
-    /// Hidden columns and auto-refresh per table (GPUI only).
-    pub table_settings: TableSettingsStore,
 }
 
 impl Global for Services {}
-
-impl Services {
-    pub fn new(backend: BackendHandle, data_dir: &Path) -> Self {
-        Self {
-            backend,
-            table_settings: TableSettingsStore::load(data_dir),
-        }
-    }
-}

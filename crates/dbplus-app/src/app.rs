@@ -56,7 +56,7 @@ pub fn run() {
         });
 }
 
-/// Installs the app-wide globals (`Services`, `Settings`) and the observer that applies changed
+/// Installs the app-wide globals (`Services`, `Settings`, the stores, table settings) and the observer that applies changed
 /// preferences. Tests call this too, so they run the same setup as the app.
 pub fn install_globals(booted: startup::Booted, cx: &mut App) {
     let startup::Booted {
@@ -68,7 +68,10 @@ pub fn install_globals(booted: startup::Booted, cx: &mut App) {
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_default();
-    cx.set_global(Services::new(backend, &data_dir));
+    cx.set_global(Services { backend });
+    cx.set_global(crate::workspace::table_settings::TableSettingsStore::load(
+        &data_dir,
+    ));
     cx.set_global(Settings::new(prefs, prefs_path));
     crate::stores::install(cx);
     follow_settings(cx);

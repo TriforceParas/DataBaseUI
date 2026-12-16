@@ -13,7 +13,7 @@ use super::column_picker::{ColumnPicker, HiddenColumnsChanged};
 use super::grid::data_text::{self, Format};
 use super::grid::view::{DataGrid, GridEvent, Marks};
 use super::session::WorkspaceSession;
-use super::table_settings::{self, TableSettings, POLL_CHOICES};
+use super::table_settings::{self, TableSettings, TableSettingsStore, POLL_CHOICES};
 use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
@@ -167,7 +167,7 @@ impl TableView {
                 .unwrap_or_else(|| c.name.clone());
             table_settings::key(c.id, &database, &table)
         };
-        let saved = cx.global::<Services>().table_settings.get(&settings_key);
+        let saved = cx.global::<TableSettingsStore>().get(&settings_key);
         let grid = cx.new(DataGrid::new);
         cx.subscribe(
             &grid,
@@ -238,9 +238,7 @@ impl TableView {
             poll_seconds: self.poll,
         };
         let key = self.settings_key.clone();
-        cx.global_mut::<Services>()
-            .table_settings
-            .set(&key, settings);
+        cx.global_mut::<TableSettingsStore>().set(&key, settings);
     }
 
     pub fn hidden_columns(&self, cx: &App) -> Vec<String> {

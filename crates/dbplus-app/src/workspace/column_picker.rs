@@ -199,6 +199,8 @@ impl Render for ColumnPicker {
             .child(
                 canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
                     .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full(),
             );
 

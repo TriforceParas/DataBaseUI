@@ -227,6 +227,8 @@ impl Render for ThemePicker {
                     |_, _, _, _| {},
                 )
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             ).child(div().w_full().grid().grid_cols(cols).gap_x(r(CARD_GAP)).gap_y(r(22.0)).children(families.into_iter().map(|family| {
                 let target = match mode {

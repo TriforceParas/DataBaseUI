@@ -441,12 +441,29 @@ impl Render for WorkspaceWindow {
                             .children(ordered)
                     }),
             )
-            .children(self.filter_modal.as_ref().map(|(_, m)| {
-                div()
-                    .absolute()
-                    .top(r(80.0))
-                    .right(r(32.0))
-                    .child(m.clone())
+            .children(self.filter_modal.as_ref().map(|(tab, m)| {
+                // Below its table's Filter button, moved in as needed to stay in the window.
+                let button = self
+                    .table_views
+                    .get(tab)
+                    .map(|v| v.read(cx).filter_button_bounds())
+                    .filter(|b| b.size.width > px(0.0));
+                match button {
+                    Some(b) => deferred(
+                        anchored()
+                            .position(point(b.left(), b.bottom() + px(6.0)))
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(m.clone()),
+                    )
+                    .with_priority(1)
+                    .into_any_element(),
+                    None => div()
+                        .absolute()
+                        .top(r(80.0))
+                        .left(r(32.0))
+                        .child(m.clone())
+                        .into_any_element(),
+                }
             }))
             .children(self.preferences.clone())
             .children(

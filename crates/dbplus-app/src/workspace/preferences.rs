@@ -333,6 +333,8 @@ impl Render for Preferences {
                                                     |_, _, _, _| {},
                                                 )
                                                 .absolute()
+                                                .top_0()
+                                                .left_0()
                                                 .size_full(),
                                             )
                                             .child(
@@ -496,6 +498,8 @@ impl Render for Preferences {
                                     |_, _, _, _| {},
                                 )
                                 .absolute()
+                                .top_0()
+                                .left_0()
                                 .size_full(),
                             )
                             .child(crate::workspace::display_preview::preview(&t, zoom, width))

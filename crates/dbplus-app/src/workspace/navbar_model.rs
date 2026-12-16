@@ -210,7 +210,10 @@ mod tests {
     fn the_comet_keeps_its_head_bright_and_thins_its_tail() {
         assert_eq!(comet_alpha(1.0), 1.0);
         assert_eq!(comet_alpha(0.0), 0.0);
-        assert!(comet_alpha(0.5) < 0.3, "the tail falls off faster than linearly");
+        assert!(
+            comet_alpha(0.5) < 0.3,
+            "the tail falls off faster than linearly"
+        );
         assert!(comet_alpha(0.9) > 0.8, "near the head it stays bright");
     }
 

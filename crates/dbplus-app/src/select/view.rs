@@ -312,6 +312,8 @@ impl Render for ThemedSelect {
             .child(
                 canvas(move |b, _, _| bounds_cell.set(b), |_, _, _, _| {})
                     .absolute()
+                    .top_0()
+                    .left_0()
                     .size_full(),
             );
 

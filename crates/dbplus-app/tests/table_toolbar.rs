@@ -281,3 +281,50 @@ async fn choosing_an_interval_from_the_refresh_menu_turns_auto_refresh_on(cx: &m
     assert!(!menu.read_with(vcx, |m, _| m.is_open()));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn clicking_the_column_button_again_closes_the_menu(cx: &mut TestAppContext) {
+    use dbplus_app::workspace::column_picker::ColumnPicker;
+    let (_session, dir) = setup(cx, "picker-toggle", 1000, 1);
+    let (picker, vcx) = cx.add_window_view(ColumnPicker::new);
+    picker.update(vcx, |p, cx| {
+        p.set_columns(vec!["id".into(), "name".into(), "email".into()], cx)
+    });
+    vcx.run_until_parked();
+    let at = gpui::point(gpui::px(10.0), gpui::px(10.0));
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        picker.read_with(vcx, |p, _| p.is_open()),
+        "first click opens"
+    );
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert!(
+        !picker.read_with(vcx, |p, _| p.is_open()),
+        "second click closes"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The filter builder opens below the Filter button, so the button's measured box must be the
+/// button itself (a toolbar-height box near the top), not a strip down the window.
+#[gpui::test]
+async fn the_filter_button_is_measured_where_it_is_drawn(cx: &mut TestAppContext) {
+    let (session, dir) = start(cx, "filter-anchor", 1000, 5).await;
+    let (view, vcx) =
+        cx.add_window_view(|window, cx| TableView::new(session, "users".into(), window, cx));
+    for _ in 0..3000 {
+        vcx.run_until_parked();
+        if view.read_with(vcx, |v, _| !v.is_loading()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    vcx.run_until_parked();
+    let b = view.read_with(vcx, |v, _| v.filter_button_bounds());
+    assert!(b.size.width > gpui::px(40.0), "{b:?}");
+    assert!(b.size.height < gpui::px(60.0), "{b:?}");
+    assert!(b.origin.y < gpui::px(60.0), "{b:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

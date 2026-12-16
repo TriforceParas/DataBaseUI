@@ -97,6 +97,8 @@ pub struct TableView {
     loaded_columns: Vec<String>,
     loaded_rows: Vec<Vec<String>>,
     changes: ChangeSet,
+    /// Where the Filter button was last drawn: the filter builder opens below it.
+    filter_button: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
 }
 
 pub(crate) fn text_button(
@@ -235,6 +237,7 @@ impl TableView {
             loaded_columns: Vec::new(),
             loaded_rows: Vec::new(),
             changes: ChangeSet::default(),
+            filter_button: Default::default(),
         };
         view.grid.update(cx, |g, _| g.set_editable(true));
         let hidden = saved.hidden_columns.clone();
@@ -367,6 +370,11 @@ impl TableView {
         self.filters = filters;
         self.page = 1;
         self.reload(cx);
+    }
+
+    /// The Filter button's bounds as last drawn (empty before the first frame).
+    pub fn filter_button_bounds(&self) -> Bounds<Pixels> {
+        self.filter_button.get()
     }
 
     pub fn filters(&self) -> &FilterGroup {
@@ -616,6 +624,15 @@ impl Render for TableView {
                                 .text_center()
                                 .child(filters.to_string()),
                         )
+                    })
+                    .relative()
+                    .child({
+                        let cell = self.filter_button.clone();
+                        canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
                     })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TableViewEvent::OpenFilter))),
             )

@@ -310,6 +310,7 @@ impl Render for FilterModal {
         let root = self.group_editor(&self.local.clone(), 0, &t, cx);
         v_flex()
             .id("filter-modal")
+            .occlude()
             .w(r(760.0))
             .max_h(r(640.0))
             .overflow_y_scroll()

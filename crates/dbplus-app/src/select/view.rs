@@ -131,7 +131,8 @@ impl ThemedSelect {
         let on_change = self.on_change.clone();
         self.set_open(false, cx);
         window.focus(&self.focus, cx);
-        on_change(&value, window, cx);
+        // After this update ends: handlers write the value back into this select.
+        window.defer(cx, move |window, cx| on_change(&value, window, cx));
     }
 }
 

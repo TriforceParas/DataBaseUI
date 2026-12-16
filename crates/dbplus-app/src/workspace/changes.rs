@@ -450,21 +450,6 @@ impl Change {
     }
 }
 
-/// Whether a failure looks like a foreign-key violation (offers the FK-disabled retry).
-pub fn is_foreign_key_error(message: &str) -> bool {
-    let m = message.to_lowercase();
-    [
-        "foreign key",
-        "fk_",
-        "constraint",
-        "violates",
-        "referenced",
-        "references",
-    ]
-    .iter()
-    .any(|needle| m.contains(needle))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -591,13 +576,5 @@ mod tests {
             dbplus_core::ops::crud::validate_retry_statements(std::slice::from_ref(statement))
                 .expect("one statement");
         }
-    }
-
-    #[test]
-    fn foreign_key_failures_are_recognised() {
-        assert!(is_foreign_key_error(
-            "Cannot delete: a foreign key constraint fails"
-        ));
-        assert!(!is_foreign_key_error("syntax error"));
     }
 }

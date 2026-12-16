@@ -717,11 +717,11 @@ pub async fn apply_batch_changes(
 }
 
 /// Result of one statement in [`retry_without_fk_checks`].
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug)]
 pub struct RetryOutcome {
     pub sql: String,
     pub rows_affected: Option<u64>,
-    pub error: Option<String>,
+    pub error: Option<CoreError>,
 }
 
 /// Each retry statement must be exactly one statement, so a retry cannot smuggle in more SQL.
@@ -782,7 +782,7 @@ pub async fn retry_without_fk_checks(
             Err(error) => RetryOutcome {
                 sql,
                 rows_affected: None,
-                error: Some(error.to_string()),
+                error: Some(CoreError::from(error)),
             },
         });
     }

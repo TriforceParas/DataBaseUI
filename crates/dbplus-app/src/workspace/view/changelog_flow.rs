@@ -9,10 +9,10 @@ use crate::workspace::changelog::{Changelog, ChangelogEvent};
 use crate::workspace::changelog_model::{
     confirm_message, describe, discard_message, items, schema_items, Group,
 };
-use crate::workspace::changes::{is_foreign_key_error, Change};
+use crate::workspace::changes::Change;
 use crate::workspace::error_summary::{ErrorRow, ErrorSummary, ErrorSummaryEvent};
 use crate::workspace::model::Write;
-use dbplus_core::{CoreError, ErrorKind};
+use dbplus_core::CoreError;
 
 /// A change that could not be applied, kept for the retry.
 #[derive(Clone)]
@@ -502,11 +502,7 @@ impl WorkspaceWindow {
             .map(|f| ErrorRow {
                 description: describe(&f.change, &f.table),
                 error: f.error.to_string(),
-                // Typed when the driver classified it; the wording is only a fallback for
-                // failures that arrive without a kind.
-                foreign_key: f.error.is_foreign_key()
-                    || (f.error.kind() == ErrorKind::Other
-                        && is_foreign_key_error(f.error.message())),
+                foreign_key: f.error.is_foreign_key(),
             })
             .collect();
         // Schema failures follow the row failures; they cannot be retried without integrity checks.
@@ -588,10 +584,7 @@ impl WorkspaceWindow {
                     for (f, outcome) in kept.into_iter().zip(outcomes) {
                         match outcome.error {
                             None => by_tab.entry(f.tab_id.clone()).or_default().push(f.index),
-                            Some(error) => still_failing.push(Failed {
-                                error: CoreError::other(error),
-                                ..f
-                            }),
+                            Some(error) => still_failing.push(Failed { error, ..f }),
                         }
                     }
                     for (tab, indices) in by_tab {

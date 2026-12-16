@@ -151,7 +151,7 @@ shared state; R4 is easier once commands are actions. The owner checks the app a
 | Step | Status |
 | --- | --- |
 | R0 Hygiene | Done |
-| R1 Core API and upgrades | Not started |
+| R1 Core API and upgrades | Done (`CoreError` is a kind plus message rather than one variant per case; the UI decides on `kind()`) |
 | R2 App-wide state | Not started |
 | R3 Actions and keymap | Not started |
 | R4 Views and components | Not started |

@@ -1,4 +1,4 @@
-use crate::db::{AppState, NewSession, PoolWrapper};
+use crate::db::{AppState, NewSession, PoolWrapper, SessionId};
 use crate::features::engines::Engine;
 use crate::models::{Connection, Credential};
 use crate::ops::credential::{build_connection_string, get_password_from_keyring};
@@ -940,11 +940,11 @@ pub async fn verify_connection_manual(
     .map(|_| ())
 }
 
-pub async fn get_connection_string_internal(
+pub async fn open_session_internal(
     state: &AppState,
     connection_id: i64,
     database_name: Option<String>,
-) -> CoreResult<String> {
+) -> CoreResult<SessionId> {
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
     let selected_database = database_name.or(connection.database_name.clone());
@@ -984,12 +984,12 @@ pub async fn get_connection_string_internal(
     }))
 }
 
-pub async fn get_connection_string(
+pub async fn open_session(
     state: &AppState,
     connection_id: i64,
     database_name: Option<String>,
-) -> CoreResult<String> {
-    get_connection_string_internal(state, connection_id, database_name).await
+) -> CoreResult<SessionId> {
+    open_session_internal(state, connection_id, database_name).await
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1,4 +1,4 @@
-use crate::db::{AppState, NewSession};
+use crate::db::{AppState, NewSession, SessionId};
 use crate::features::engines::Engine;
 use crate::ops::connection::{
     connect_pool, connection_by_id, credentials_for_connection, validate_connection_config_fields,
@@ -7,8 +7,7 @@ use crate::CoreError;
 use crate::CoreResult;
 use serde::Serialize;
 
-pub async fn close_session(state: &AppState, session_id: String) -> CoreResult<()> {
-    crate::db::SessionId::parse(&session_id)?;
+pub async fn close_session(state: &AppState, session_id: SessionId) -> CoreResult<()> {
     state.sessions.remove_session(&session_id);
     Ok(())
 }
@@ -24,7 +23,7 @@ pub struct SessionHealth {
 
 pub async fn check_session_health(
     state: &AppState,
-    session_id: String,
+    session_id: SessionId,
 ) -> CoreResult<SessionHealth> {
     let session = state
         .sessions
@@ -73,7 +72,7 @@ pub async fn create_session(
     credential_handoff_key: Option<&str>,
     connection_id: i64,
     database_name: Option<String>,
-) -> CoreResult<String> {
+) -> CoreResult<SessionId> {
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
 

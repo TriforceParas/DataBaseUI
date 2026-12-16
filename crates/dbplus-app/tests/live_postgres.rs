@@ -369,7 +369,7 @@ async fn a_read_only_connection_blocks_writes_in_the_app_and_on_the_server(
     assert_eq!(ws.read_with(cx, |w, cx| w.pending_total(cx)), 0);
     let (session_id, backend) = cx.update(|_, cx| {
         (
-            session.read(cx).session_id().unwrap().to_string(),
+            session.read(cx).session_id().unwrap().clone(),
             cx.global::<Services>().backend.clone(),
         )
     });

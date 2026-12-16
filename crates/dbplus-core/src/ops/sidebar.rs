@@ -1,3 +1,4 @@
+use crate::db::SessionId;
 use crate::db::{AppState, PoolWrapper};
 use crate::models::{TableTag, Tag};
 use crate::{CoreError, CoreResult};
@@ -18,24 +19,13 @@ pub struct SidebarView {
 
 pub async fn get_sidebar_view(
     state: &AppState,
-    connection_string: Option<String>,
-    connection_id: Option<i64>,
-    database_name: Option<String>,
+    session: &SessionId,
     search_query: Option<String>,
 ) -> CoreResult<SidebarView> {
-    // Retained for IPC compatibility with existing callers; session metadata is authoritative.
-    let _ = (&connection_id, &database_name);
-
-    // Renderer processes only receive opaque session IDs. Raw connection strings and
-    // vault credentials never cross the IPC boundary.
-    let session_id = connection_string
-        .as_deref()
-        .filter(|value| crate::db::SessionId::parse(value).is_ok())
-        .ok_or("An active database session is required")?;
     let session = state
         .sessions
-        .get_session(session_id)
-        .ok_or("Database session not found or expired")?;
+        .get_session(session)
+        .ok_or_else(|| CoreError::not_found("Database session not found or expired"))?;
     let (pool, target_conn_id, effective_db_name) =
         (session.pool, session.connection_id, session.database_name);
 

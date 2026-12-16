@@ -171,7 +171,7 @@ impl Sidebar {
     /// an older one still in flight, and identical parameters are skipped unless `force`.
     pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let Some(session_id) = session.session_id().map(str::to_string) else {
+        let Some(session_id) = session.session_id().cloned() else {
             self.sequence += 1;
             self.fetch_key.clear();
             self.data = SidebarView {
@@ -209,16 +209,9 @@ impl Sidebar {
             };
             let (id, db) = (connection.id, database.clone());
             let view = backend.call({
-                let (session_id, db, search) = (session_id.clone(), db.clone(), search.clone());
+                let (session_id, search) = (session_id.clone(), search.clone());
                 move |s| async move {
-                    dbplus_core::ops::sidebar::get_sidebar_view(
-                        &s,
-                        Some(session_id),
-                        Some(id),
-                        db,
-                        Some(search),
-                    )
-                    .await
+                    dbplus_core::ops::sidebar::get_sidebar_view(&s, &session_id, Some(search)).await
                 }
             });
             let queries = backend.call(move |s| async move {

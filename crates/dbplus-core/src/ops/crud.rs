@@ -1,4 +1,5 @@
 use crate::db::PoolWrapper;
+use crate::db::SessionId;
 use crate::features::engines::Engine;
 use crate::utils::escape_identifier;
 use crate::{CoreError, CoreResult};
@@ -490,12 +491,12 @@ pub fn validate_identifier_payload(identifier: &RowIdentifier) -> CoreResult<()>
 
 pub async fn update_record(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
     identifier: RowIdentifier,
     updates: Vec<CellUpdate>,
 ) -> CoreResult<u64> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
     let (sql, args) =
@@ -505,11 +506,11 @@ pub async fn update_record(
 
 pub async fn delete_record(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
     identifier: RowIdentifier,
 ) -> CoreResult<u64> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
     let (sql, args) = build_delete_query(pool.engine(), &table_name, &identifier, pg_types)?;
@@ -518,7 +519,7 @@ pub async fn delete_record(
 
 pub async fn preview_batch_changes(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     changes: Vec<BatchChange>,
     operation_id: String,
 ) -> CoreResult<ChangeImpactPreview> {
@@ -528,10 +529,10 @@ pub async fn preview_batch_changes(
         state,
         id: Some(operation_id),
     };
-    let preview_timeout_seconds = crate::db::get_session_policy(state, &connection_string)?
+    let preview_timeout_seconds = crate::db::get_session_policy(state, &session)?
         .query_timeout_seconds
         .clamp(1, 60);
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let engine = pool.engine();
 
     let mut schema_cache: HashMap<String, HashMap<String, String>> = HashMap::new();
@@ -660,7 +661,7 @@ pub fn cancel_change_operation(state: &AppState, operation_id: String) -> CoreRe
 
 pub async fn apply_batch_changes(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     changes: Vec<BatchChange>,
     operation_id: Option<String>,
 ) -> CoreResult<u64> {
@@ -673,7 +674,7 @@ pub async fn apply_batch_changes(
         state,
         id: operation_id,
     };
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let engine = pool.engine();
 
     // Build and validate every statement before opening the transaction, so a malformed change
@@ -749,11 +750,11 @@ pub fn validate_retry_statements(statements: &[String]) -> CoreResult<()> {
 /// pool calls would let them land on different connections, where the `SET` has no effect.)
 pub async fn retry_without_fk_checks(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     statements: Vec<String>,
 ) -> CoreResult<Vec<RetryOutcome>> {
     validate_retry_statements(&statements)?;
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let PoolWrapper::Mysql(database) = &pool else {
         return Err(CoreError::not_supported(
             "Foreign key bypass is only supported for MySQL databases.",

@@ -1,3 +1,4 @@
+use crate::db::SessionId;
 use crate::db::{AppState, PoolWrapper};
 use crate::features::engines::Engine;
 use crate::models::{ColumnSchema, QueryResult};
@@ -235,7 +236,7 @@ macro_rules! process_rows {
 
 pub async fn execute_query(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     query: String,
     budget_override_confirmation: Option<String>,
     safety_confirmation: Option<String>,
@@ -246,7 +247,7 @@ pub async fn execute_query(
     if query.len() > MAX_QUERY_BYTES {
         return Err(CoreError::invalid("Query exceeds the 5 MiB safety limit"));
     }
-    let policy = crate::db::get_session_policy(state, &connection_string)?;
+    let policy = crate::db::get_session_policy(state, &session)?;
     let relaxed = match budget_override_confirmation.as_deref() {
         None => false,
         Some(QUERY_BUDGET_OVERRIDE_CONFIRMATION) => true,
@@ -271,7 +272,7 @@ pub async fn execute_query(
     } else {
         policy.query_result_limit_bytes
     };
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+    let pool = crate::db::get_connection(state, &session).await?;
 
     let engine = pool.engine();
     if policy.read_only && !is_read_only_query(&query, engine) {
@@ -583,10 +584,10 @@ pub async fn execute_query(
 
 pub async fn get_columns(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
 ) -> CoreResult<Vec<String>> {
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+    let pool = crate::db::get_connection(state, &session).await?;
 
     match pool {
         PoolWrapper::Mysql(p) => {
@@ -674,8 +675,8 @@ pub async fn get_columns(
     }
 }
 
-pub async fn get_tables(state: &AppState, connection_string: String) -> CoreResult<Vec<String>> {
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+pub async fn get_tables(state: &AppState, session: SessionId) -> CoreResult<Vec<String>> {
+    let pool = crate::db::get_connection(state, &session).await?;
     crate::catalog::list_tables(&pool, None).await
 }
 
@@ -694,10 +695,10 @@ pub fn parse_sqlite_schema_row(row: &sqlx::sqlite::SqliteRow) -> ColumnSchema {
 
 pub async fn get_table_schema(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
 ) -> CoreResult<Vec<ColumnSchema>> {
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+    let pool = crate::db::get_connection(state, &session).await?;
 
     match pool {
         PoolWrapper::Postgres(p) => {
@@ -942,10 +943,10 @@ pub async fn get_table_schema(
 
 pub async fn truncate_table(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let sql = ddl_sql::truncate_table(pool.engine(), &table_name)
         .ok_or("Table truncation is not available for this database engine yet")?;
     pool.execute(&sql, &[])
@@ -956,10 +957,10 @@ pub async fn truncate_table(
 
 pub async fn drop_table(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let sql = ddl_sql::drop_table(pool.engine(), &table_name)
         .ok_or("Dropping tables is not available for this database engine yet")?;
     pool.execute(&sql, &[])
@@ -970,12 +971,12 @@ pub async fn drop_table(
 
 pub async fn duplicate_table(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     source_table: String,
     new_table: String,
     include_data: bool,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let statements =
         ddl_sql::duplicate_table(pool.engine(), &source_table, &new_table, include_data)
             .ok_or("Duplicating tables is not available for this database engine yet")?;
@@ -984,17 +985,17 @@ pub async fn duplicate_table(
         .map_err(|e| e.context("Failed to duplicate table"))
 }
 
-pub async fn get_databases(state: &AppState, connection_string: String) -> CoreResult<Vec<String>> {
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+pub async fn get_databases(state: &AppState, session: SessionId) -> CoreResult<Vec<String>> {
+    let pool = crate::db::get_connection(state, &session).await?;
     crate::catalog::list_databases(&pool).await
 }
 
 pub async fn create_database(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     database_name: String,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let sql = ddl_sql::create_database(pool.engine(), &database_name)
         .ok_or("Creating databases is not available for this database engine")?;
     pool.execute(&sql, &[])
@@ -1005,11 +1006,11 @@ pub async fn create_database(
 
 pub async fn duplicate_database(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     source_database: String,
     target_database: String,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     match pool.engine_name() {
         "mysql" => {
             let create = ddl_sql::create_database(Engine::Mysql, &target_database)
@@ -1059,12 +1060,12 @@ pub async fn duplicate_database(
 
 pub async fn create_table(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
     columns: Vec<ColumnSchema>,
     foreign_keys: Vec<ForeignKeyInput>,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
 
     let engine = pool.engine();
 
@@ -1102,10 +1103,10 @@ pub async fn create_table(
 
 pub async fn delete_database(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     database_name: String,
 ) -> CoreResult<()> {
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
     let sql = ddl_sql::drop_database(pool.engine(), &database_name)
         .ok_or("Deleting databases is not available for this database engine")?;
     pool.execute(&sql, &[])
@@ -1116,18 +1117,18 @@ pub async fn delete_database(
 
 pub async fn get_table_data(
     state: &AppState,
-    connection_string: String,
+    session: SessionId,
     table_name: String,
     page: i32,
     page_size: i32,
     filters: FilterGroup,
     sort: Option<SortState>,
 ) -> CoreResult<TableDataResponse> {
-    let policy = crate::db::get_session_policy(state, &connection_string)?;
+    let policy = crate::db::get_session_policy(state, &session)?;
     let maximum_page_size = policy.query_row_limit.min(100_000);
     validate_table_page_request(page, page_size, maximum_page_size)?;
     let result_byte_limit = policy.query_result_limit_bytes;
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+    let pool = crate::db::get_connection(state, &session).await?;
     let offset = (page as i64 - 1) * page_size as i64;
 
     match pool {
@@ -1397,17 +1398,17 @@ pub type PathAuthorizer = dyn Fn(&std::path::Path) -> bool + Send + Sync;
 pub async fn export_schema(
     state: &AppState,
     is_allowed: &PathAuthorizer,
-    connection_string: String,
+    session: SessionId,
     directory_path: String,
 ) -> CoreResult<String> {
     use std::fs;
     use std::path::Path;
 
-    let pool = crate::db::get_connection(state, &connection_string).await?;
+    let pool = crate::db::get_connection(state, &session).await?;
 
     let engine = pool.engine();
 
-    let tables = get_tables(state, connection_string.clone()).await?;
+    let tables = get_tables(state, session.clone()).await?;
 
     let dir = Path::new(&directory_path).canonicalize().map_err(|_| {
         CoreError::not_found("The export directory does not exist or cannot be accessed")
@@ -1429,7 +1430,7 @@ pub async fn export_schema(
     // Read every schema first, so tables can be written in foreign-key order.
     let mut schemas: Vec<(String, Vec<ColumnSchema>)> = Vec::new();
     for table in tables {
-        let schema = match get_table_schema(state, connection_string.clone(), table.clone()).await {
+        let schema = match get_table_schema(state, session.clone(), table.clone()).await {
             Ok(cols) if engine == Engine::Mysql => mysql_full_types(&pool, &table, cols).await,
             other => other,
         };
@@ -1629,7 +1630,7 @@ async fn mysql_full_types(
 pub async fn import_schema(
     state: &AppState,
     is_allowed: &PathAuthorizer,
-    connection_string: String,
+    session: SessionId,
     directory_path: String,
 ) -> CoreResult<String> {
     use std::fs;
@@ -1647,7 +1648,7 @@ pub async fn import_schema(
         ));
     }
 
-    let pool = crate::db::get_write_connection(state, &connection_string).await?;
+    let pool = crate::db::get_write_connection(state, &session).await?;
 
     // By name: the export numbers its files so referenced tables come first.
     let mut entries: Vec<_> = fs::read_dir(dir)

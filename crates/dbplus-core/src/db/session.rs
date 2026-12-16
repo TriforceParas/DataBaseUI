@@ -1,8 +1,8 @@
 //! Opaque backend sessions: the UI only ever holds a `session:<uuid>` handle.
 
 use super::*;
+use crate::CoreError;
 use crate::CoreResult;
-use crate::{CoreError, ErrorKind};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -58,7 +58,7 @@ impl std::fmt::Display for SessionId {
 }
 
 pub struct SessionManager {
-    sessions: RwLock<HashMap<String, Session>>,
+    sessions: RwLock<HashMap<SessionId, Session>>,
 }
 
 pub struct NewSession {
@@ -89,7 +89,7 @@ impl SessionManager {
         Self::default()
     }
 
-    pub fn create_session(&self, config: NewSession) -> String {
+    pub fn create_session(&self, config: NewSession) -> SessionId {
         let NewSession {
             connection_id,
             database_name,
@@ -102,7 +102,7 @@ impl SessionManager {
             environment,
             transaction_pooler,
         } = config;
-        let id = SessionId::generate().to_string();
+        let id = SessionId::generate();
         let session = Session {
             connection_id,
             database_name,
@@ -122,7 +122,7 @@ impl SessionManager {
         id
     }
 
-    pub fn get_session(&self, id: &str) -> Option<Session> {
+    pub fn get_session(&self, id: &SessionId) -> Option<Session> {
         self.sessions
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -130,7 +130,11 @@ impl SessionManager {
             .cloned()
     }
 
-    pub fn find_session(&self, connection_id: i64, database_name: Option<&str>) -> Option<String> {
+    pub fn find_session(
+        &self,
+        connection_id: i64,
+        database_name: Option<&str>,
+    ) -> Option<SessionId> {
         self.sessions
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -142,7 +146,7 @@ impl SessionManager {
             .map(|(id, _)| id.clone())
     }
 
-    pub fn remove_session(&self, id: &str) {
+    pub fn remove_session(&self, id: &SessionId) {
         self.sessions
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -150,21 +154,18 @@ impl SessionManager {
     }
 }
 
-pub async fn get_connection(state: &AppState, connection_string: &str) -> CoreResult<PoolWrapper> {
-    if SessionId::parse(connection_string).is_ok() {
-        if let Some(session) = state.sessions.get_session(connection_string) {
-            return Ok(session.pool);
-        }
-        return Err(CoreError::not_found("Session expired or invalid"));
-    }
-    Err(CoreError::new(
-        ErrorKind::Connection,
-        "Raw database connection strings are not accepted; an active session is required"
-            .to_string(),
-    ))
+pub async fn get_connection(state: &AppState, session: &SessionId) -> CoreResult<PoolWrapper> {
+    state
+        .sessions
+        .get_session(session)
+        .map(|session| session.pool)
+        .ok_or_else(|| CoreError::not_found("Session expired or invalid"))
 }
 
-pub async fn get_write_connection(state: &AppState, session_id: &str) -> CoreResult<PoolWrapper> {
+pub async fn get_write_connection(
+    state: &AppState,
+    session_id: &SessionId,
+) -> CoreResult<PoolWrapper> {
     let session = state
         .sessions
         .get_session(session_id)
@@ -187,7 +188,7 @@ pub struct SessionPolicy {
     pub transaction_pooler: bool,
 }
 
-pub fn get_session_policy(state: &AppState, session_id: &str) -> CoreResult<SessionPolicy> {
+pub fn get_session_policy(state: &AppState, session_id: &SessionId) -> CoreResult<SessionPolicy> {
     let session = state
         .sessions
         .get_session(session_id)

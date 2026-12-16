@@ -367,7 +367,7 @@ impl TableView {
 
     /// `automatic` reloads (auto-refresh) keep the selection and stay out of the activity log.
     fn load(&mut self, automatic: bool, cx: &mut Context<Self>) {
-        let Some(session_id) = self.session.read(cx).session_id().map(str::to_string) else {
+        let Some(session_id) = self.session.read(cx).session_id().cloned() else {
             return;
         };
         self.loading = true;
@@ -816,7 +816,7 @@ impl TableView {
         if self.exporting {
             return;
         }
-        let Some(session_id) = self.session.read(cx).session_id().map(str::to_string) else {
+        let Some(session_id) = self.session.read(cx).session_id().cloned() else {
             return;
         };
         self.exporting = true;

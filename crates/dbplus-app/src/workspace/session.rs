@@ -2,6 +2,7 @@
 //! bounded backoff when the check fails and the app can authenticate silently. The session is
 //! closed when the window goes away.
 
+use dbplus_core::db::SessionId;
 use std::time::Duration;
 
 use dbplus_core::models::Connection;
@@ -15,7 +16,7 @@ pub struct WorkspaceSession {
     connection: Connection,
     /// Key under which manual credentials were handed over (used for the first session only).
     handoff_key: String,
-    session_id: Option<String>,
+    session_id: Option<SessionId>,
     loading: bool,
     reconnecting: bool,
     error: Option<String>,
@@ -51,8 +52,8 @@ impl WorkspaceSession {
         &self.connection
     }
 
-    pub fn session_id(&self) -> Option<&str> {
-        self.session_id.as_deref()
+    pub fn session_id(&self) -> Option<&SessionId> {
+        self.session_id.as_ref()
     }
 
     pub fn is_loading(&self) -> bool {
@@ -231,7 +232,7 @@ impl WorkspaceSession {
         done
     }
 
-    fn close_remote(&self, session: String, cx: &mut Context<Self>) {
+    fn close_remote(&self, session: SessionId, cx: &mut Context<Self>) {
         let backend = cx.global::<Services>().backend.clone();
         backend.spawn_detached({
             let state = backend.state().clone();

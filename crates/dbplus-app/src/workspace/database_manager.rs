@@ -242,8 +242,7 @@ impl DatabaseManager {
         let id = self.connection.id;
         let backend = cx.global::<Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let connection =
-                dbplus_core::ops::connection::get_connection_string(&s, id, None).await?;
+            let connection = dbplus_core::ops::connection::open_session(&s, id, None).await?;
             dbplus_core::ops::db_ops::get_databases(&s, connection).await
         });
         cx.spawn(async move |this, cx| {
@@ -279,7 +278,9 @@ impl DatabaseManager {
         work: F,
         cx: &mut Context<Self>,
     ) where
-        F: FnOnce(std::sync::Arc<dbplus_core::db::AppState>, String) -> Fut + Send + 'static,
+        F: FnOnce(std::sync::Arc<dbplus_core::db::AppState>, dbplus_core::db::SessionId) -> Fut
+            + Send
+            + 'static,
         Fut: std::future::Future<Output = dbplus_core::CoreResult<String>> + Send + 'static,
     {
         if self.busy {
@@ -291,8 +292,7 @@ impl DatabaseManager {
         let id = self.connection.id;
         let backend = cx.global::<Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let connection =
-                dbplus_core::ops::connection::get_connection_string(&s, id, None).await?;
+            let connection = dbplus_core::ops::connection::open_session(&s, id, None).await?;
             work(s, connection).await
         });
         cx.spawn(async move |this, cx| {

@@ -252,7 +252,7 @@ impl WorkspaceWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session_id) = self.session.read(cx).session_id().map(str::to_string) else {
+        let Some(session_id) = self.session.read(cx).session_id().cloned() else {
             return;
         };
         let view = self.table_views.get(tab_id).cloned();

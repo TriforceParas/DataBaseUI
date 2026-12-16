@@ -156,7 +156,7 @@ impl PoolWrapper {
 
     #[allow(clippy::too_many_arguments)]
     pub async fn new(
-        connection_string: Option<&str>,
+        session: Option<&str>,
         engine: Engine,
         host: &str,
         port: i32,
@@ -252,10 +252,10 @@ impl PoolWrapper {
             Ok(PoolWrapper::Oracle(Arc::new(std::sync::Mutex::new(
                 connection,
             ))))
-        } else if connection_string.is_some_and(|value| value.starts_with("mysql")) {
-            let connection_string = connection_string
+        } else if session.is_some_and(|value| value.starts_with("mysql")) {
+            let session = session
                 .ok_or_else(|| CoreError::invalid("Missing MySQL connection configuration"))?;
-            let mut options = MySqlConnectOptions::from_str(connection_string)
+            let mut options = MySqlConnectOptions::from_str(session)
                 .map_err(|_| CoreError::invalid("Invalid MySQL connection configuration"))?;
             if let Some(ca) = &tls.ca_certificate {
                 options = options.ssl_ca_from_pem(ca.as_bytes().to_vec());
@@ -288,10 +288,10 @@ impl PoolWrapper {
                 })?
                 .map_err(|error| CoreError::from(error).context("MySQL connection failed"))?;
             Ok(PoolWrapper::Mysql(pool))
-        } else if connection_string.is_some_and(|value| value.starts_with("postgres")) {
-            let connection_string = connection_string
+        } else if session.is_some_and(|value| value.starts_with("postgres")) {
+            let session = session
                 .ok_or_else(|| CoreError::invalid("Missing PostgreSQL connection configuration"))?;
-            let mut options = PgConnectOptions::from_str(connection_string)
+            let mut options = PgConnectOptions::from_str(session)
                 .map_err(|_| CoreError::invalid("Invalid PostgreSQL connection configuration"))?;
             if let Some(ca) = &tls.ca_certificate {
                 options = options.ssl_root_cert_from_pem(ca.as_bytes().to_vec());
@@ -332,9 +332,9 @@ impl PoolWrapper {
                 .map_err(|error| CoreError::from(error).context("PostgreSQL connection failed"))?;
             Ok(PoolWrapper::Postgres(pool))
         } else {
-            let connection_string = connection_string
+            let session = session
                 .ok_or_else(|| CoreError::invalid("Missing SQLite connection configuration"))?;
-            let options = SqliteConnectOptions::from_str(connection_string)
+            let options = SqliteConnectOptions::from_str(session)
                 .map_err(|_| CoreError::invalid("Invalid SQLite connection configuration"))?;
             let pool_options = SqlitePoolOptions::new()
                 .max_connections(5)

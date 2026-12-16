@@ -210,7 +210,7 @@ impl TableCreator {
         );
         let backend = cx.global::<Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::get_table_schema(&s, c, table).await
         });
         cx.spawn(async move |this, cx| {
@@ -313,7 +313,7 @@ impl TableCreator {
         let (id, database) = (self.connection_id, self.database.clone());
         let backend = cx.global::<Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::get_tables(&s, c).await
         });
         cx.spawn(async move |this, cx| {
@@ -335,7 +335,7 @@ impl TableCreator {
         let backend = cx.global::<Services>().backend.clone();
         let name = table.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::get_columns(&s, c, name).await
         });
         cx.spawn(async move |this, cx| {
@@ -367,7 +367,7 @@ impl TableCreator {
         self.busy = true;
         let name = table.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::create_table(&s, c, name, columns, keys).await
         });
         cx.spawn(async move |this, cx| {

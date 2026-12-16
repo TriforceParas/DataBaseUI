@@ -35,7 +35,7 @@ impl WorkspaceWindow {
         let list = tables.clone();
         let backend = cx.global::<crate::services::Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, db).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, db).await?;
             let mut schemas = std::collections::HashMap::new();
             for table in list {
                 // A table that cannot be read is left out.
@@ -183,7 +183,7 @@ impl WorkspaceWindow {
         let name = table.to_string();
         let backend = cx.global::<crate::services::Services>().backend.clone();
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, cid, db).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, cid, db).await?;
             dbplus_core::ops::db_ops::get_table_schema(&s, c, name).await
         });
         let statement = format!("SHOW COLUMNS FROM {table}");
@@ -287,7 +287,7 @@ impl WorkspaceWindow {
         let backend = cx.global::<crate::services::Services>().backend.clone();
         let (cdb, cname) = (db.clone(), name.clone());
         let task = backend.call(move |s| async move {
-            let c = dbplus_core::ops::connection::get_connection_string(&s, id, cdb).await?;
+            let c = dbplus_core::ops::connection::open_session(&s, id, cdb).await?;
             dbplus_core::ops::db_ops::get_table_schema(&s, c, cname).await
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -416,8 +416,7 @@ impl WorkspaceWindow {
         let backend = cx.global::<crate::services::Services>().backend.clone();
         let task_op = op.clone();
         let task = backend.call(move |s| async move {
-            let connection =
-                dbplus_core::ops::connection::get_connection_string(&s, id, database).await?;
+            let connection = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             match task_op {
                 TableOp::Duplicate {
                     source,

@@ -94,7 +94,7 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>>
     )
     .await?;
 
-    // Check if connections table has old schema (connection_string column)
+    // Check if connections table has old schema (session column)
     let connections_sql: String = sqlx::query_scalar(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='connections'",
     )
@@ -103,7 +103,7 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>>
     .unwrap_or(None)
     .unwrap_or_default();
 
-    let needs_migration = connections_sql.contains("connection_string");
+    let needs_migration = connections_sql.contains("session");
     if needs_migration {
         migrate_legacy_connections(&pool).await?;
     }
@@ -575,7 +575,7 @@ const CONNECTIONS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connections (
             FOREIGN KEY(tls_certificate_id) REFERENCES tls_certificates(id) ON DELETE SET NULL
         );";
 
-/// Rebuilds a pre-1.0 `connections` table (single `connection_string` column) in the current
+/// Rebuilds a pre-1.0 `connections` table (single `session` column) in the current
 /// schema. Runs in one transaction: if any row fails to copy, nothing changes and startup fails
 /// closed instead of dropping the user's saved connections. Credentials embedded in the old
 /// strings are not carried over; they must be re-added to the vault.
@@ -597,15 +597,14 @@ async fn migrate_legacy_connections(pool: &Pool<Sqlite>) -> CoreResult<()> {
         .await
         .map_err(|e| fail("create table", e))?;
 
-    let old_connections: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT id, name, connection_string, datetime(created_at) FROM connections_old",
-    )
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|e| fail("read old rows", e))?;
+    let old_connections: Vec<(i64, String, String, String)> =
+        sqlx::query_as("SELECT id, name, session, datetime(created_at) FROM connections_old")
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| fail("read old rows", e))?;
 
-    for (id, name, connection_string, created_at) in &old_connections {
-        let (db_type, host, port, database_name) = parse_connection_string(connection_string);
+    for (id, name, session, created_at) in &old_connections {
+        let (db_type, host, port, database_name) = parse_connection_string(session);
         sqlx::query(
             "INSERT INTO connections (id, name, db_type, host, port, database_name, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -753,13 +752,13 @@ mod migration_tests {
         }
         sqlx::query(
             "CREATE TABLE connections (id INTEGER PRIMARY KEY, name TEXT NOT NULL, \
-             connection_string TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+             session TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO connections (id, name, connection_string) VALUES \
+            "INSERT INTO connections (id, name, session) VALUES \
              (7, 'prod', 'postgres://u:p@db.example.com:5433/app'), \
              (9, 'local', 'mysql://root@localhost:3306/shop')",
         )
@@ -822,7 +821,7 @@ mod migration_tests {
         .await
         .unwrap();
         assert_eq!(legacy_rows, 2);
-        assert!(still_legacy.contains("connection_string"));
+        assert!(still_legacy.contains("session"));
     }
 
     #[tokio::test]

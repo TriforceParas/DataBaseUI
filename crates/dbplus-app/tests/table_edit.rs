@@ -163,7 +163,7 @@ async fn edits_inserts_and_deletes_are_queued_shown_and_applied(cx: &mut TestApp
         let columns = v.loaded_columns().to_vec();
         (
             v.changes().batch("users", &columns, None),
-            session.read(cx).session_id().unwrap().to_string(),
+            session.read(cx).session_id().unwrap().clone(),
         )
     });
     assert_eq!(batch.len(), 3);

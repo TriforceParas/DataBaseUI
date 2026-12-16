@@ -86,7 +86,7 @@ async fn a_sqlite_session_connects_reports_health_and_closes(cx: &mut TestAppCon
         s2.read_with(cx, |s, _| s.session_id().is_some())
     })
     .await;
-    let id = session.read_with(cx, |s, _| s.session_id().unwrap().to_string());
+    let id = session.read_with(cx, |s, _| s.session_id().unwrap().clone());
     let s2 = session.clone();
     wait_until(cx, move |cx| {
         s2.read_with(cx, |s, _| {

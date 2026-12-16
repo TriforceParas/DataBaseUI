@@ -81,7 +81,7 @@ impl CompletionProvider for SqlProvider {
         let schema = self.schema.clone();
         let offered = self.offered_snippets.clone();
         let wanted = missing_columns(&text, offset, &schema.borrow());
-        let session_id = self.session.read(cx).session_id().map(str::to_string);
+        let session_id = self.session.read(cx).session_id().cloned();
         let backend = cx.global::<Services>().backend.clone();
         // Columns are fetched once per table; failures are cached as empty so typing stays fast.
         let fetches: Vec<_> = match session_id {

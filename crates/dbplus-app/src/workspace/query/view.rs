@@ -1105,7 +1105,7 @@ impl QueryView {
         if query.trim().is_empty() || self.output.loading {
             return;
         }
-        let Some(session_id) = self.session.read(cx).session_id().map(str::to_string) else {
+        let Some(session_id) = self.session.read(cx).session_id().cloned() else {
             return;
         };
         self.output = Output {

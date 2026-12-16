@@ -318,6 +318,13 @@ pub fn is_null(value: &str) -> bool {
     value == "NULL"
 }
 
+/// `(opacity, scale)` of the cell editor `elapsed` seconds after it opened: from 0 and 0.98 to 1
+/// over 0.12 s ease-out (`cell-editor-in`, AN-10).
+pub fn pop_in(elapsed: f32) -> (f32, f32) {
+    let p = crate::ui::easing::ease_out((elapsed / 0.12).clamp(0.0, 1.0));
+    (p, 0.98 + 0.02 * p)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -426,5 +433,17 @@ mod tests {
         assert_eq!(column_width("x", [500usize].into_iter(), false), 320.0);
         let w = column_width("created_at", [19usize].into_iter(), true);
         assert!(w > 80.0 && w < 320.0);
+    }
+
+    #[test]
+    fn the_cell_editor_pops_in_over_120_ms() {
+        assert_eq!(super::pop_in(0.0), (0.0, 0.98));
+        let (o, s) = super::pop_in(0.06);
+        assert!(
+            o > 0.5 && o < 1.0 && s > 0.98 && s < 1.0,
+            "ease-out is past half way"
+        );
+        assert_eq!(super::pop_in(0.12), (1.0, 1.0));
+        assert_eq!(super::pop_in(5.0), (1.0, 1.0));
     }
 }

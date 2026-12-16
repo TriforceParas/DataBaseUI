@@ -771,3 +771,73 @@ async fn with_the_change_log_off_the_edit_pane_writes_once_on_update(cx: &mut Te
     assert_eq!(workspace.read_with(cx, |w, cx| w.pending_total(cx)), 0);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn dragging_a_tab_slides_the_others_and_reorders_on_release(cx: &mut TestAppContext) {
+    use gpui::{point, px, Modifiers, MouseButton};
+    let (session, dir) = setup(cx, "tab-drag");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (workspace, cx) =
+        cx.add_window_view(|window, cx| WorkspaceWindow::new(session.clone(), window, cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| {
+            w.open_logs(window, cx);
+            w.open_table_creator(cx);
+            w.open_diagram(window, cx);
+        })
+    });
+    for _ in 0..500 {
+        cx.update(|window, _| window.refresh());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        if workspace.read_with(cx, |w, _| w.tab_slots().len() == 3) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let titles = |cx: &mut gpui::VisualTestContext| {
+        workspace.read_with(cx, |w, _| {
+            w.tabs()
+                .all()
+                .iter()
+                .map(|t| t.title.clone())
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = titles(cx);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let slots = workspace.read_with(cx, |w, _| w.tab_slots());
+    assert_eq!(slots.len(), 3);
+    let y = px(workspace
+        .read_with(cx, |w, _| w.tab_row_centre())
+        .expect("tab row"));
+    let start = slots[0].left + 10.0;
+    let end = slots[2].left + slots[2].width - 5.0;
+
+    cx.simulate_mouse_down(point(px(start), y), MouseButton::Left, Modifiers::none());
+    for step in 1..=8 {
+        let x = start + (end - start) * step as f32 / 8.0;
+        cx.simulate_mouse_move(point(px(x), y), Some(MouseButton::Left), Modifiers::none());
+    }
+    // Mid-drag: nothing reordered yet, the dragged tab is over the last slot.
+    assert_eq!(titles(cx), before);
+    assert_eq!(
+        workspace.read_with(cx, |w, _| w.tab_motion().over()),
+        Some(2)
+    );
+
+    cx.simulate_mouse_up(point(px(end), y), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        titles(cx),
+        vec![before[1].clone(), before[2].clone(), before[0].clone()]
+    );
+    assert!(!workspace.read_with(cx, |w, _| w.tab_motion().is_dragging()));
+    let _ = std::fs::remove_dir_all(dir);
+}

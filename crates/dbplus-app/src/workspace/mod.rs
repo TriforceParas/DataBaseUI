@@ -29,6 +29,7 @@ pub mod schema_info;
 mod session;
 pub mod sidebar;
 mod tab_bar;
+pub mod tab_motion;
 pub mod table_creator;
 pub mod table_settings;
 mod table_view;

@@ -97,6 +97,8 @@ pub struct QueryView {
     cursor: Cursor,
     statements: usize,
     results_visible: bool,
+    /// 0 collapsed .. 1 open; the pane height eases between them over 0.2 s (AN-17).
+    results_anim: crate::ui::transition::Transition,
     results_height: f32,
     resizing: Option<f32>,
     saved_query_id: Option<i64>,
@@ -248,6 +250,11 @@ impl QueryView {
             },
             statements: 0,
             results_visible: true,
+            results_anim: crate::ui::transition::Transition::new(
+                std::time::Duration::from_millis(200),
+                crate::ui::easing::ease,
+                1.0,
+            ),
             results_height: 300.0,
             resizing: None,
             saved_query_id,
@@ -603,6 +610,17 @@ impl QueryView {
 
     pub fn toggle_results(&mut self, cx: &mut Context<Self>) {
         self.results_visible = !self.results_visible;
+        let target = if self.results_visible { 1.0 } else { 0.0 };
+        if cx.reduce_motion() {
+            self.results_anim = crate::ui::transition::Transition::new(
+                std::time::Duration::from_millis(200),
+                crate::ui::easing::ease,
+                target,
+            );
+        } else {
+            self.results_anim
+                .set_target(target, std::time::Instant::now());
+        }
         cx.notify();
     }
 
@@ -612,6 +630,12 @@ impl QueryView {
 
     pub fn results_height(&self) -> f32 {
         self.results_height
+    }
+
+    /// The pane height drawn now, part way through the open/close transition.
+    pub fn drawn_results_height(&self) -> f32 {
+        let level = self.results_anim.level(std::time::Instant::now());
+        COLLAPSED_HEIGHT + (self.results_height - COLLAPSED_HEIGHT) * level
     }
 
     fn drag_to(&mut self, y: f32, cx: &mut Context<Self>) {
@@ -898,12 +922,16 @@ impl QueryView {
     fn results_panel(
         &mut self,
         t: &crate::theme::Tokens,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = *t;
         let accent = hsla(t.accent_primary);
         let visible = self.results_visible;
+        if self.results_anim.is_animating(std::time::Instant::now()) {
+            window.request_animation_frame();
+        }
+        let drawn_height = self.drawn_results_height();
         let output = self.output.clone();
         let sets = output.sets.clone();
         let view = self.view;
@@ -1235,11 +1263,7 @@ impl QueryView {
         v_flex()
             .relative()
             .flex_none()
-            .h(r(if visible {
-                self.results_height
-            } else {
-                COLLAPSED_HEIGHT
-            }))
+            .h(r(drawn_height))
             .when(visible, |el| el.min_h(r(MIN_HEIGHT)))
             .bg(hsla(t.bg_primary))
             .border_t_1()

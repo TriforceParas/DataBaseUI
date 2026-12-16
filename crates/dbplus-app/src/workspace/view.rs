@@ -42,6 +42,7 @@ pub struct WorkspaceWindow {
     sidebar_anim: crate::ui::transition::Transition,
     search: String,
     tabs_scroll: ScrollHandle,
+    tab_motion: super::tab_motion::TabMotion,
     table_views: std::collections::HashMap<String, Entity<TableView>>,
     /// What was last written to the remembered tabs, so unchanged tabs cost no write.
     remembered: Vec<RememberedTab>,
@@ -123,6 +124,7 @@ impl WorkspaceWindow {
             ),
             search: String::new(),
             tabs_scroll: ScrollHandle::new(),
+            tab_motion: Default::default(),
             table_views: std::collections::HashMap::new(),
             remembered: Vec::new(),
             pending_queries: Vec::new(),
@@ -702,6 +704,45 @@ impl WorkspaceWindow {
         cx.notify();
     }
 
+    pub(super) fn drag_tab(&mut self, from: usize, grab: f32, x: f32, cx: &mut Context<Self>) {
+        let ids = self.tab_ids();
+        let drawn = self.tab_slots();
+        self.tab_motion
+            .drag_to(&ids, &drawn, from, grab, x, std::time::Instant::now());
+        cx.notify();
+    }
+
+    /// The drag ended (dropped on the strip or released anywhere: like dnd-kit with its
+    /// horizontal-axis modifier, the last slot the tab was over counts).
+    pub(super) fn finish_tab_drag(&mut self, cx: &mut Context<Self>) {
+        let ids = self.tab_ids();
+        if let Some((from, to)) = self.tab_motion.finish(&ids, std::time::Instant::now()) {
+            self.reorder_tabs(from, to, cx);
+        }
+        cx.notify();
+    }
+
+    /// Where the tabs were last drawn and the drag in progress (tests).
+    pub fn tab_motion(&self) -> &super::tab_motion::TabMotion {
+        &self.tab_motion
+    }
+
+    /// Where the tabs are drawn now, in window pixels.
+    pub fn tab_slots(&self) -> Vec<super::tab_motion::Slot> {
+        super::tab_bar::slots(&self.tabs_scroll, self.tabs.all().len())
+    }
+
+    /// Vertical centre of the tab row, in window pixels (tests).
+    pub fn tab_row_centre(&self) -> Option<f32> {
+        self.tabs_scroll
+            .bounds_for_item(0)
+            .map(|b| f32::from(b.center().y))
+    }
+
+    fn tab_ids(&self) -> Vec<String> {
+        self.tabs.all().iter().map(|t| t.id.clone()).collect()
+    }
+
     pub(super) fn reorder_tabs(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         self.tabs.reorder(from, to);
         cx.notify();
@@ -1015,6 +1056,10 @@ impl Render for WorkspaceWindow {
             }
             _ => None,
         };
+        // A tab drag released off the strip ends without a drop event.
+        if self.tab_motion.is_dragging() && !cx.has_active_drag() {
+            self.finish_tab_drag(cx);
+        }
         let now = std::time::Instant::now();
         let sidebar_level = self.sidebar_anim.level(now);
         if self.sidebar_anim.is_animating(now) {
@@ -1124,12 +1169,14 @@ impl Render for WorkspaceWindow {
                             .bg(hsla(t.bg_primary))
                             .child(super::tab_bar::render(
                                 &self.tabs,
+                                &self.tab_motion,
                                 &self.tabs_scroll,
                                 |tab| {
                                     (tab.kind == super::tabs::TabKind::Table)
                                         .then(|| tag_colors.get(&tab.title).cloned())
                                         .flatten()
                                 },
+                                window,
                                 cx,
                             ))
                             .child(content),

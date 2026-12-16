@@ -392,3 +392,19 @@ async fn tab_accepts_the_selected_suggestion_and_indents_otherwise(cx: &mut Test
     view.read_with(cx, |v, cx| assert_eq!(v.text(cx), "SELECT\n    "));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_results_pane_eases_open_and_closed(cx: &mut TestAppContext) {
+    let (_window, view, dir) = open(cx, "results-anim").await;
+    view.read_with(cx, |v, _| assert_eq!(v.drawn_results_height(), 300.0));
+    view.update(cx, |v, cx| v.toggle_results(cx));
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let mid = view.read_with(cx, |v, _| v.drawn_results_height());
+    assert!(mid > 34.0 && mid < 300.0, "part way: {mid}");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    view.read_with(cx, |v, _| assert_eq!(v.drawn_results_height(), 34.0));
+    view.update(cx, |v, cx| v.toggle_results(cx));
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    view.read_with(cx, |v, _| assert_eq!(v.drawn_results_height(), 300.0));
+    let _ = std::fs::remove_dir_all(dir);
+}

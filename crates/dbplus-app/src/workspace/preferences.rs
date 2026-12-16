@@ -45,6 +45,8 @@ pub struct Preferences {
     /// Interface and code font pickers, made the first time the Fonts section is shown (listing
     /// the installed fonts takes a moment).
     fonts: Option<(Entity<FontPicker>, Entity<FontPicker>)>,
+    /// Change-log switch position, 0 off .. 1 on, sliding over 0.4 s (AN-21).
+    switch: crate::ui::transition::Transition,
 }
 
 /// "100%" style label of a zoom factor.
@@ -62,6 +64,15 @@ impl Preferences {
             preview_drawn: Default::default(),
             dragging: false,
             fonts: None,
+            switch: crate::ui::transition::Transition::new(
+                std::time::Duration::from_millis(400),
+                crate::ui::easing::ease,
+                if cx.global::<Services>().prefs.enable_change_log {
+                    1.0
+                } else {
+                    0.0
+                },
+            ),
         }
     }
 
@@ -88,6 +99,11 @@ impl Preferences {
         let ui = cx.new(|cx| FontPicker::new(FontKind::Interface, all.clone(), window, cx));
         let code = cx.new(|cx| FontPicker::new(FontKind::Code, all, window, cx));
         (ui, code)
+    }
+
+    /// Where the change-log switch knob is drawn now, 0 off .. 1 on.
+    pub fn switch_level(&self) -> f32 {
+        self.switch.level(std::time::Instant::now())
     }
 
     pub fn select(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -126,6 +142,16 @@ impl Preferences {
         let services = cx.global_mut::<Services>();
         services.prefs.enable_change_log = enabled;
         services.save_prefs();
+        let target = if enabled { 1.0 } else { 0.0 };
+        if cx.reduce_motion() {
+            self.switch = crate::ui::transition::Transition::new(
+                std::time::Duration::from_millis(400),
+                crate::ui::easing::ease,
+                target,
+            );
+        } else {
+            self.switch.set_target(target, std::time::Instant::now());
+        }
         cx.refresh_windows();
         cx.notify();
     }
@@ -504,7 +530,15 @@ impl Render for Preferences {
                 )
                 .into_any_element(),
             Section::Settings => {
-                let on = prefs.enable_change_log;
+                let now = std::time::Instant::now();
+                let level = self.switch.level(now);
+                if self.switch.is_animating(now) {
+                    window.request_animation_frame();
+                }
+                let track = hsla(t.accent_primary.mix(
+                    level * 100.0,
+                    crate::theme::Color::parse("#cccccc").expect("colour"),
+                ));
                 v_flex()
                     .child(heading("Application Settings"))
                     .child(
@@ -536,12 +570,12 @@ impl Render for Preferences {
                                     .rounded(r(26.0))
                                     .relative()
                                     .cursor_pointer()
-                                    .bg(if on { accent } else { gpui_kit::rgb(0xcccccc).into() })
+                                    .bg(track)
                                     .child(
                                         div()
                                             .absolute()
                                             .bottom(r(4.0))
-                                            .left(r(if on { 26.0 } else { 4.0 }))
+                                            .left(r(4.0 + 22.0 * level))
                                             .size(r(18.0))
                                             .rounded_full()
                                             .bg(gpui_kit::white()),

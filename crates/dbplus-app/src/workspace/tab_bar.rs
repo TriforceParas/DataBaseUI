@@ -6,6 +6,20 @@ use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::tab_motion::{Slot, TabMotion};
+
+/// Where the tabs are drawn now, in window pixels: the strip records each tab's layout box on
+/// its scroll handle; the scroll offset moves them on screen.
+pub fn slots(scroll: &ScrollHandle, count: usize) -> Vec<Slot> {
+    let shift = f32::from(scroll.offset().x);
+    (0..count)
+        .filter_map(|i| scroll.bounds_for_item(i))
+        .map(|b| Slot {
+            left: f32::from(b.origin.x) + shift,
+            width: f32::from(b.size.width),
+        })
+        .collect()
+}
 use super::tabs::{Tab, TabKind, Tabs};
 use super::view::WorkspaceWindow;
 use crate::theme::gpui_theme::{hsla, AppTheme};
@@ -15,28 +29,19 @@ use crate::ui::{icon, r, schema_icon};
 
 pub const HEIGHT: f32 = 40.0;
 
-/// Dragged tab: its current index.
+/// Dragged tab: its index and where in it the pointer pressed (set when the drag starts).
 #[derive(Clone)]
-struct DragTab(usize);
+struct DragTab {
+    index: usize,
+    grab: std::rc::Rc<std::cell::Cell<f32>>,
+}
 
-struct TabGhost(String);
+/// The tab itself follows the pointer (as dnd-kit moves the tab), so the drag shows no copy.
+struct NoGhost;
 
-impl Render for TabGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = *cx.global::<AppTheme>().tokens();
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(r(32.0))
-            .px(r(14.0))
-            .flex()
-            .items_center()
-            .rounded_t(r(6.0))
-            .border_1()
-            .border_color(hsla(t.border_color))
-            .bg(hsla(t.bg_tertiary))
-            .opacity(0.82)
-            .text_size(r(13.6))
-            .text_color(hsla(t.text_primary))
-            .child(self.0.clone())
     }
 }
 
@@ -55,11 +60,18 @@ fn tab_icon(kind: TabKind, color: Hsla) -> AnyElement {
 /// `tag_color` gives a table tab its tag's colour (resolved by the caller from the sidebar data).
 pub fn render(
     tabs: &Tabs,
+    motion: &TabMotion,
     scroll: &ScrollHandle,
     tag_color: impl Fn(&Tab) -> Option<String>,
+    window: &mut Window,
     cx: &mut Context<WorkspaceWindow>,
 ) -> impl IntoElement {
     let t = *cx.global::<AppTheme>().tokens();
+    let now = std::time::Instant::now();
+    if motion.is_animating(now) {
+        window.request_animation_frame();
+    }
+    let dragged = motion.dragged();
     let active = tabs.active_id().map(str::to_string);
     let items: Vec<AnyElement> = tabs
         .all()
@@ -77,9 +89,13 @@ pub fn render(
                 tab.id.clone(),
                 tab.id.clone(),
             );
+            let offset = motion.offset(index, &tab.id, now);
             h_flex()
                 .id(SharedString::from(format!("tab-{}", tab.id)))
                 .group("tab")
+                .relative()
+                .left(px(offset))
+                .when(dragged == Some(index), |el| el.opacity(0.82))
                 .flex_none()
                 .items_center()
                 .gap(r(7.0))
@@ -133,17 +149,16 @@ pub fn render(
                             this.close_tab(&close_id, cx);
                         })),
                 )
-                .on_drag(DragTab(index), {
-                    let title = tab.title.clone();
-                    move |_, _, _, cx| {
-                        let title = title.clone();
-                        cx.new(|_| TabGhost(title))
-                    }
-                })
-                .drag_over::<DragTab>(move |s, _, _, _| s.bg(hsla(t.bg_tertiary.with_alpha(0.55))))
-                .on_drop(cx.listener(move |this, drag: &DragTab, _, cx| {
-                    this.reorder_tabs(drag.0, index, cx)
-                }))
+                .on_drag(
+                    DragTab {
+                        index,
+                        grab: Default::default(),
+                    },
+                    |drag, offset, _, cx| {
+                        drag.grab.set(f32::from(offset.x));
+                        cx.new(|_| NoGhost)
+                    },
+                )
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     if event.click_count() >= 2 {
                         this.pin_tab(&pin_id, cx);
@@ -173,6 +188,14 @@ pub fn render(
                 .px(r(8.0))
                 .overflow_x_scroll()
                 .track_scroll(scroll)
+                .on_drag_move::<DragTab>(cx.listener(
+                    |this, event: &DragMoveEvent<DragTab>, _, cx| {
+                        let drag = event.drag(cx).clone();
+                        let x = f32::from(event.event.position.x);
+                        this.drag_tab(drag.index, drag.grab.get(), x, cx);
+                    },
+                ))
+                .on_drop(cx.listener(|this, _: &DragTab, _, cx| this.finish_tab_drag(cx)))
                 .border_b_1()
                 .border_color(hsla(t.border_color))
                 .on_scroll({

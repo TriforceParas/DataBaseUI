@@ -56,6 +56,8 @@ struct CellEditor {
     row: usize,
     col: usize,
     text: Entity<TextareaState>,
+    /// When it opened, for the 0.12 s pop-in (AN-10).
+    opened: std::time::Instant,
     _subscription: Subscription,
 }
 
@@ -196,6 +198,7 @@ impl DataGrid {
             row: cell.row,
             col: cell.col,
             text,
+            opened: cx.background_executor().now(),
             _subscription: subscription,
         });
         cx.notify();
@@ -670,7 +673,7 @@ impl Render for DataGrid {
             }
         }
         let unit = f32::from(window.rem_size()) / 16.0;
-        self.grid(&t, unit, cx)
+        self.grid(&t, unit, window, cx)
     }
 }
 
@@ -679,6 +682,7 @@ impl DataGrid {
         &mut self,
         t: &crate::theme::Tokens,
         unit: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = *t;
@@ -866,7 +870,7 @@ impl DataGrid {
                             .child(body),
                     ),
             )
-            .children(self.editor_overlay(&t, unit, cx))
+            .children(self.editor_overlay(&t, unit, window, cx))
     }
 
     /// The floating editor, two columns wide and three rows tall, kept inside the grid.
@@ -874,9 +878,23 @@ impl DataGrid {
         &self,
         t: &crate::theme::Tokens,
         unit: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let editor = self.editor.as_ref()?;
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(editor.opened)
+            .as_secs_f32();
+        let (appear, scale) = if cx.reduce_motion() {
+            (1.0, 1.0)
+        } else {
+            model::pop_in(elapsed)
+        };
+        if appear < 1.0 {
+            window.request_animation_frame();
+        }
         let t = *t;
         let cell_w = self.widths.get(editor.col).copied().unwrap_or(120.0);
         let left_of_cell: f32 = CHECK_WIDTH
@@ -902,6 +920,12 @@ impl DataGrid {
             .min((view_h - 16.0 - 28.0).max(60.0));
         let left = cell_left.min(view_w - 8.0 - width).max(8.0);
         let top = cell_top.min(view_h - 8.0 - height - 28.0).max(8.0);
+        // `scale(0.98)` about the centre: GPUI cannot scale a box, so it is drawn that much
+        // smaller and centred on where it ends up.
+        let (full_w, full_h) = (width, height + 28.0);
+        let left = left + full_w * (1.0 - scale) / 2.0;
+        let top = top + full_h * (1.0 - scale) / 2.0;
+        let (width, height) = (width * scale, full_h * scale - 28.0);
         let value = editor.text.read(cx).value().to_string();
         let lines = value.split('\n').count();
         let count = format!(
@@ -927,6 +951,7 @@ impl DataGrid {
         };
         let hint = |keys: Vec<&'static str>, text: &'static str| {
             h_flex()
+                .flex_none()
                 .items_center()
                 .children(keys.into_iter().map(key))
                 .child(text)
@@ -945,6 +970,7 @@ impl DataGrid {
                 .border_2()
                 .border_color(hsla(t.accent_primary))
                 .rounded(r(8.0))
+                .opacity(appear)
                 .shadow(vec![BoxShadow {
                     color: hsla(Color {
                         r: 0,
@@ -985,10 +1011,19 @@ impl DataGrid {
                         .bg(hsla(t.bg_secondary))
                         .border_t_1()
                         .border_color(hsla(t.border_color))
-                        .child(hint(vec![KEYS.enter], "save"))
-                        .child(hint(vec![KEYS.shift, KEYS.enter], "new line"))
-                        .child(hint(vec![KEYS.escape], "cancel"))
-                        .child(div().ml_auto().child(count)),
+                        // The hints give way when the editor is narrow; the count never does.
+                        .child(
+                            h_flex()
+                                .id("cell-editor-hints")
+                                .flex_1()
+                                .min_w_0()
+                                .gap(r(12.0))
+                                .overflow_hidden()
+                                .child(hint(vec![KEYS.enter], "save"))
+                                .child(hint(vec![KEYS.shift, KEYS.enter], "new line"))
+                                .child(hint(vec![KEYS.escape], "cancel")),
+                        )
+                        .child(div().id("cell-editor-count").flex_none().child(count)),
                 )
                 .into_any_element(),
         )

@@ -509,22 +509,22 @@ One row per spec item. These are checked side by side with the React build; a fe
 | AN-07 | Spinner arc dash                    | In progress |
 | AN-08 | Refresh icon spin (CCW)             | In progress |
 | AN-09 | Diagram-export link draw            | Deferred    |
-| AN-10 | Cell editor pop-in                  | Not started |
-| AN-11 | Pending-changes rotating border     | Not started |
+| AN-10 | Cell editor pop-in                  | In progress |
+| AN-11 | Pending-changes rotating border     | In progress |
 | AN-12 | Row highlight after apply           | In progress |
 | AN-13 | Toast enter/exit + 3 s auto-dismiss | In progress |
 | AN-14 | Sidebar name marquee                | Deferred    |
-| AN-15 | Sidebar open/close                  | Not started |
+| AN-15 | Sidebar open/close                  | In progress |
 | AN-16 | Changelog / edit-pane slide         | In progress |
-| AN-17 | Results pane height                 | Not started |
+| AN-17 | Results pane height                 | In progress |
 | AN-18 | Saved-query run button reveal       | Deferred    |
 | AN-19 | Select chevron rotate               | Deferred    |
 | AN-20 | Theme card hover lift               | Deferred    |
-| AN-21 | Change-log toggle switch            | Not started |
+| AN-21 | Change-log toggle switch            | In progress |
 | AN-22 | Update progress bar                 | In progress |
 | AN-23 | Diagram focus fades                 | Deferred    |
-| AN-24 | Tab drag reorder motion             | Not started |
-| AN-25 | Sidebar drag overlay                | Not started |
+| AN-24 | Tab drag reorder motion             | In progress |
+| AN-25 | Sidebar drag overlay                | In progress |
 | AN-26 | Tag swatch hover                    | Deferred    |
 | AN-27 | Editor caret and smooth scrolling   | Not started |
 

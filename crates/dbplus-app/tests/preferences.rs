@@ -32,6 +32,12 @@ async fn preferences_persist_their_settings(cx: &mut TestAppContext) {
         assert_eq!(saved.default_export_path, "/tmp/exports");
         assert!(!saved.enable_change_log);
     });
+    // The switch knob slides over 0.4 s instead of jumping.
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let mid = prefs.read_with(cx, |p, _| p.switch_level());
+    assert!(mid > 0.0 && mid < 1.0, "part way: {mid}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(prefs.read_with(cx, |p, _| p.switch_level()), 0.0);
     prefs.update(cx, |p, cx| p.set_zoom(9.0, cx));
     cx.update(|cx| assert!((cx.global::<Services>().prefs.zoom - 2.0).abs() < 1e-9));
     let _ = std::fs::remove_dir_all(dir);

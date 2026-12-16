@@ -318,8 +318,7 @@ impl Render for CommandPalette {
 
 #[cfg(test)]
 mod tests {
-    use super::{key_label, matches};
-    use gpui_kit::{KeyBinding, NoAction};
+    use super::matches;
 
     #[test]
     fn filtering_ranks_prefixes_then_word_starts_then_pieces_then_letters() {
@@ -340,6 +339,8 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn key_labels_read_like_monaco() {
+        use super::key_label;
+        use gpui_kit::{KeyBinding, NoAction};
         let label = |keys: &'static str| key_label(&KeyBinding::new(keys, NoAction, None));
         assert_eq!(label("ctrl-shift-l"), "Ctrl+Shift+L");
         assert_eq!(label("alt-up"), "Alt+UpArrow");

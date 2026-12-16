@@ -249,7 +249,7 @@ async fn keyboard_shortcuts_run_the_statement_and_all_statements(cx: &mut TestAp
     });
     cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
     cx.update(|_, cx| view.update(cx, |v, cx| v.set_selection(0..0, cx)));
-    cx.simulate_keystrokes("ctrl-enter");
+    cx.simulate_keystrokes("secondary-enter");
     for _ in 0..3000 {
         cx.run_until_parked();
         if view.read_with(cx, |v, _| {
@@ -263,7 +263,7 @@ async fn keyboard_shortcuts_run_the_statement_and_all_statements(cx: &mut TestAp
         assert_eq!(v.output().sets.len(), 1);
         assert_eq!(v.output().sets[0].columns, ["first"]);
     });
-    cx.simulate_keystrokes("ctrl-shift-enter");
+    cx.simulate_keystrokes("secondary-shift-enter");
     for _ in 0..3000 {
         cx.run_until_parked();
         if view.read_with(cx, |v, _| !v.output().loading && v.output().sets.len() == 2) {
@@ -590,19 +590,19 @@ async fn monaco_editing_keys_work_and_undo_in_one_step(cx: &mut TestAppContext) 
     view.update(cx, |v, cx| v.set_selection(2..2, cx));
     cx.simulate_keystrokes("alt-down");
     assert_eq!(text_of(&view, cx), "from t\nselect id\nwhere id = 1");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(text_of(&view, cx), text);
 
     // Ctrl+/ comments the line and toggles back.
     view.update(cx, |v, cx| v.set_selection(12..12, cx));
-    cx.simulate_keystrokes("ctrl-/");
+    cx.simulate_keystrokes("secondary-/");
     assert_eq!(text_of(&view, cx), "select id\n-- from t\nwhere id = 1");
-    cx.simulate_keystrokes("ctrl-/");
+    cx.simulate_keystrokes("secondary-/");
     assert_eq!(text_of(&view, cx), text);
 
     // Ctrl+D twice selects both `id`s; typing renames them together.
     view.update(cx, |v, cx| v.set_selection(8..8, cx));
-    cx.simulate_keystrokes("ctrl-d ctrl-d");
+    cx.simulate_keystrokes("secondary-d secondary-d");
     view.read_with(cx, |v, cx| {
         assert_eq!(v.editor().read(cx).selections().len(), 2)
     });
@@ -617,17 +617,17 @@ async fn monaco_editing_keys_work_and_undo_in_one_step(cx: &mut TestAppContext) 
         if text_of(&view, cx) == text {
             break;
         }
-        cx.simulate_keystrokes("ctrl-z");
+        cx.simulate_keystrokes("secondary-z");
     }
     assert_eq!(text_of(&view, cx), text);
 
     // Ctrl+Shift+K deletes the line; Ctrl+Shift+L selects every `id`.
     view.update(cx, |v, cx| v.set_selection(12..12, cx));
-    cx.simulate_keystrokes("ctrl-shift-k");
+    cx.simulate_keystrokes("secondary-shift-k");
     assert_eq!(text_of(&view, cx), "select id\nwhere id = 1");
-    cx.simulate_keystrokes("ctrl-z");
+    cx.simulate_keystrokes("secondary-z");
     view.update(cx, |v, cx| v.set_selection(8..8, cx));
-    cx.simulate_keystrokes("ctrl-shift-l");
+    cx.simulate_keystrokes("secondary-shift-l");
     view.read_with(cx, |v, cx| {
         assert_eq!(v.editor().read(cx).selections().len(), 2)
     });

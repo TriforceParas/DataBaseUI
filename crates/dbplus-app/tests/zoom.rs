@@ -28,14 +28,14 @@ async fn ctrl_plus_minus_zero_change_and_persist_the_zoom(cx: &mut TestAppContex
     let rem =
         |cx: &mut gpui::VisualTestContext| cx.update(|window, _| f32::from(window.rem_size()));
     assert_eq!(rem(cx), 16.0);
-    cx.simulate_keystrokes("ctrl-=");
+    cx.simulate_keystrokes("secondary-=");
     assert!((rem(cx) - 17.6).abs() < 0.01, "got {}", rem(cx));
-    cx.simulate_keystrokes("ctrl--");
-    cx.simulate_keystrokes("ctrl--");
+    cx.simulate_keystrokes("secondary--");
+    cx.simulate_keystrokes("secondary--");
     assert!((rem(cx) - 14.4).abs() < 0.01, "got {}", rem(cx));
     let saved = cx.update(|_, cx| dbplus_app::settings::Settings::get(cx).zoom);
     assert!((saved - 0.9).abs() < 1e-9);
-    cx.simulate_keystrokes("ctrl-0");
+    cx.simulate_keystrokes("secondary-0");
     assert_eq!(rem(cx), 16.0);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -102,7 +102,7 @@ async fn a_zoom_change_resizes_what_is_drawn(cx: &mut TestAppContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     assert!((seen.get() - 160.0).abs() < 0.5, "100%: {}", seen.get());
-    cx.simulate_keystrokes("ctrl-=");
+    cx.simulate_keystrokes("secondary-=");
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();

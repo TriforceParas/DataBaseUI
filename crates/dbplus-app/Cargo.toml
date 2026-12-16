@@ -28,7 +28,8 @@ uuid.workspace = true
 rust-embed = "8"
 lsp-types = "=0.97.0"
 dirs.workspace = true
-resvg = { version = "0.45", default-features = false, features = ["text"] }
+# `system-fonts`: on Linux GPUI's font stack happens to enable it; Windows and macOS need it named.
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
 futures = "0.3"
 
 # Reading the system "reduce motion" preference (ui/motion.rs).

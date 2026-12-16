@@ -179,6 +179,7 @@ fn temp_file(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// the owner may enter it.
 pub fn private_dir(parent: &Path) -> Result<PathBuf, String> {
     let dir = parent.join(format!("dbplus-update-{}", uuid::Uuid::new_v4().simple()));
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {

@@ -17,6 +17,8 @@ use gpui_kit::*;
 use crate::select::{SelectOption, ThemedSelect};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::easing;
+use crate::ui::hover_fade::{fade_in, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 use crate::workspace::schema_diagram::tint;
@@ -773,6 +775,7 @@ impl TableCreator {
             None
         };
         h_flex()
+            .id(SharedString::from(format!("column-row-{index}")))
             .gap(r(12.0))
             .pr(r(16.0))
             .pl(r(13.0))
@@ -854,6 +857,19 @@ impl TableCreator {
                     .child(icon(AppIcon::RiDeleteBinLine, 16.0, hsla(t.text_secondary)))
                     .on_click(cx.listener(move |this, _, _, cx| this.remove_column(index, cx)))
             })
+            // TR-11: `.columnRow:hover` tints the row over 0.05 s ease-out (an inline
+            // deleted/new tint wins over it, as in CSS).
+            .hover_fade(
+                std::time::Duration::from_millis(50),
+                easing::ease_out,
+                move |h, d| {
+                    if is_deleted || is_new {
+                        d
+                    } else {
+                        d.bg(fade_in(gpui_kit::white().opacity(0.02), h))
+                    }
+                },
+            )
             .into_any_element()
     }
 

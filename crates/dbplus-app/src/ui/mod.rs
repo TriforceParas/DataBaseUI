@@ -6,6 +6,7 @@ pub mod db_icon;
 pub mod easing;
 pub mod fonts;
 pub mod form;
+pub mod hover_fade;
 pub mod keys;
 #[rustfmt::skip]
 pub mod icon_names;

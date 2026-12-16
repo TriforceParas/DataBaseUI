@@ -19,10 +19,13 @@ use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::easing;
+use crate::ui::hover_fade::{bg_towards, border_towards, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::keys::KEYS;
 use crate::ui::loader::{self, LoaderSpec};
 use crate::ui::{brand_mark, db_icon, icon, r};
+use std::time::Duration;
 
 /// Engines shown on the first-run card.
 const SUPPORTED_ENGINES: [Engine; 5] = [
@@ -1307,13 +1310,14 @@ impl Render for WelcomeScreen {
                     .border_color(hsla(t.border_color))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
-                    .hover(move |s| {
-                        s.bg(hsla(t.bg_secondary))
-                            .border_color(hsla(t.accent_primary.mix(50.0, t.border_color)))
-                    })
                     .child(icon(AppIcon::RiAddLine, 16.0, hsla(t.text_primary)))
                     .child("New")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewConnection))),
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(WelcomeEvent::NewConnection)))
+                    // TR-07: `.newButton` border colour and background 0.12 s ease.
+                    .hover_fade(Duration::from_millis(120), easing::ease, move |h, d| {
+                        let d = bg_towards(d, hsla(t.bg_secondary), h);
+                        border_towards(d, hsla(t.accent_primary.mix(50.0, t.border_color)), h)
+                    }),
             )
             .child(self.header_menu.clone());
 

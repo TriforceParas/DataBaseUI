@@ -15,6 +15,8 @@ use crate::menu::{action, show_context_menu, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::easing;
+use crate::ui::hover_fade::{bg_towards, border_towards, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 use crate::workspace::session::{SessionEvent, WorkspaceSession};
@@ -596,7 +598,6 @@ impl Sidebar {
                     .border_l_2()
                     .border_color(accent)
             })
-            .hover(move |s| s.bg(hsla(t.bg_tertiary)))
             .tooltip({
                 let text = name.clone();
                 move |window, cx| Tooltip::new(text.clone()).build(window, cx)
@@ -638,12 +639,21 @@ impl Sidebar {
                     show_context_menu(window, cx, event.position, entries);
                 }),
             )
+            // TR-04: `.sidebarItem` background 0.05 s ease-out.
+            .hover_fade(ITEM_HOVER, easing::ease_out, move |h, d| {
+                bg_towards(d, hsla(t.bg_tertiary), h)
+            })
     }
 
     fn query_row(&self, query: &SavedQuery, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
         let (open, run, menu) = (query.clone(), query.clone(), query.clone());
         let name = query.name.clone();
+        let run_id = SharedString::from(format!("run-{}", query.id));
+        let on_run = cx.listener(move |_, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            cx.emit(SidebarEvent::RunQuery(run.clone()));
+        });
         h_flex()
             .id(SharedString::from(format!("query-{}", query.id)))
             .group("query")
@@ -656,7 +666,6 @@ impl Sidebar {
             .rounded(r(5.0))
             .text_size(r(13.76))
             .cursor_pointer()
-            .hover(move |s| s.bg(hsla(t.bg_tertiary)))
             .child(icon(
                 AppIcon::FaCode,
                 14.0,
@@ -671,25 +680,6 @@ impl Sidebar {
                     .whitespace_nowrap()
                     .child(name),
             )
-            .child(
-                div()
-                    .id(SharedString::from(format!("run-{}", query.id)))
-                    .size(r(22.0))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(hsla(t.accent_primary))
-                    .opacity(0.0)
-                    .group_hover("query", |s| s.opacity(1.0))
-                    .hover(|s| s.opacity(0.9))
-                    .child(icon(AppIcon::RiPlayLine, 12.0, gpui_kit::white()))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(SidebarEvent::RunQuery(run.clone()));
-                    })),
-            )
             .on_click(
                 cx.listener(move |_, _, _, cx| cx.emit(SidebarEvent::OpenQuery(open.clone()))),
             )
@@ -700,6 +690,11 @@ impl Sidebar {
                     show_context_menu(window, cx, event.position, entries);
                 }),
             )
+            // TR-04 for the row; the run button (`.runQueryBtn`) follows the same hover level.
+            .hover_fade(ITEM_HOVER, easing::ease_out, move |h, d| {
+                bg_towards(d, hsla(t.bg_tertiary), h)
+            })
+            .also(move |h, d| d.child(run_button(&t, run_id, h, on_run)))
     }
 
     fn muted_note(&self, t: &crate::theme::Tokens, text: impl Into<SharedString>) -> Div {
@@ -839,7 +834,10 @@ impl Render for Sidebar {
             .bg(hsla(t.bg_tertiary))
             .text_color(hsla(t.text_primary))
             .cursor_pointer()
-            .hover(move |s| s.border_color(hsla(t.accent_primary.mix(55.0, t.border_color))))
+            // TR-03: `.sidebarConnection` border colour 0.15 s.
+            .hover_fade(Duration::from_millis(150), easing::ease, move |h, d| {
+                border_towards(d, hsla(t.accent_primary.mix(55.0, t.border_color)), h)
+            })
             .child(icon(AppIcon::RiDatabase2Line, 15.0, hsla(t.accent_primary)))
             .child(
                 div()
@@ -1060,4 +1058,44 @@ impl Render for Sidebar {
                 el
             })
     }
+}
+
+/// TR-04: `.sidebarItem { transition: background-color 0.05s ease-out }`.
+const ITEM_HOVER: Duration = Duration::from_millis(50);
+
+/// `.runQueryBtn`: hidden until the row is hovered, then fades in and grows from 85% over 0.12 s;
+/// `filter: brightness(1.1)` on its own hover.
+fn run_button(
+    t: &crate::theme::Tokens,
+    id: SharedString,
+    row_hover: f32,
+    on_run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    // The row fades over 50 ms; the button's own 120 ms curve is approximated from that level.
+    let shown = row_hover;
+    let scale = 0.85 + 0.15 * shown;
+    let accent = hsla(t.accent_primary);
+    div()
+        .size(r(22.0))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .id(id)
+                .size(r(22.0 * scale))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(accent)
+                .opacity(shown)
+                .child(icon(AppIcon::RiPlayLine, 12.0 * scale, gpui_kit::white()))
+                .on_click(on_run)
+                .hover_fade(Duration::ZERO, easing::ease, move |h, d| {
+                    crate::ui::hover_fade::brighten_bg(d, 1.1, h)
+                }),
+        )
 }

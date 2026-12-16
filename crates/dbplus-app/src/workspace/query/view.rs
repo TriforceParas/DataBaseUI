@@ -111,7 +111,8 @@ pub struct QueryView {
     _tab_accepts: Subscription,
 }
 
-fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
+fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> crate::ui::hover_fade::Fade {
+    use crate::ui::hover_fade::HoverFadeExt as _;
     let hover = hsla(t.accent_primary.mix(55.0, t.border_color));
     div()
         .id(id)
@@ -130,7 +131,12 @@ fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(move |s| s.border_color(hover))
+        // TR-03 / TR-05: border colour 0.15 s.
+        .hover_fade(
+            std::time::Duration::from_millis(150),
+            crate::ui::easing::ease,
+            move |h, d| crate::ui::hover_fade::border_towards(d, hover, h),
+        )
 }
 
 /// Monaco accepts the selected suggestion with Tab as well as Enter; the editor widget only
@@ -674,6 +680,14 @@ impl Render for QueryView {
                     .gap(r(6.0))
                     .child(
                         toolbar_button(&t, "run")
+                            // `.runButton:hover:not(:disabled) { filter: brightness(1.08) }`
+                            .restyle(move |h, d| {
+                                if running {
+                                    d
+                                } else {
+                                    crate::ui::hover_fade::brighten_bg(d, 1.08, h)
+                                }
+                            })
                             .pr(r(8.0))
                             .bg(accent)
                             .border_color(accent)

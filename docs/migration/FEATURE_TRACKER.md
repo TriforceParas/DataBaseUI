@@ -532,20 +532,20 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 | ID    | Item                                      | Status      |
 | ----- | ----------------------------------------- | ----------- |
-| TR-01 | Navbar / outline / window-control buttons | Not started |
-| TR-02 | Tabs                                      | Not started |
-| TR-03 | Database selector, secondary buttons      | Not started |
-| TR-04 | Sidebar items                             | Not started |
-| TR-05 | Query editor toolbar buttons              | Not started |
-| TR-06 | Grid sort icon                            | Not started |
-| TR-07 | Welcome new button                        | Not started |
-| TR-08 | Welcome row menu button                   | Not started |
-| TR-09 | Theme mode switch                         | Not started |
-| TR-10 | Display settings controls                 | Not started |
-| TR-11 | Table creator inputs/rows                 | Not started |
-| TR-12 | Form, browse and modal buttons            | Not started |
-| TR-13 | Changelog entries                         | Not started |
-| TR-14 | Tab close button                          | Not started |
+| TR-01 | Navbar / outline / window-control buttons | In progress |
+| TR-02 | Tabs                                      | In progress |
+| TR-03 | Database selector, secondary buttons      | In progress |
+| TR-04 | Sidebar items                             | In progress |
+| TR-05 | Query editor toolbar buttons              | In progress |
+| TR-06 | Grid sort icon                            | In progress |
+| TR-07 | Welcome new button                        | In progress |
+| TR-08 | Welcome row menu button                   | In progress |
+| TR-09 | Theme mode switch                         | In progress |
+| TR-10 | Display settings controls                 | In progress |
+| TR-11 | Table creator inputs/rows                 | In progress |
+| TR-12 | Form, browse and modal buttons            | In progress |
+| TR-13 | Changelog entries                         | In progress |
+| TR-14 | Tab close button                          | In progress |
 
 ### Ve. Element specs
 

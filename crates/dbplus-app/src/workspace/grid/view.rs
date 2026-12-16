@@ -16,6 +16,8 @@ use crate::dialogs::{self, DialogOptions};
 use crate::menu::{action, show_context_menu, Entry, ItemSpec};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::easing;
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
@@ -785,34 +787,37 @@ impl DataGrid {
                                         ))
                                     }),
                             )
-                            .child(
-                                v_flex()
-                                    .h(r(10.0))
-                                    .justify_center()
-                                    .opacity(if sorted.is_some() { 0.9 } else { 0.0 })
-                                    .group_hover("th", |s| s.opacity(0.6))
-                                    .child(icon(
-                                        AppIcon::RiArrowUpSLine,
-                                        8.0,
-                                        if sorted == Some(true) {
-                                            hsla(t.accent_primary)
-                                        } else {
-                                            hsla(t.text_secondary)
-                                        },
-                                    ))
-                                    .child(icon(
-                                        AppIcon::RiArrowDownSLine,
-                                        8.0,
-                                        if sorted == Some(false) {
-                                            hsla(t.accent_primary)
-                                        } else {
-                                            hsla(t.text_secondary)
-                                        },
-                                    )),
-                            )
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(GridEvent::Sort(column.clone()))
                             }))
+                            // TR-06: `.sortIcon { transition: opacity 0.1s }`, shown on header hover.
+                            .hover_fade(SORT_FADE, easing::ease, move |h, d| {
+                                let rest = if sorted.is_some() { 0.9 } else { 0.0 };
+                                d.child(
+                                    v_flex()
+                                        .h(r(10.0))
+                                        .justify_center()
+                                        .opacity(rest + (0.6 - rest) * h)
+                                        .child(icon(
+                                            AppIcon::RiArrowUpSLine,
+                                            8.0,
+                                            if sorted == Some(true) {
+                                                hsla(t.accent_primary)
+                                            } else {
+                                                hsla(t.text_secondary)
+                                            },
+                                        ))
+                                        .child(icon(
+                                            AppIcon::RiArrowDownSLine,
+                                            8.0,
+                                            if sorted == Some(false) {
+                                                hsla(t.accent_primary)
+                                            } else {
+                                                hsla(t.text_secondary)
+                                            },
+                                        )),
+                                )
+                            })
                     }),
             );
 
@@ -1221,3 +1226,6 @@ pub(crate) fn checkbox(
             el.child(div().w(r(8.0)).h(px(2.0)).bg(gpui_kit::white()))
         })
 }
+
+/// TR-06: the header sort arrows fade in over 0.1 s.
+const SORT_FADE: std::time::Duration = std::time::Duration::from_millis(100);

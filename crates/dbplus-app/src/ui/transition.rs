@@ -35,6 +35,9 @@ impl Transition {
         let Some(started) = self.started else {
             return self.to;
         };
+        if self.duration.is_zero() {
+            return self.to;
+        }
         let t = now.saturating_duration_since(started).as_secs_f32() / self.duration.as_secs_f32();
         if t >= 1.0 {
             return self.to;

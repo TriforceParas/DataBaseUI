@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 use crate::services::Services;
 use crate::theme::gpui_theme::hsla;
 use crate::theme::Color;
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::loader::{self, LoaderSpec};
 use crate::ui::{icon, r};
@@ -246,7 +247,11 @@ impl Render for CredentialPrompt {
                             .justify_center()
                             .rounded(r(8.0))
                             .bg(c("#3182ce"))
-                            .hover(|s| s.bg(c("#2b6cb0")))
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                |h, d| crate::ui::hover_fade::bg_towards(d, c("#2b6cb0"), h),
+                            )
                             .text_color(c("#ffffff"))
                             .font_weight(FontWeight::SEMIBOLD)
                             .when(self.saving, |el| el.opacity(0.7).cursor_not_allowed())

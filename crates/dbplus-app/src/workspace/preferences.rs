@@ -11,6 +11,8 @@ use crate::dialogs::{self, DialogOptions};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme_picker::ThemePicker;
+use crate::ui::easing;
+use crate::ui::hover_fade::{border_towards, lerp, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::keys::KEYS;
 use crate::ui::{icon, r};
@@ -253,19 +255,25 @@ impl Render for Preferences {
         let content: AnyElement = match section {
             Section::Theme => self.picker.clone().into_any_element(),
             Section::Display => {
+                // `.iconButton`: 30 px, border colour → accent over 0.15 s (TR-10); disabled 0.45.
                 let step_button = |id: &'static str, glyph: AppIcon, enabled: bool, delta: f64| {
                     div()
                         .id(id)
-                        .size(r(32.0))
+                        .size(r(30.0))
                         .flex()
+                        .flex_none()
                         .items_center()
                         .justify_center()
                         .rounded(r(6.0))
                         .border_1()
                         .border_color(hsla(t.border_color))
                         .bg(hsla(t.bg_tertiary))
-                        .opacity(if enabled { 1.0 } else { 0.4 })
-                        .when(enabled, |el| el.cursor_pointer())
+                        .opacity(if enabled { 1.0 } else { 0.45 })
+                        .cursor(if enabled {
+                            CursorStyle::PointingHand
+                        } else {
+                            CursorStyle::OperationNotAllowed
+                        })
                         .child(icon(glyph, 16.0, hsla(t.text_primary)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if enabled {
@@ -273,147 +281,209 @@ impl Render for Preferences {
                                 this.set_zoom(z + delta, cx);
                             }
                         }))
+                        .hover_fade(DISPLAY_HOVER, easing::ease, move |h, d| {
+                            if enabled {
+                                border_towards(d, accent, h)
+                            } else {
+                                d
+                            }
+                        })
+                };
+                let kbd = |label: &'static str| {
+                    div()
+                        .px(r(5.0))
+                        .rounded(r(4.0))
+                        .border_1()
+                        .border_color(hsla(t.border_color))
+                        .bg(hsla(t.bg_tertiary))
+                        .text_size(r(11.52))
+                        .text_color(hsla(t.text_secondary))
+                        .child(label)
                 };
                 v_flex()
-                    .gap(r(16.0))
-                    .child(div().text_size(r(24.0)).child("Interface scale"))
-                    .child(div().text_color(hsla(t.text_secondary)).child(
-                        "Make text and controls larger or smaller. The preview shows how much of the workspace fits at each size.",
-                    ))
+                    .gap(r(22.0))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(r(12.0))
-                            .child(step_button(
-                                "zoom-out",
-                                AppIcon::RiZoomOutLine,
-                                zoom > ZOOM_MIN + 1e-9,
-                                -ZOOM_STEP,
-                            ))
-                            .child({
-                                let (track, rect) = (self.track.clone(), self.track.clone());
-                                let fraction = ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) as f32;
-                                div()
-                                    .id("zoom-slider")
-                                    .relative()
-                                    .w(r(260.0))
-                                    .h(r(20.0))
-                                    .flex()
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .child(
-                                        canvas(
-                                            move |bounds, _, _| track.set(bounds),
-                                            |_, _, _, _| {},
-                                        )
-                                        .absolute()
-                                        .size_full(),
-                                    )
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .h(r(6.0))
-                                            .rounded_full()
-                                            .bg(hsla(t.bg_tertiary))
-                                            .child(
-                                                div()
-                                                    .h_full()
-                                                    .rounded_full()
-                                                    .bg(accent)
-                                                    .w(relative(fraction)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .top(r(2.0))
-                                            .left(relative(fraction))
-                                            .ml(r(-8.0))
-                                            .size(r(16.0))
-                                            .rounded_full()
-                                            .bg(accent)
-                                            .border_2()
-                                            .border_color(hsla(t.bg_primary)),
-                                    )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                            let _ = &rect;
-                                            this.dragging = true;
-                                            this.slide(event.position.x, cx);
-                                        }),
-                                    )
-                                    .on_mouse_move(cx.listener(
-                                        |this, event: &MouseMoveEvent, _, cx| {
-                                            if this.dragging && event.dragging() {
-                                                this.slide(event.position.x, cx);
-                                            }
-                                        },
-                                    ))
-                                    .on_mouse_up(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, _| this.dragging = false),
-                                    )
-                                    .on_mouse_up_out(
-                                        MouseButton::Left,
-                                        cx.listener(|this, _, _, _| this.dragging = false),
-                                    )
-                            })
-                            .child(step_button(
-                                "zoom-in",
-                                AppIcon::RiZoomInLine,
-                                zoom < ZOOM_MAX - 1e-9,
-                                ZOOM_STEP,
-                            ))
+                        v_flex()
                             .child(
                                 div()
-                                    .min_w(r(48.0))
+                                    .text_size(r(16.8))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(percent(zoom)),
+                                    .text_color(hsla(t.text_primary))
+                                    .child("Interface scale"),
+                            )
+                            .child(
+                                div()
+                                    .mt(r(4.0))
+                                    .text_size(r(14.08))
+                                    .text_color(hsla(t.text_secondary))
+                                    .child(SCALE_SUBTITLE),
                             ),
                     )
                     .child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap(r(8.0))
-                            .children(PRESETS.into_iter().map(|preset| {
-                                let active = (zoom - preset).abs() < 0.001;
-                                div()
-                                    .id(SharedString::from(format!("preset-{preset}")))
-                                    .px(r(12.0))
-                                    .py(r(6.0))
-                                    .rounded(r(6.0))
-                                    .border_1()
-                                    .border_color(if active {
-                                        accent
-                                    } else {
-                                        hsla(t.border_color)
+                        v_flex()
+                            .gap(r(12.0))
+                            .child(
+                                h_flex()
+                                    .max_w(r(460.0))
+                                    .items_center()
+                                    .gap(r(12.0))
+                                    .child(step_button(
+                                        "zoom-out",
+                                        AppIcon::RiZoomOutLine,
+                                        zoom > ZOOM_MIN + 1e-9,
+                                        -ZOOM_STEP,
+                                    ))
+                                    .child({
+                                        let (track, rect) =
+                                            (self.track.clone(), self.track.clone());
+                                        let fraction =
+                                            ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) as f32;
+                                        div()
+                                            .id("zoom-slider")
+                                            .relative()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .h(r(20.0))
+                                            .flex()
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .child(
+                                                canvas(
+                                                    move |bounds, _, _| track.set(bounds),
+                                                    |_, _, _, _| {},
+                                                )
+                                                .absolute()
+                                                .size_full(),
+                                            )
+                                            .child(
+                                                div()
+                                                    .w_full()
+                                                    .h(r(6.0))
+                                                    .rounded_full()
+                                                    .bg(hsla(t.bg_tertiary))
+                                                    .child(
+                                                        div()
+                                                            .h_full()
+                                                            .rounded_full()
+                                                            .bg(accent)
+                                                            .w(relative(fraction)),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(r(2.0))
+                                                    .left(relative(fraction))
+                                                    .ml(r(-8.0))
+                                                    .size(r(16.0))
+                                                    .rounded_full()
+                                                    .bg(accent)
+                                                    .border_2()
+                                                    .border_color(hsla(t.bg_primary)),
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(
+                                                    move |this, event: &MouseDownEvent, _, cx| {
+                                                        let _ = &rect;
+                                                        this.dragging = true;
+                                                        this.slide(event.position.x, cx);
+                                                    },
+                                                ),
+                                            )
+                                            .on_mouse_move(cx.listener(
+                                                |this, event: &MouseMoveEvent, _, cx| {
+                                                    if this.dragging && event.dragging() {
+                                                        this.slide(event.position.x, cx);
+                                                    }
+                                                },
+                                            ))
+                                            .on_mouse_up(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, _| this.dragging = false),
+                                            )
+                                            .on_mouse_up_out(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _, _| this.dragging = false),
+                                            )
                                     })
-                                    .text_color(if active { accent } else { hsla(t.text_primary) })
-                                    .when(active, |el| {
-                                        el.bg(hsla(t.accent_primary.mix(8.0, t.bg_secondary)))
-                                    })
-                                    .cursor_pointer()
-                                    .child(if preset == 1.0 {
-                                        "100% · Default".to_string()
-                                    } else {
-                                        percent(preset)
-                                    })
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| {
+                                    .child(step_button(
+                                        "zoom-in",
+                                        AppIcon::RiZoomInLine,
+                                        zoom < ZOOM_MAX - 1e-9,
+                                        ZOOM_STEP,
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w(r(51.2))
+                                            .text_right()
+                                            .text_size(r(15.2))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(hsla(t.text_primary))
+                                            .child(percent(zoom)),
+                                    ),
+                            )
+                            .child(h_flex().flex_wrap().gap(r(6.0)).children(
+                                PRESETS.into_iter().map(|preset| {
+                                    let active = (zoom - preset).abs() < 0.001;
+                                    // `.preset` / `.presetActive`; colour, border, background 0.15 s.
+                                    div()
+                                        .id(SharedString::from(format!("preset-{preset}")))
+                                        .px(r(11.0))
+                                        .py(r(4.0))
+                                        .rounded_full()
+                                        .border_1()
+                                        .text_size(r(12.8))
+                                        .cursor_pointer()
+                                        .when(active, |el| el.font_weight(FontWeight::SEMIBOLD))
+                                        .child(if preset == 1.0 {
+                                            "100% · Default".to_string()
+                                        } else {
+                                            percent(preset)
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
                                             this.set_zoom(preset, cx)
-                                        }),
-                                    )
-                            })),
-                    )
-                    .child(
-                        div()
-                            .text_size(r(13.0))
-                            .text_color(hsla(t.text_muted))
-                            .child(format!(
-                                "Shortcuts: {k} + / {k} − to adjust, {k} 0 to reset.",
-                                k = KEYS.primary
-                            )),
+                                        }))
+                                        .hover_fade(DISPLAY_HOVER, easing::ease, move |h, d| {
+                                            if active {
+                                                d.text_color(accent)
+                                                    .border_color(accent)
+                                                    .bg(accent.opacity(0.1))
+                                            } else {
+                                                d.text_color(lerp(
+                                                    hsla(t.text_secondary),
+                                                    hsla(t.text_primary),
+                                                    h,
+                                                ))
+                                                .border_color(lerp(
+                                                    hsla(t.border_color),
+                                                    hsla(
+                                                        t.accent_primary.mix(50.0, t.border_color),
+                                                    ),
+                                                    h,
+                                                ))
+                                            }
+                                        })
+                                }),
+                            ))
+                            .child(
+                                h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(r(4.0))
+                                    .text_size(r(12.48))
+                                    .text_color(hsla(t.text_muted))
+                                    .child("Shortcuts:")
+                                    .child(kbd(KEYS.primary))
+                                    .child(kbd("+"))
+                                    .child("/")
+                                    .child(kbd(KEYS.primary))
+                                    .child(kbd("−"))
+                                    .child("to adjust,")
+                                    .child(kbd(KEYS.primary))
+                                    .child(kbd("0"))
+                                    .child("to reset."),
+                            ),
                     )
                     .child({
                         let measure = self.preview_box.clone();
@@ -434,21 +504,19 @@ impl Render for Preferences {
                                         // the fallback width until something else notifies.
                                         let before = measure.get().size.width;
                                         measure.set(bounds);
-                                        if (f32::from(before) - f32::from(bounds.size.width)).abs() > 0.5 {
+                                        if (f32::from(before) - f32::from(bounds.size.width)).abs()
+                                            > 0.5
+                                        {
                                             // A notify while the frame is being drawn is dropped; send it once the frame is done.
                                             cx.defer(move |cx| cx.notify(me));
                                         }
                                     },
                                     |_, _, _, _| {},
                                 )
-                                    .absolute()
-                                    .size_full(),
+                                .absolute()
+                                .size_full(),
                             )
-                            .child(crate::workspace::display_preview::preview(
-                                &t,
-                                zoom,
-                                width,
-                            ))
+                            .child(crate::workspace::display_preview::preview(&t, zoom, width))
                     })
                     .into_any_element()
             }
@@ -505,6 +573,19 @@ impl Render for Preferences {
                                 .border_color(hsla(t.border_color))
                                 .bg(hsla(t.bg_tertiary))
                                 .cursor_pointer()
+                                // TR-12: `.browseBtn` (`transition: all 0.2s`).
+                                .hover_fade(
+                                    crate::ui::hover_fade::TR_200,
+                                    easing::ease,
+                                    move |h, d| {
+                                        let d = crate::ui::hover_fade::bg_towards(
+                                            d,
+                                            hsla(t.bg_secondary),
+                                            h,
+                                        );
+                                        border_towards(d, hsla(t.text_secondary), h)
+                                    },
+                                )
                                 .child(icon(AppIcon::RiFolderOpenLine, 16.0, hsla(t.text_primary)))
                                 .child("Browse")
                                 .on_click(
@@ -696,6 +777,12 @@ impl Render for Preferences {
             )
     }
 }
+
+/// TR-10: display settings buttons and presets fade over 0.15 s.
+const DISPLAY_HOVER: std::time::Duration = std::time::Duration::from_millis(150);
+
+const SCALE_SUBTITLE: &str =
+    "Make text and controls larger or smaller. The preview shows how much of the workspace fits at each size.";
 
 #[cfg(test)]
 mod tests {

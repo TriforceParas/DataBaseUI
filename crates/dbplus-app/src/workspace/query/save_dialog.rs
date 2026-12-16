@@ -5,6 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
@@ -109,7 +110,13 @@ impl Render for SaveDialog {
                             .p(r(4.0))
                             .rounded(r(4.0))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hsla(t.bg_tertiary)))
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                move |h, d| {
+                                    crate::ui::hover_fade::bg_towards(d, hsla(t.bg_tertiary), h)
+                                },
+                            )
                             .child(icon(AppIcon::RiCloseLine, 18.0, hsla(t.text_secondary)))
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(SaveDialogEvent::Cancelled)),
@@ -158,10 +165,22 @@ impl Render for SaveDialog {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(t.text_secondary))
                             .cursor_pointer()
-                            .hover(move |s| {
-                                s.bg(hsla(t.bg_tertiary))
-                                    .border_color(hsla(t.text_secondary))
-                            })
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                move |h, d| {
+                                    let d = crate::ui::hover_fade::bg_towards(
+                                        d,
+                                        hsla(t.bg_tertiary),
+                                        h,
+                                    );
+                                    crate::ui::hover_fade::border_towards(
+                                        d,
+                                        hsla(t.text_secondary),
+                                        h,
+                                    )
+                                },
+                            )
                             .child("Cancel")
                             .on_click(
                                 cx.listener(|_, _, _, cx| cx.emit(SaveDialogEvent::Cancelled)),
@@ -180,7 +199,11 @@ impl Render for SaveDialog {
                             .text_size(r(14.4))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                move |h, d| crate::ui::hover_fade::bg_towards(d, hover, h),
+                            )
                             .child(icon(AppIcon::RiSaveLine, 16.0, gpui_kit::white()))
                             .child("Save")
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),

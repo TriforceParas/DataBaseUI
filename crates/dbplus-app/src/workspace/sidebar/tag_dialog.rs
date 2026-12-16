@@ -12,6 +12,7 @@ use super::model::{check_is_dark, current_database, PRESET_COLORS};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
@@ -343,6 +344,14 @@ impl Render for TagDialog {
                             .text_color(gpui_kit::white())
                             .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
+                            // TR-12: `.addButton` background 0.2 s.
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                move |h, d| {
+                                    crate::ui::hover_fade::bg_towards(d, hsla(t.accent_hover), h)
+                                },
+                            )
                             .child(if editing {
                                 "Save Changes"
                             } else {

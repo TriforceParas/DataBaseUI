@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
@@ -273,6 +274,14 @@ impl Render for DuplicateDialog {
                             .text_size(r(14.4))
                             .font_weight(FontWeight::SEMIBOLD)
                             .cursor_pointer()
+                            // TR-12: `.addButton` background 0.2 s.
+                            .hover_fade(
+                                crate::ui::hover_fade::TR_200,
+                                crate::ui::easing::ease,
+                                move |h, d| {
+                                    crate::ui::hover_fade::bg_towards(d, hsla(t.accent_hover), h)
+                                },
+                            )
                             .child("Duplicate")
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
                     ),

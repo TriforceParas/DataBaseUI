@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::changelog_model::{action_label, selected_by_tab, Group, Item, Kind};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::transition::Transition;
 use crate::ui::{easing, icon, r};
@@ -510,7 +511,12 @@ impl Changelog {
             .border_color(hsla(t.border_color))
             .bg(hsla(t.bg_secondary))
             .cursor_pointer()
-            .hover(move |s| s.bg(hsla(t.bg_tertiary)))
+            // TR-13: entries fade to the tertiary background over 0.2 s.
+            .hover_fade(
+                crate::ui::hover_fade::TR_200,
+                crate::ui::easing::ease,
+                move |h, d| crate::ui::hover_fade::bg_towards(d, hsla(t.bg_tertiary), h),
+            )
             .child(
                 h_flex()
                     .mb(r(8.0))

@@ -9,6 +9,10 @@ use gpui_kit::*;
 use crate::services::Services;
 use crate::theme::gpui_theme::{self, hsla, AppTheme};
 use crate::theme::{self, Family, Mode};
+use std::time::Duration;
+
+use crate::ui::easing;
+use crate::ui::hover_fade::{lerp, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
@@ -138,13 +142,16 @@ impl Render for ThemePicker {
                 .rounded(r(999.0))
                 .text_size(r(13.44))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(color)
                 .cursor_pointer()
                 .when(active, |el| el.bg(hsla(t.bg_secondary)).shadow_sm())
-                .hover(|s| s.text_color(hsla(t.text_primary)))
-                .child(icon(glyph, 15.0, color))
-                .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.switch_mode(value, cx)))
+                // TR-09: `.modeOption` colour 0.15 s (the icon follows `currentColor`).
+                .hover_fade(Duration::from_millis(150), easing::ease, move |h, d| {
+                    let color = lerp(color, hsla(t.text_primary), h);
+                    d.text_color(color)
+                        .child(icon(glyph, 15.0, color))
+                        .child(label)
+                })
         };
         v_flex()
             .child(

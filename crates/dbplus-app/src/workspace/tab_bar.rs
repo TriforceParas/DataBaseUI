@@ -24,10 +24,13 @@ use super::tabs::{Tab, TabKind, Tabs};
 use super::view::WorkspaceWindow;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
+use crate::ui::easing;
+use crate::ui::hover_fade::{fade_in, lerp, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r, schema_icon};
 
 pub const HEIGHT: f32 = 40.0;
+const TAB_HOVER: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// Dragged tab: its index and where in it the pointer pressed (set when the drag starts).
 #[derive(Clone)]
@@ -113,18 +116,6 @@ pub fn render(
                 .text_size(r(13.6))
                 .whitespace_nowrap()
                 .cursor_pointer()
-                .text_color(if is_active {
-                    hsla(t.text_primary)
-                } else {
-                    hsla(t.text_secondary)
-                })
-                .when(is_active, |el| el.bg(hsla(t.bg_tertiary)))
-                .when(!is_active, |el| {
-                    el.hover(move |s| {
-                        s.text_color(hsla(t.text_primary))
-                            .bg(hsla(t.bg_tertiary.with_alpha(0.55)))
-                    })
-                })
                 .child(tab_icon(tab.kind, color))
                 .child(
                     div()
@@ -141,9 +132,18 @@ pub fn render(
                         .justify_center()
                         .rounded(r(4.0))
                         .opacity(if is_active { 0.85 } else { 0.55 })
+                        .group("tab-close")
                         .group_hover("tab", |s| s.opacity(0.85))
                         .hover(move |s| s.opacity(1.0).bg(hsla(t.error.with_alpha(0.18))))
-                        .child(icon(AppIcon::RiCloseLine, 12.0, hsla(t.text_primary)))
+                        // `.tabCloseBtn:hover { color: var(--error) }`
+                        .child(
+                            svg()
+                                .path(AppIcon::RiCloseLine.path())
+                                .size(r(12.0))
+                                .flex_none()
+                                .text_color(hsla(t.text_primary))
+                                .group_hover("tab-close", move |s| s.text_color(hsla(t.error))),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.close_tab(&close_id, cx);
@@ -170,6 +170,15 @@ pub fn render(
                     MouseButton::Middle,
                     cx.listener(move |this, _, _, cx| this.close_tab(&middle_id, cx)),
                 )
+                // TR-02: `.tab` fades background and colour over 0.12 s.
+                .hover_fade(TAB_HOVER, easing::ease, move |h, el| {
+                    if is_active {
+                        el.text_color(hsla(t.text_primary)).bg(hsla(t.bg_tertiary))
+                    } else {
+                        el.text_color(lerp(hsla(t.text_secondary), hsla(t.text_primary), h))
+                            .bg(fade_in(hsla(t.bg_tertiary.with_alpha(0.55)), h))
+                    }
+                })
                 .into_any_element()
         })
         .collect();

@@ -92,7 +92,11 @@ pub struct TableView {
     changes: ChangeSet,
 }
 
-pub(crate) fn text_button(t: &crate::theme::Tokens, id: &'static str) -> Stateful<Div> {
+pub(crate) fn text_button(
+    t: &crate::theme::Tokens,
+    id: &'static str,
+) -> crate::ui::hover_fade::Fade {
+    use crate::ui::hover_fade::HoverFadeExt as _;
     let hover = hsla(t.accent_primary.mix(55.0, t.border_color));
     div()
         .id(id)
@@ -112,7 +116,12 @@ pub(crate) fn text_button(t: &crate::theme::Tokens, id: &'static str) -> Statefu
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .cursor_pointer()
-        .hover(move |s| s.border_color(hover))
+        // TR-03 / TR-05: border colour 0.15 s.
+        .hover_fade(
+            std::time::Duration::from_millis(150),
+            crate::ui::easing::ease,
+            move |h, d| crate::ui::hover_fade::border_towards(d, hover, h),
+        )
 }
 
 impl TableView {

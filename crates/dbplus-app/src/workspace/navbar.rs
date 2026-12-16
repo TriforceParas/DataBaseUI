@@ -17,6 +17,7 @@ use crate::chrome::WindowControls;
 use crate::menu::{action, Entry, ItemSpec, MenuButton};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::buttons::{icon_button, icon_button_with, outline_button, vertical_divider};
+use crate::ui::hover_fade::HoverFadeExt as _;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::refresh_spin::RefreshSpin;
 use crate::ui::{db_icon, icon, r, schema_icon};
@@ -488,7 +489,18 @@ impl Render for Navbar {
                 .when(!pending && self.show_changelog, |el| {
                     el.bg(hsla(t.bg_tertiary))
                 })
-                .when(!pending, |el| el.hover(|s| s.bg(hsla(t.bg_tertiary))))
+                // TR-01: `.iconBtn` background 0.08 s ease-out; pending pins it (`!important`).
+                .hover_fade(
+                    crate::ui::buttons::NAV_HOVER,
+                    crate::ui::easing::ease_out,
+                    move |h, d| {
+                        if pending {
+                            d
+                        } else {
+                            crate::ui::hover_fade::bg_towards(d, hsla(t.bg_tertiary), h)
+                        }
+                    },
+                )
                 .when(pending, |el| el.child(changes_sweep(rotation)))
                 .child(
                     div()

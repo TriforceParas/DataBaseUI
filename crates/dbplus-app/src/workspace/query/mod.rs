@@ -4,6 +4,7 @@ pub mod brackets;
 pub mod completion;
 pub mod editing;
 pub mod model;
+pub mod palette;
 pub mod relaxed_dialog;
 pub mod save_dialog;
 pub mod snippet;

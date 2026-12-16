@@ -44,6 +44,7 @@ actions!(
         CopyLinesUp,
         CopyLinesDown,
         DeleteLines,
+        ShowCommandPalette,
     ]
 );
 
@@ -77,6 +78,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(all, SelectAllOccurrences, Some(CONTEXT)),
         KeyBinding::new(comment, ToggleLineComment, Some(CONTEXT)),
         KeyBinding::new(delete, DeleteLines, Some(CONTEXT)),
+        KeyBinding::new("f1", ShowCommandPalette, Some(CONTEXT)),
         KeyBinding::new("alt-up", MoveLinesUp, Some(CONTEXT)),
         KeyBinding::new("alt-down", MoveLinesDown, Some(CONTEXT)),
         KeyBinding::new(copy_up, CopyLinesUp, Some(CONTEXT)),
@@ -384,6 +386,7 @@ pub struct QueryView {
     /// Ctrl+D's selections in the order they were added, and whether it matches whole words.
     occurrences: (Vec<std::ops::Range<usize>>, bool),
     snippet: Snippet,
+    palette: Option<(Entity<super::palette::CommandPalette>, Subscription)>,
     snippet_marks: RangeDecorationCollection,
     _tab_accepts: Subscription,
 }
@@ -601,6 +604,7 @@ impl QueryView {
             offered_snippets,
             occurrences: (Vec::new(), false),
             snippet,
+            palette: None,
             snippet_marks,
             _tab_accepts: tab_accepts,
         };
@@ -720,6 +724,81 @@ impl QueryView {
         }
         self.refresh_cursor(cx);
         cx.notify();
+    }
+
+    /// ED-14: opens the command palette over the editor (F1).
+    pub fn show_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::input as ed;
+        let focus = self.editor.read(cx).focus_handle(cx);
+        let primary = crate::ui::keys::KEYS.chord(crate::ui::keys::KEYS.enter);
+        // (label, action, label when the action has no key binding of its own)
+        // Not exported by the editor component; built from their registered names.
+        let named = |name: &str, cx: &App| {
+            cx.build_action(name, None)
+                .unwrap_or_else(|_| Box::new(gpui_kit::NoAction))
+        };
+        let mut entries: Vec<(&'static str, Box<dyn Action>, Option<String>)> = vec![
+            ("Run Statement", Box::new(RunStatement), Some(primary)),
+            ("Run All Statements", Box::new(RunAll), None),
+            ("Save Query", Box::new(SaveQuery), None),
+            ("Format Document", Box::new(FormatSql), None),
+            ("Toggle Line Comment", Box::new(ToggleLineComment), None),
+            (
+                "Add Selection To Next Find Match",
+                Box::new(AddNextOccurrence),
+                None,
+            ),
+            (
+                "Select All Occurrences of Find Match",
+                Box::new(SelectAllOccurrences),
+                None,
+            ),
+            ("Move Line Up", Box::new(MoveLinesUp), None),
+            ("Move Line Down", Box::new(MoveLinesDown), None),
+            ("Copy Line Up", Box::new(CopyLinesUp), None),
+            ("Copy Line Down", Box::new(CopyLinesDown), None),
+            ("Delete Line", Box::new(DeleteLines), None),
+            ("Add Cursor Above", named("input::AddCursorAbove", cx), None),
+            ("Add Cursor Below", named("input::AddCursorBelow", cx), None),
+            ("Find", Box::new(ed::Search), None),
+            ("Replace", Box::new(ed::Replace), None),
+            ("Trigger Suggest", Box::new(ed::ShowCompletions), None),
+            ("Select All", Box::new(ed::SelectAll), None),
+            ("Undo", Box::new(ed::Undo), None),
+            ("Redo", Box::new(ed::Redo), None),
+        ];
+        entries.retain(|(_, action, _)| !action.as_any().is::<gpui_kit::NoAction>());
+        let commands = entries
+            .into_iter()
+            .map(|(label, action, fallback)| super::palette::Command {
+                label,
+                keys: window
+                    .highest_precedence_binding_for_action_in(action.as_ref(), &focus)
+                    .map(|b| super::palette::key_label(&b))
+                    .or(fallback),
+                action,
+            })
+            .collect();
+        let palette = cx.new(|cx| super::palette::CommandPalette::new(commands, window, cx));
+        let subscription = cx.subscribe_in(
+            &palette,
+            window,
+            |this, _, event: &super::palette::PaletteEvent, window, cx| {
+                this.palette = None;
+                this.focus_editor(window, cx);
+                if let super::palette::PaletteEvent::Run(action) = event {
+                    window.dispatch_action(action.boxed_clone(), cx);
+                }
+                cx.notify();
+            },
+        );
+        self.palette = Some((palette, subscription));
+        cx.notify();
+    }
+
+    /// The open command palette, if any.
+    pub fn command_palette(&self) -> Option<&Entity<super::palette::CommandPalette>> {
+        self.palette.as_ref().map(|(p, _)| p)
     }
 
     /// Ctrl+D: selects the word at the caret, then adds its next occurrence.
@@ -1468,6 +1547,9 @@ impl Render for QueryView {
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_all(window, cx)))
             .on_action(cx.listener(|this, _: &SaveQuery, _, cx| this.request_save(cx)))
             .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format_sql(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowCommandPalette, window, cx| {
+                this.show_command_palette(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &AddNextOccurrence, _, cx| this.add_next_occurrence(cx)),
             )
@@ -1534,7 +1616,19 @@ impl Render for QueryView {
                         cx.global::<gpui_kit::component::Theme>()
                             .font_family
                             .clone(),
-                    )),
+                    ))
+                    .when_some(self.command_palette().cloned(), |el, palette| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .right_0()
+                                .flex()
+                                .justify_center()
+                                .child(palette),
+                        )
+                    }),
             )
             .child(status)
             .child(panel)

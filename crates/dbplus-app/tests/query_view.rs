@@ -635,3 +635,48 @@ async fn monaco_editing_keys_work_and_undo_in_one_step(cx: &mut TestAppContext) 
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn f1_opens_a_command_palette_that_runs_editor_commands(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "palette");
+    cx.update(dbplus_app::app::bind_global_keys);
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (view, cx) = cx
+        .add_window_view(|window, cx| QueryView::new(session, "select 1".into(), None, window, cx));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+    cx.simulate_keystrokes("f1");
+    let palette = view
+        .read_with(cx, |v, _| v.command_palette().cloned())
+        .expect("palette open");
+    palette.read_with(cx, |p, _| {
+        assert!(p.shown().contains(&"Toggle Line Comment"));
+        assert_eq!(p.shown().len(), 20);
+    });
+    cx.simulate_input("tlc");
+    palette.read_with(cx, |p, _| {
+        assert_eq!(
+            p.shown()[0],
+            "Toggle Line Comment",
+            "a match at the start ranks first"
+        )
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert!(v.command_palette().is_none(), "closed after running");
+        assert_eq!(v.text(cx), "-- select 1");
+    });
+    // Escape closes without running anything; the editor has focus again.
+    cx.simulate_keystrokes("f1");
+    assert!(view.read_with(cx, |v, _| v.command_palette().is_some()));
+    cx.simulate_keystrokes("down escape");
+    view.read_with(cx, |v, _| assert!(v.command_palette().is_none()));
+    cx.simulate_input("x");
+    view.read_with(cx, |v, cx| assert!(v.text(cx).contains('x')));
+    let _ = std::fs::remove_dir_all(dir);
+}

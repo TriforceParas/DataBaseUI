@@ -203,7 +203,7 @@ impl WorkspaceWindow {
                     });
                     this.record_run(&statement, true, true, None, 0, cx);
                 }
-                Err(e) => this.record_run(&statement, false, true, Some(&e), 0, cx),
+                Err(e) => this.record_run(&statement, false, true, Some(e.message()), 0, cx),
             });
         })
         .detach();
@@ -466,7 +466,14 @@ impl WorkspaceWindow {
                     }
                 }
                 Err(error) => {
-                    this.record_run(&statement, false, !table.is_empty(), Some(&error), 0, cx);
+                    this.record_run(
+                        &statement,
+                        false,
+                        !table.is_empty(),
+                        Some(error.message()),
+                        0,
+                        cx,
+                    );
                     let alert =
                         dialogs::alert(window, cx, DialogOptions::new(failure, error).danger());
                     cx.spawn(async move |_, _| alert.await).detach();

@@ -465,6 +465,7 @@ impl TableView {
                         }
                     }
                     Err(error) => {
+                        let error = error.into_message();
                         this.error = Some(error.clone());
                         if !automatic {
                             cx.emit(TableViewEvent::Logged {
@@ -859,7 +860,7 @@ impl TableView {
                         }
                         page += 1;
                     }
-                    Err(error) => break Err(error),
+                    Err(error) => break Err(error.into_message()),
                 }
             };
             let _ = this.update(cx, |this, cx| {

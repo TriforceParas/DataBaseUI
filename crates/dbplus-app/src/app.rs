@@ -13,7 +13,9 @@ const BASE_REM: f32 = 16.0;
 
 pub fn run() {
     crate::logging::init();
-    let booted = dbplus_core::paths::app_data_dir().and_then(|dir| startup::boot(&dir));
+    let booted = dbplus_core::paths::app_data_dir()
+        .map_err(String::from)
+        .and_then(|dir| startup::boot(&dir));
 
     gpui_kit::application()
         .with_assets(crate::ui::assets::Assets)

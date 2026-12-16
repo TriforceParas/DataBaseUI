@@ -280,7 +280,7 @@ impl DatabaseManager {
         cx: &mut Context<Self>,
     ) where
         F: FnOnce(std::sync::Arc<dbplus_core::db::AppState>, String) -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<String, String>> + Send + 'static,
+        Fut: std::future::Future<Output = dbplus_core::CoreResult<String>> + Send + 'static,
     {
         if self.busy {
             return;

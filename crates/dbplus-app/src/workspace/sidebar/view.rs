@@ -360,7 +360,7 @@ impl Sidebar {
             if let Some(to) = to {
                 dbplus_core::ops::tag::assign_tag(&s, connection.id, table, database, to).await?;
             }
-            Ok(())
+            Ok::<(), dbplus_core::CoreError>(())
         });
         cx.spawn(async move |this, cx| {
             if let Err(error) = work.await {

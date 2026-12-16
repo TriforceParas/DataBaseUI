@@ -1,5 +1,6 @@
 use crate::db::AppState;
 use crate::models::SshKey;
+use crate::{CoreError, CoreResult, ErrorKind};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use keyring::Entry;
 use std::fs::OpenOptions;
@@ -24,7 +25,7 @@ pub const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 
 pub const MAX_PASSPHRASE_BYTES: usize = 64 * 1024;
 
-pub fn private_key_is_encrypted(private_key: &str) -> Result<bool, String> {
+pub fn private_key_is_encrypted(private_key: &str) -> CoreResult<bool> {
     if private_key.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----")
         || private_key.contains("Proc-Type: 4,ENCRYPTED")
     {
@@ -41,23 +42,25 @@ pub fn private_key_is_encrypted(private_key: &str) -> Result<bool, String> {
         .collect();
     let decoded = STANDARD
         .decode(encoded)
-        .map_err(|_| "The OpenSSH private key payload is invalid".to_string())?;
+        .map_err(|_| CoreError::invalid("The OpenSSH private key payload is invalid"))?;
     const MAGIC: &[u8] = b"openssh-key-v1\0";
     if !decoded.starts_with(MAGIC) || decoded.len() < MAGIC.len() + 4 {
-        return Err("The OpenSSH private key header is invalid".to_string());
+        return Err(CoreError::invalid(
+            "The OpenSSH private key header is invalid",
+        ));
     }
     let offset = MAGIC.len();
     let length = u32::from_be_bytes(
         decoded[offset..offset + 4]
             .try_into()
-            .map_err(|_| "The OpenSSH private key header is invalid".to_string())?,
+            .map_err(|_| CoreError::invalid("The OpenSSH private key header is invalid"))?,
     ) as usize;
     let start = offset + 4;
     let end = start.saturating_add(length);
     let cipher = decoded
         .get(start..end)
         .and_then(|value| std::str::from_utf8(value).ok())
-        .ok_or_else(|| "The OpenSSH private key cipher header is invalid".to_string())?;
+        .ok_or_else(|| CoreError::invalid("The OpenSSH private key cipher header is invalid"))?;
     Ok(cipher != "none")
 }
 
@@ -69,7 +72,7 @@ impl Drop for TemporaryKeyFile {
     }
 }
 
-pub fn validate_host(value: &str, field: &str) -> Result<(), String> {
+pub fn validate_host(value: &str, field: &str) -> CoreResult<()> {
     if value.is_empty()
         || value.len() > 253
         || value.starts_with('-')
@@ -77,12 +80,12 @@ pub fn validate_host(value: &str, field: &str) -> Result<(), String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':' | '[' | ']'))
     {
-        return Err(format!("Invalid {}", field));
+        return Err(CoreError::invalid(format!("Invalid {}", field)));
     }
     Ok(())
 }
 
-pub fn validate_username(value: &str) -> Result<(), String> {
+pub fn validate_username(value: &str) -> CoreResult<()> {
     if value.is_empty()
         || value.len() > 128
         || value.starts_with('-')
@@ -90,7 +93,7 @@ pub fn validate_username(value: &str) -> Result<(), String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | '@'))
     {
-        return Err("Invalid SSH username".to_string());
+        return Err(CoreError::invalid("Invalid SSH username"));
     }
     Ok(())
 }
@@ -100,7 +103,7 @@ pub async fn save_ssh_key(
     name: String,
     private_key: String,
     passphrase: Option<String>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     let private_key = Zeroizing::new(private_key);
     let passphrase = passphrase
         .filter(|value| !value.is_empty())
@@ -131,17 +134,21 @@ pub async fn save_ssh_key(
 
     let id = Uuid::new_v4().to_string();
     let entry = Entry::new(SSH_KEY_SERVICE, &id)
-        .map_err(|e| format!("Failed to access the OS vault: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to access the OS vault"))?;
     entry
         .set_password(private_key.as_str())
-        .map_err(|e| format!("Failed to store SSH key in the OS vault: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to store SSH key in the OS vault"))?;
 
-    let passphrase_entry = Entry::new(SSH_PASSPHRASE_SERVICE, &id)
-        .map_err(|_| "Failed to access the SSH passphrase vault".to_string())?;
+    let passphrase_entry = Entry::new(SSH_PASSPHRASE_SERVICE, &id).map_err(|_| {
+        CoreError::new(
+            ErrorKind::Keyring,
+            "Failed to access the SSH passphrase vault",
+        )
+    })?;
     if let Some(passphrase) = &passphrase {
         if let Err(error) = passphrase_entry.set_password(passphrase.as_str()) {
             let _ = entry.delete_credential();
-            return Err(format!("Failed to store SSH key passphrase: {error}"));
+            return Err(CoreError::from(error).context("Failed to store SSH key passphrase"));
         }
     }
 
@@ -163,7 +170,7 @@ pub async fn save_ssh_key(
     {
         let _ = entry.delete_credential();
         let _ = passphrase_entry.delete_credential();
-        return Err(format!("Failed to save SSH key metadata: {}", error));
+        return Err(CoreError::from(error).context("Failed to save SSH key metadata"));
     }
 
     Ok(id)
@@ -173,7 +180,7 @@ pub async fn validate_stored_private_key(
     key_id: &str,
     private_key: &str,
     is_encrypted: bool,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let key_file = write_temporary_key(private_key)?;
     let mut command = Command::new("ssh-keygen");
     command
@@ -183,7 +190,7 @@ pub async fn validate_stored_private_key(
         .stderr(Stdio::null());
     if is_encrypted {
         let askpass = std::env::current_exe()
-            .map_err(|_| "Failed to locate the DB+ SSH passphrase helper".to_string())?;
+            .map_err(|_| CoreError::other("Failed to locate the DB+ SSH passphrase helper"))?;
         command
             .env("SSH_ASKPASS", askpass)
             .env("SSH_ASKPASS_REQUIRE", "force")
@@ -192,15 +199,19 @@ pub async fn validate_stored_private_key(
     }
     let status = tokio::time::timeout(Duration::from_secs(15), command.status())
         .await
-        .map_err(|_| "SSH key validation timed out".to_string())?
-        .map_err(|_| "OpenSSH ssh-keygen is required to validate private keys".to_string())?;
+        .map_err(|_| CoreError::timeout("SSH key validation timed out"))?
+        .map_err(|_| {
+            CoreError::invalid("OpenSSH ssh-keygen is required to validate private keys")
+        })?;
     if !status.success() {
-        return Err("The SSH private key or its passphrase is invalid".to_string());
+        return Err(CoreError::invalid(
+            "The SSH private key or its passphrase is invalid",
+        ));
     }
     Ok(())
 }
 
-pub async fn list_ssh_keys(state: &AppState) -> Result<Vec<SshKey>, String> {
+pub async fn list_ssh_keys(state: &AppState) -> CoreResult<Vec<SshKey>> {
     sqlx::query_as::<_, SshKey>(
         "SELECT id, name, public_key_fingerprint, is_encrypted,
          datetime(created_at) as created_at
@@ -208,70 +219,85 @@ pub async fn list_ssh_keys(state: &AppState) -> Result<Vec<SshKey>, String> {
     )
     .fetch_all(&state.db)
     .await
-    .map_err(|e| format!("Failed to list SSH keys: {}", e))
+    .map_err(|e| CoreError::from(e).context("Failed to list SSH keys"))
 }
 
-pub async fn delete_ssh_key(state: &AppState, id: String) -> Result<(), String> {
-    Uuid::parse_str(&id).map_err(|_| "Invalid SSH key ID".to_string())?;
+pub async fn delete_ssh_key(state: &AppState, id: String) -> CoreResult<()> {
+    Uuid::parse_str(&id).map_err(|_| CoreError::invalid("Invalid SSH key ID"))?;
     let entry = Entry::new(SSH_KEY_SERVICE, &id)
-        .map_err(|e| format!("Failed to access the OS vault: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to access the OS vault"))?;
     if let Err(error) = entry.delete_credential() {
         if !matches!(error, keyring::Error::NoEntry) {
-            return Err(format!("Failed to delete SSH key from OS vault: {}", error));
+            return Err(CoreError::from(error).context("Failed to delete SSH key from OS vault"));
         }
     }
-    let passphrase_entry = Entry::new(SSH_PASSPHRASE_SERVICE, &id)
-        .map_err(|_| "Failed to access the SSH passphrase vault".to_string())?;
+    let passphrase_entry = Entry::new(SSH_PASSPHRASE_SERVICE, &id).map_err(|_| {
+        CoreError::new(
+            ErrorKind::Keyring,
+            "Failed to access the SSH passphrase vault",
+        )
+    })?;
     if let Err(error) = passphrase_entry.delete_credential() {
         if !matches!(error, keyring::Error::NoEntry) {
-            return Err("Failed to delete SSH passphrase from the OS vault".to_string());
+            return Err(CoreError::other(
+                "Failed to delete SSH passphrase from the OS vault",
+            ));
         }
     }
     sqlx::query("DELETE FROM ssh_keys WHERE id = ?")
         .bind(id)
         .execute(&state.db)
         .await
-        .map_err(|e| format!("Failed to delete SSH key metadata: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to delete SSH key metadata"))?;
     Ok(())
 }
 
-pub fn get_private_key(key_id: &str) -> Result<Zeroizing<String>, String> {
-    Uuid::parse_str(key_id).map_err(|_| "Invalid SSH key ID".to_string())?;
+pub fn get_private_key(key_id: &str) -> CoreResult<Zeroizing<String>> {
+    Uuid::parse_str(key_id).map_err(|_| CoreError::invalid("Invalid SSH key ID"))?;
     Entry::new(SSH_KEY_SERVICE, key_id)
-        .map_err(|e| format!("Failed to access SSH key vault: {}", e))?
+        .map_err(|e| CoreError::from(e).context("Failed to access SSH key vault"))?
         .get_password()
         .map(Zeroizing::new)
-        .map_err(|e| format!("Failed to retrieve SSH private key: {}", e))
+        .map_err(|e| CoreError::from(e).context("Failed to retrieve SSH private key"))
 }
 
-pub fn has_passphrase(key_id: &str) -> Result<bool, String> {
-    Uuid::parse_str(key_id).map_err(|_| "Invalid SSH key ID".to_string())?;
-    let entry = Entry::new(SSH_PASSPHRASE_SERVICE, key_id)
-        .map_err(|_| "Failed to access the SSH passphrase vault".to_string())?;
+pub fn has_passphrase(key_id: &str) -> CoreResult<bool> {
+    Uuid::parse_str(key_id).map_err(|_| CoreError::invalid("Invalid SSH key ID"))?;
+    let entry = Entry::new(SSH_PASSPHRASE_SERVICE, key_id).map_err(|_| {
+        CoreError::new(
+            ErrorKind::Keyring,
+            "Failed to access the SSH passphrase vault",
+        )
+    })?;
     match entry.get_password() {
         Ok(passphrase) => {
             let passphrase = Zeroizing::new(passphrase);
             Ok(!passphrase.is_empty())
         }
         Err(keyring::Error::NoEntry) => Ok(false),
-        Err(_) => Err("Failed to retrieve SSH key passphrase".to_string()),
+        Err(_) => Err(CoreError::other("Failed to retrieve SSH key passphrase")),
     }
 }
 
-pub fn run_askpass_helper(key_id: &str) -> Result<(), String> {
-    Uuid::parse_str(key_id).map_err(|_| "Invalid SSH key ID".to_string())?;
+pub fn run_askpass_helper(key_id: &str) -> CoreResult<()> {
+    Uuid::parse_str(key_id).map_err(|_| CoreError::invalid("Invalid SSH key ID"))?;
     let passphrase = Entry::new(SSH_PASSPHRASE_SERVICE, key_id)
-        .map_err(|_| "Failed to access the SSH passphrase vault".to_string())?
+        .map_err(|_| {
+            CoreError::new(
+                ErrorKind::Keyring,
+                "Failed to access the SSH passphrase vault",
+            )
+        })?
         .get_password()
         .map(Zeroizing::new)
-        .map_err(|_| "SSH key passphrase is unavailable".to_string())?;
+        .map_err(|_| CoreError::new(ErrorKind::Keyring, "SSH key passphrase is unavailable"))?;
     use std::io::Write as _;
     std::io::stdout()
         .write_all(passphrase.as_bytes())
-        .map_err(|_| "Failed to provide the SSH key passphrase".to_string())
+        .map_err(|_| CoreError::other("Failed to provide the SSH key passphrase"))
 }
 
-pub fn write_temporary_key(private_key: &str) -> Result<TemporaryKeyFile, String> {
+pub fn write_temporary_key(private_key: &str) -> CoreResult<TemporaryKeyFile> {
     let path = std::env::temp_dir().join(format!("dbplus-ssh-{}.key", Uuid::new_v4()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -282,11 +308,11 @@ pub fn write_temporary_key(private_key: &str) -> Result<TemporaryKeyFile, String
     }
     let mut file = options
         .open(&path)
-        .map_err(|e| format!("Failed to prepare SSH key: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to prepare SSH key"))?;
     file.write_all(private_key.as_bytes())
-        .map_err(|e| format!("Failed to prepare SSH key: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to prepare SSH key"))?;
     file.sync_all()
-        .map_err(|e| format!("Failed to secure SSH key file: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to secure SSH key file"))?;
     Ok(TemporaryKeyFile(path))
 }
 
@@ -302,7 +328,7 @@ pub struct SshTunnelConfig<'a> {
     timeout_seconds: u64,
 }
 
-pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<Child>>), String> {
+pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> CoreResult<(u16, Arc<Mutex<Child>>)> {
     let SshTunnelConfig {
         ssh_host,
         ssh_port,
@@ -339,8 +365,8 @@ pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<
     };
 
     let reservation = StdTcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| format!("Failed to allocate local tunnel port: {}", e))?;
-    let local_port = reservation.local_addr().map_err(|e| e.to_string())?.port();
+        .map_err(|e| CoreError::from(e).context("Failed to allocate local tunnel port"))?;
+    let local_port = reservation.local_addr().map_err(CoreError::from)?.port();
     drop(reservation);
 
     let destination = format!("{}@{}", ssh_username, ssh_host);
@@ -373,7 +399,7 @@ pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<
     }
     if uses_passphrase {
         let askpass = std::env::current_exe()
-            .map_err(|_| "Failed to locate the DB+ SSH passphrase helper".to_string())?;
+            .map_err(|_| CoreError::other("Failed to locate the DB+ SSH passphrase helper"))?;
         command
             .env("SSH_ASKPASS", askpass)
             .env("SSH_ASKPASS_REQUIRE", "force")
@@ -397,7 +423,7 @@ pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<
     for _ in 0..attempts {
         if let Some(status) = child
             .try_wait()
-            .map_err(|e| format!("Failed to monitor SSH tunnel: {}", e))?
+            .map_err(|e| CoreError::from(e).context("Failed to monitor SSH tunnel"))?
         {
             let mut detail = String::new();
             if let Some(mut stderr) = child.stderr.take() {
@@ -406,11 +432,11 @@ pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<
                     .read_to_string(&mut detail)
                     .await;
             }
-            return Err(format!(
+            return Err(CoreError::other(format!(
                 "SSH tunnel exited with {}: {}",
                 status,
                 detail.trim()
-            ));
+            )));
         }
         if TcpStream::connect(("127.0.0.1", local_port)).await.is_ok() {
             ready = true;
@@ -428,7 +454,7 @@ pub async fn open_tunnel(config: SshTunnelConfig<'_>) -> Result<(u16, Arc<Mutex<
 
 pub async fn tunnel_for_connection(
     connection: &crate::models::Connection,
-) -> Result<(String, i32, Option<Arc<Mutex<Child>>>), String> {
+) -> CoreResult<(String, i32, Option<Arc<Mutex<Child>>>)> {
     if !connection.ssh_enabled {
         return Ok((connection.host.clone(), connection.port, None));
     }

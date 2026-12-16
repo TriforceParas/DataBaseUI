@@ -1,4 +1,6 @@
 use crate::db::AppState;
+use crate::CoreError;
+use crate::CoreResult;
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use uuid::Uuid;
@@ -66,9 +68,9 @@ pub struct AppEvent {
     pub error_code: Option<String>,
 }
 
-pub fn validate_event(event: &StructuredEventInput) -> Result<(), String> {
+pub fn validate_event(event: &StructuredEventInput) -> CoreResult<()> {
     Uuid::parse_str(&event.correlation_id)
-        .map_err(|_| "Correlation ID must be a UUID".to_string())?;
+        .map_err(|_| CoreError::invalid("Correlation ID must be a UUID"))?;
     if !LEVELS.contains(&event.level.as_str())
         || !EVENTS.contains(&event.event.as_str())
         || !COMPONENTS.contains(&event.component.as_str())
@@ -82,7 +84,9 @@ pub fn validate_event(event: &StructuredEventInput) -> Result<(), String> {
             .is_some_and(|value| !(0..=86_400_000).contains(&value))
         || event.rows_affected.is_some_and(|value| value < 0)
     {
-        return Err("Structured event contains a value outside the logging allowlist".to_string());
+        return Err(CoreError::invalid(
+            "Structured event contains a value outside the logging allowlist",
+        ));
     }
     Ok(())
 }
@@ -90,7 +94,7 @@ pub fn validate_event(event: &StructuredEventInput) -> Result<(), String> {
 pub async fn record_event_internal(
     pool: &sqlx::SqlitePool,
     event: StructuredEventInput,
-) -> Result<AppEvent, String> {
+) -> CoreResult<AppEvent> {
     validate_event(&event)?;
     let id = Uuid::new_v4().to_string();
     sqlx::query(
@@ -109,12 +113,12 @@ pub async fn record_event_internal(
     .bind(&event.error_code)
     .execute(pool)
     .await
-    .map_err(|_| "Failed to store application event".to_string())?;
+    .map_err(|_| CoreError::other("Failed to store application event"))?;
 
     sqlx::query("DELETE FROM app_events WHERE timestamp < datetime('now', '-7 days')")
         .execute(pool)
         .await
-        .map_err(|_| "Failed to expire application events".to_string())?;
+        .map_err(|_| CoreError::other("Failed to expire application events"))?;
     sqlx::query(
         "DELETE FROM app_events WHERE id NOT IN
          (SELECT id FROM app_events ORDER BY timestamp DESC, rowid DESC LIMIT ?)",
@@ -122,7 +126,7 @@ pub async fn record_event_internal(
     .bind(MAX_EVENTS)
     .execute(pool)
     .await
-    .map_err(|_| "Failed to enforce the application event retention limit".to_string())?;
+    .map_err(|_| CoreError::other("Failed to enforce the application event retention limit"))?;
 
     sqlx::query_as::<_, AppEvent>(
         "SELECT id, datetime(timestamp) AS timestamp, correlation_id, level, event,
@@ -132,7 +136,7 @@ pub async fn record_event_internal(
     .bind(id)
     .fetch_one(pool)
     .await
-    .map_err(|_| "Failed to read stored application event".to_string())
+    .map_err(|_| CoreError::other("Failed to read stored application event"))
 }
 
 /// Error class stored for a failure; the raw message never reaches the log (`classifyError`).
@@ -213,14 +217,11 @@ pub fn event_for_run(
 pub async fn record_app_event(
     state: &AppState,
     event: StructuredEventInput,
-) -> Result<AppEvent, String> {
+) -> CoreResult<AppEvent> {
     record_event_internal(&state.db, event).await
 }
 
-pub async fn list_app_events(
-    state: &AppState,
-    limit: Option<i64>,
-) -> Result<Vec<AppEvent>, String> {
+pub async fn list_app_events(state: &AppState, limit: Option<i64>) -> CoreResult<Vec<AppEvent>> {
     let limit = limit.unwrap_or(500).clamp(1, MAX_LIST_EVENTS);
     sqlx::query_as::<_, AppEvent>(
         "SELECT id, datetime(timestamp) AS timestamp, correlation_id, level, event,
@@ -232,14 +233,14 @@ pub async fn list_app_events(
     .bind(limit)
     .fetch_all(&state.db)
     .await
-    .map_err(|_| "Failed to list application events".to_string())
+    .map_err(|_| CoreError::other("Failed to list application events"))
 }
 
-pub async fn clear_app_events(state: &AppState) -> Result<(), String> {
+pub async fn clear_app_events(state: &AppState) -> CoreResult<()> {
     sqlx::query("DELETE FROM app_events")
         .execute(&state.db)
         .await
-        .map_err(|_| "Failed to delete application events".to_string())?;
+        .map_err(|_| CoreError::other("Failed to delete application events"))?;
     Ok(())
 }
 

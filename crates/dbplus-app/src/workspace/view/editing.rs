@@ -274,7 +274,7 @@ impl WorkspaceWindow {
                     }
                 }
                 Err(error) => {
-                    this.record_run(&sample, false, true, Some(&error), 0, cx);
+                    this.record_run(&sample, false, true, Some(error.message()), 0, cx);
                     let alert = dialogs::alert(
                         window,
                         cx,

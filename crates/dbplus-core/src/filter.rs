@@ -1,3 +1,5 @@
+use crate::CoreError;
+use crate::CoreResult;
 use serde::{Deserialize, Serialize};
 
 const MAX_FILTER_NODES: usize = 50;
@@ -59,12 +61,12 @@ impl FilterGroup {
     }
 }
 
-pub fn parse_saved_filter(json: &str) -> Result<FilterGroup, String> {
+pub fn parse_saved_filter(json: &str) -> CoreResult<FilterGroup> {
     if let Ok(group) = serde_json::from_str::<FilterGroup>(json) {
         return Ok(group);
     }
     let legacy = serde_json::from_str::<Vec<LegacyFilterCondition>>(json)
-        .map_err(|_| "Saved filter data is invalid".to_string())?;
+        .map_err(|_| CoreError::invalid("Saved filter data is invalid"))?;
     Ok(FilterGroup {
         version: 2,
         id: "root".into(),
@@ -87,8 +89,8 @@ pub fn parse_saved_filter(json: &str) -> Result<FilterGroup, String> {
     })
 }
 
-pub fn validate_filter_group(group: &FilterGroup) -> Result<(), String> {
-    fn visit(group: &FilterGroup, depth: usize, nodes: &mut usize) -> Result<(), String> {
+pub fn validate_filter_group(group: &FilterGroup) -> CoreResult<()> {
+    fn visit(group: &FilterGroup, depth: usize, nodes: &mut usize) -> CoreResult<()> {
         if depth > MAX_FILTER_DEPTH
             || group.id.is_empty()
             || group.id.len() > 128

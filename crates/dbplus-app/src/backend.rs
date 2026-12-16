@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use dbplus_core::db::AppState;
+use dbplus_core::CoreError;
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
@@ -44,18 +45,21 @@ impl BackendHandle {
         &self.state
     }
 
-    /// Runs `work` on the tokio runtime. `dbplus-core` errors pass through unchanged; a panic or
-    /// abort inside the work becomes an `Err` instead of taking the UI down.
-    pub fn call<T, F, Fut>(&self, work: F) -> BackendTask<T>
+    /// Runs `work` on the tokio runtime. `dbplus-core` errors pass through unchanged (other
+    /// errors convert into a [`CoreError`]); a panic or abort inside the work becomes a
+    /// [`ErrorKind::Cancelled`](dbplus_core::ErrorKind::Cancelled) error instead of taking the UI
+    /// down.
+    pub fn call<T, E, F, Fut>(&self, work: F) -> BackendTask<T>
     where
         T: Send + 'static,
+        E: Into<CoreError>,
         F: FnOnce(Arc<AppState>) -> Fut,
-        Fut: Future<Output = Result<T, String>> + Send + 'static,
+        Fut: Future<Output = Result<T, E>> + Send + 'static,
     {
         let (sender, receiver) = oneshot::channel();
         let future = work(self.state.clone());
         let handle = self.runtime.spawn(async move {
-            let _ = sender.send(future.await);
+            let _ = sender.send(future.await.map_err(Into::into));
         });
         BackendTask {
             receiver,
@@ -67,13 +71,13 @@ impl BackendHandle {
 
 /// A pending backend call. Await it from a GPUI task; dropping it cancels the work.
 pub struct BackendTask<T> {
-    receiver: oneshot::Receiver<Result<T, String>>,
+    receiver: oneshot::Receiver<Result<T, CoreError>>,
     abort: AbortHandle,
     finished: bool,
 }
 
 impl<T> Future for BackendTask<T> {
-    type Output = Result<T, String>;
+    type Output = Result<T, CoreError>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         match Pin::new(&mut self.receiver).poll(cx) {
@@ -81,7 +85,9 @@ impl<T> Future for BackendTask<T> {
             Poll::Ready(result) => {
                 self.finished = true;
                 Poll::Ready(result.unwrap_or_else(|_| {
-                    Err("The operation was cancelled or stopped unexpectedly".to_string())
+                    Err(CoreError::cancelled(
+                        "The operation was cancelled or stopped unexpectedly",
+                    ))
                 }))
             }
         }
@@ -110,6 +116,7 @@ pub fn build_runtime() -> Result<Arc<Runtime>, String> {
 mod tests {
     use super::{build_runtime, BackendHandle};
     use dbplus_core::db::AppState;
+    use dbplus_core::{CoreError, ErrorKind};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
@@ -138,8 +145,8 @@ mod tests {
             let row: (i64,) = sqlx::query_as("SELECT 41 + 1")
                 .fetch_one(&state.db)
                 .await
-                .map_err(|e| e.to_string())?;
-            Ok(row.0)
+                .map_err(CoreError::from)?;
+            Ok::<_, CoreError>(row.0)
         });
         assert_eq!(wait(task), Ok(42));
     }
@@ -147,8 +154,8 @@ mod tests {
     #[test]
     fn errors_pass_through_unchanged() {
         let backend = handle();
-        let task = backend.call(|_| async { Err::<(), _>("nope".to_string()) });
-        assert_eq!(wait(task), Err("nope".to_string()));
+        let task = backend.call(|_| async { Err::<(), _>(CoreError::not_found("nope")) });
+        assert_eq!(wait(task), Err(CoreError::not_found("nope")));
     }
 
     #[test]
@@ -157,9 +164,11 @@ mod tests {
         let backend = handle();
         let task = backend.call(|_| async {
             panic!("boom");
-            Ok(())
+            Ok::<(), CoreError>(())
         });
-        assert!(wait(task).unwrap_err().contains("cancelled or stopped"));
+        let error = wait(task).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Cancelled);
+        assert!(error.message().contains("cancelled or stopped"));
     }
 
     struct SetOnDrop(Arc<AtomicBool>);
@@ -177,7 +186,7 @@ mod tests {
         let task = backend.call(move |_| async move {
             let _guard = guard;
             tokio::time::sleep(Duration::from_secs(30)).await;
-            Ok(())
+            Ok::<(), CoreError>(())
         });
         std::thread::sleep(Duration::from_millis(100));
         drop(task);

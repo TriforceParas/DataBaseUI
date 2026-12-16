@@ -2,6 +2,8 @@
 //! `services::cloud_postgres`.
 
 use crate::features::engines::Engine;
+use crate::CoreError;
+use crate::CoreResult;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct ParsedConnectionUrl {
@@ -30,7 +32,7 @@ fn decode(value: &str) -> String {
         .unwrap_or_else(|_| value.to_string())
 }
 
-pub fn parse_connection_url(input: &str) -> Result<ParsedConnectionUrl, String> {
+pub fn parse_connection_url(input: &str) -> CoreResult<ParsedConnectionUrl> {
     let raw = input.trim();
     let split = raw
         .find("://")
@@ -59,7 +61,7 @@ pub fn parse_connection_url(input: &str) -> Result<ParsedConnectionUrl, String> 
 
     // Parse with a neutral scheme so the WHATWG parser treats it as a hierarchical URL.
     let url = url::Url::parse(&format!("http://{}", &raw[split + 3..]))
-        .map_err(|_| "The connection string could not be parsed.".to_string())?;
+        .map_err(|_| CoreError::invalid("The connection string could not be parsed."))?;
 
     let host = url
         .host_str()
@@ -68,13 +70,13 @@ pub fn parse_connection_url(input: &str) -> Result<ParsedConnectionUrl, String> 
         .trim_end_matches(']')
         .to_string();
     if host.is_empty() {
-        return Err("The connection string has no host.".to_string());
+        return Err(CoreError::invalid("The connection string has no host."));
     }
     // `url.port()` is None for an explicit :80 (the neutral scheme's default), exactly like the
     // browser `URL.port` behaviour.
     let port = url.port().unwrap_or(default_port);
     if port == 0 {
-        return Err("The port is not valid.".to_string());
+        return Err(CoreError::invalid("The port is not valid."));
     }
 
     let path = decode(
@@ -165,23 +167,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_bad_input_with_the_react_messages() {
+    fn rejects_bad_input_with_clear_messages() {
         assert_eq!(
-            parse_connection_url("not a url").unwrap_err(),
+            parse_connection_url("not a url").unwrap_err().to_string(),
             "Expected a URL such as postgresql://user@host:5432/database."
         );
         assert_eq!(
-            parse_connection_url("redis://h").unwrap_err(),
+            parse_connection_url("redis://h").unwrap_err().to_string(),
             "Unsupported connection string scheme “redis”."
         );
         // `new URL("http://")` throws in browsers too, so this is a parse error.
         assert_eq!(
-            parse_connection_url("postgres://").unwrap_err(),
+            parse_connection_url("postgres://").unwrap_err().to_string(),
             "The connection string could not be parsed."
         );
         assert!(parse_connection_url("postgres://h:99999/d").is_err());
         assert_eq!(
-            parse_connection_url("postgres://h:0/d").unwrap_err(),
+            parse_connection_url("postgres://h:0/d")
+                .unwrap_err()
+                .to_string(),
             "The port is not valid."
         );
     }

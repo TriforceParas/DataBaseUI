@@ -1,6 +1,7 @@
 //! `PoolWrapper`: one connection handle per database engine, plus the shared execute helpers.
 
 use crate::models::TlsMaterial;
+use crate::{CoreError, CoreResult, ErrorKind};
 use sqlx::{
     mysql::{MySqlConnectOptions, MySqlPoolOptions},
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -29,7 +30,7 @@ pub enum PoolWrapper {
 /// Opens and closes one connection before the pool is built. A pool retries failed connects
 /// until its acquire timeout and then reports only "pool timed out"; a direct connection fails
 /// at once with the real cause (connection refused, wrong password, unknown database).
-async fn probe<O>(options: &O, timeout: Duration, engine: &str) -> Result<(), String>
+async fn probe<O>(options: &O, timeout: Duration, engine: &str) -> CoreResult<()>
 where
     O: sqlx::ConnectOptions,
     O::Connection: Sized,
@@ -42,15 +43,28 @@ where
                 timeout.as_secs()
             )
         })?
-        .map_err(|error| format!("{engine} connection failed: {error}"))?;
+        .map_err(|error| CoreError::from(error).context(format!("{engine} connection failed")))?;
     let _ = sqlx::Connection::close(connection).await;
     Ok(())
 }
 
 /// Whether a failed connect is worth another attempt: not when the server answered and refused
 /// (login, unknown database), and not after a full timeout.
-pub fn worth_retrying(error: &str) -> bool {
-    !error.contains("error returned from database") && !error.contains("timed out after")
+pub fn worth_retrying(error: &CoreError) -> bool {
+    use crate::ErrorKind;
+    let answered = matches!(
+        error.kind(),
+        ErrorKind::Database
+            | ErrorKind::ForeignKey
+            | ErrorKind::Unique
+            | ErrorKind::Constraint
+            | ErrorKind::Timeout
+            | ErrorKind::InvalidInput
+    );
+    let message = error.message();
+    !answered
+        && !message.contains("error returned from database")
+        && !message.contains("timed out after")
 }
 
 impl PoolWrapper {
@@ -66,7 +80,7 @@ impl PoolWrapper {
 
     /// Runs one statement with positional arguments and returns the affected row count.
     /// Supported for the sqlx engines (MySQL, Postgres, SQLite).
-    pub async fn execute(&self, sql: &str, args: &[Option<String>]) -> Result<u64, String> {
+    pub async fn execute(&self, sql: &str, args: &[Option<String>]) -> CoreResult<u64> {
         macro_rules! run {
             ($pool:expr) => {{
                 let mut query = sqlx::query(crate::db::dynamic_sql(sql));
@@ -77,33 +91,35 @@ impl PoolWrapper {
                     .execute($pool)
                     .await
                     .map(|result| result.rows_affected())
-                    .map_err(|e| e.to_string())
+                    .map_err(CoreError::from)
             }};
         }
         match self {
             PoolWrapper::Mysql(p) => run!(p),
             PoolWrapper::Postgres(p) => run!(p),
             PoolWrapper::Sqlite(p) => run!(p),
-            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(format!(
-                "This operation is not available for {} connections yet",
-                self.engine_name()
-            )),
+            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+                Err(CoreError::not_supported(format!(
+                    "This operation is not available for {} connections yet",
+                    self.engine_name()
+                )))
+            }
         }
     }
 
     /// Runs statements in order. Postgres and SQLite run them in one transaction; MySQL DDL
     /// commits implicitly, so there each statement runs on its own.
-    pub async fn execute_all(&self, statements: &[String]) -> Result<(), String> {
+    pub async fn execute_all(&self, statements: &[String]) -> CoreResult<()> {
         macro_rules! in_transaction {
             ($pool:expr) => {{
-                let mut tx = $pool.begin().await.map_err(|e| e.to_string())?;
+                let mut tx = $pool.begin().await.map_err(CoreError::from)?;
                 for statement in statements {
                     sqlx::query(crate::db::dynamic_sql(statement))
                         .execute(&mut *tx)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(CoreError::from)?;
                 }
-                tx.commit().await.map_err(|e| e.to_string())
+                tx.commit().await.map_err(CoreError::from)
             }};
         }
         match self {
@@ -114,14 +130,16 @@ impl PoolWrapper {
                     sqlx::query(crate::db::dynamic_sql(statement))
                         .execute(p)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(CoreError::from)?;
                 }
                 Ok(())
             }
-            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(format!(
-                "This operation is not available for {} connections yet",
-                self.engine_name()
-            )),
+            PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
+                Err(CoreError::not_supported(format!(
+                    "This operation is not available for {} connections yet",
+                    self.engine_name()
+                )))
+            }
         }
     }
 
@@ -140,14 +158,14 @@ impl PoolWrapper {
         idle_timeout_seconds: u64,
         read_only: bool,
         transaction_pooler: bool,
-    ) -> Result<Self, String> {
+    ) -> CoreResult<Self> {
         let connect_timeout = Duration::from_secs(connect_timeout_seconds);
         let idle_timeout = Duration::from_secs(idle_timeout_seconds);
         if db_type == "mssql" {
-            let username =
-                username.ok_or_else(|| "SQL Server requires a database username".to_string())?;
-            let password =
-                password.ok_or_else(|| "SQL Server requires a database password".to_string())?;
+            let username = username
+                .ok_or_else(|| CoreError::invalid("SQL Server requires a database username"))?;
+            let password = password
+                .ok_or_else(|| CoreError::invalid("SQL Server requires a database password"))?;
             let mut config = tiberius::Config::new();
             config.host(host);
             config.port(port as u16);
@@ -167,9 +185,15 @@ impl PoolWrapper {
             .map_err(|_| {
                 format!("SQL Server connection timed out after {connect_timeout_seconds} seconds")
             })?
-            .map_err(|_| "SQL Server network connection failed".to_string())?;
-            tcp.set_nodelay(true)
-                .map_err(|_| "Failed to configure the SQL Server network connection".to_string())?;
+            .map_err(|_| {
+                CoreError::new(
+                    ErrorKind::Connection,
+                    "SQL Server network connection failed",
+                )
+            })?;
+            tcp.set_nodelay(true).map_err(|_| {
+                CoreError::other("Failed to configure the SQL Server network connection")
+            })?;
             let client = tokio::time::timeout(
                 connect_timeout,
                 tiberius::Client::connect(config, tcp.compat_write()),
@@ -178,16 +202,21 @@ impl PoolWrapper {
             .map_err(|_| {
                 format!("SQL Server login timed out after {connect_timeout_seconds} seconds")
             })?
-            .map_err(|_| "SQL Server authentication or TLS negotiation failed".to_string())?;
+            .map_err(|_| {
+                CoreError::new(
+                    ErrorKind::Connection,
+                    "SQL Server authentication or TLS negotiation failed",
+                )
+            })?;
             Ok(PoolWrapper::Mssql(Arc::new(Mutex::new(client))))
         } else if db_type == "oracle" {
-            let username =
-                username.ok_or_else(|| "Oracle requires a database username".to_string())?;
-            let password =
-                password.ok_or_else(|| "Oracle requires a database password".to_string())?;
+            let username = username
+                .ok_or_else(|| CoreError::invalid("Oracle requires a database username"))?;
+            let password = password
+                .ok_or_else(|| CoreError::invalid("Oracle requires a database password"))?;
             let service_name = database_name
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| "Oracle requires a service name".to_string())?;
+                .ok_or_else(|| CoreError::invalid("Oracle requires a service name"))?;
             let protocol = if ssl_mode == Some("required") {
                 "tcps"
             } else {
@@ -208,15 +237,15 @@ impl PoolWrapper {
                 .map_err(|_| {
                     format!("Oracle connection timed out after {connect_timeout_seconds} seconds")
                 })?
-                .map_err(|_| "Oracle connection worker failed".to_string())??;
+                .map_err(|_| CoreError::other("Oracle connection worker failed"))??;
             Ok(PoolWrapper::Oracle(Arc::new(std::sync::Mutex::new(
                 connection,
             ))))
         } else if connection_string.is_some_and(|value| value.starts_with("mysql")) {
             let connection_string = connection_string
-                .ok_or_else(|| "Missing MySQL connection configuration".to_string())?;
+                .ok_or_else(|| CoreError::invalid("Missing MySQL connection configuration"))?;
             let mut options = MySqlConnectOptions::from_str(connection_string)
-                .map_err(|_| "Invalid MySQL connection configuration".to_string())?;
+                .map_err(|_| CoreError::invalid("Invalid MySQL connection configuration"))?;
             if let Some(ca) = &tls.ca_certificate {
                 options = options.ssl_ca_from_pem(ca.as_bytes().to_vec());
             }
@@ -246,13 +275,13 @@ impl PoolWrapper {
                 .map_err(|_| {
                     format!("MySQL connection timed out after {connect_timeout_seconds} seconds")
                 })?
-                .map_err(|error| format!("MySQL connection failed: {error}"))?;
+                .map_err(|error| CoreError::from(error).context("MySQL connection failed"))?;
             Ok(PoolWrapper::Mysql(pool))
         } else if connection_string.is_some_and(|value| value.starts_with("postgres")) {
             let connection_string = connection_string
-                .ok_or_else(|| "Missing PostgreSQL connection configuration".to_string())?;
+                .ok_or_else(|| CoreError::invalid("Missing PostgreSQL connection configuration"))?;
             let mut options = PgConnectOptions::from_str(connection_string)
-                .map_err(|_| "Invalid PostgreSQL connection configuration".to_string())?;
+                .map_err(|_| CoreError::invalid("Invalid PostgreSQL connection configuration"))?;
             if let Some(ca) = &tls.ca_certificate {
                 options = options.ssl_root_cert_from_pem(ca.as_bytes().to_vec());
             }
@@ -289,13 +318,13 @@ impl PoolWrapper {
                         "PostgreSQL connection timed out after {connect_timeout_seconds} seconds"
                     )
                 })?
-                .map_err(|error| format!("PostgreSQL connection failed: {error}"))?;
+                .map_err(|error| CoreError::from(error).context("PostgreSQL connection failed"))?;
             Ok(PoolWrapper::Postgres(pool))
         } else {
             let connection_string = connection_string
-                .ok_or_else(|| "Missing SQLite connection configuration".to_string())?;
+                .ok_or_else(|| CoreError::invalid("Missing SQLite connection configuration"))?;
             let options = SqliteConnectOptions::from_str(connection_string)
-                .map_err(|_| "Invalid SQLite connection configuration".to_string())?;
+                .map_err(|_| CoreError::invalid("Invalid SQLite connection configuration"))?;
             let pool_options = SqlitePoolOptions::new()
                 .max_connections(5)
                 .acquire_timeout(connect_timeout)
@@ -315,12 +344,12 @@ impl PoolWrapper {
                 .map_err(|_| {
                     format!("SQLite connection timed out after {connect_timeout_seconds} seconds")
                 })?
-                .map_err(|error| format!("SQLite connection failed: {error}"))?;
+                .map_err(|error| CoreError::from(error).context("SQLite connection failed"))?;
             Ok(PoolWrapper::Sqlite(pool))
         }
     }
 
-    pub async fn ping(&self, timeout_seconds: u64) -> Result<u128, String> {
+    pub async fn ping(&self, timeout_seconds: u64) -> CoreResult<u128> {
         let started = std::time::Instant::now();
         let ping = async {
             match self {
@@ -365,8 +394,13 @@ impl PoolWrapper {
         };
         tokio::time::timeout(Duration::from_secs(timeout_seconds), ping)
             .await
-            .map_err(|_| "Connection health check timed out".to_string())?
-            .map_err(|_| "The database connection is unavailable".to_string())?;
+            .map_err(|_| CoreError::timeout("Connection health check timed out"))?
+            .map_err(|_| {
+                CoreError::new(
+                    ErrorKind::Connection,
+                    "The database connection is unavailable",
+                )
+            })?;
         Ok(started.elapsed().as_millis())
     }
 }
@@ -374,17 +408,18 @@ impl PoolWrapper {
 #[cfg(test)]
 mod retry_tests {
     use super::worth_retrying;
+    use crate::CoreError;
 
     #[test]
     fn only_transient_connect_failures_are_retried() {
         assert!(worth_retrying(
-            "MySQL connection failed: error communicating with database: Connection refused (os error 111)"
+            &CoreError::from("MySQL connection failed: error communicating with database: Connection refused (os error 111)")
         ));
         assert!(!worth_retrying(
-            "PostgreSQL connection failed: error returned from database: password authentication failed for user \"postgres\""
+            &CoreError::from("PostgreSQL connection failed: error returned from database: password authentication failed for user \"postgres\"")
         ));
-        assert!(!worth_retrying(
+        assert!(!worth_retrying(&CoreError::from(
             "MySQL connection timed out after 5 seconds"
-        ));
+        )));
     }
 }

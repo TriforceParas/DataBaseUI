@@ -201,7 +201,7 @@ impl VaultWindow {
                         this.tls_profiles = t;
                     }
                     (c, k, t) => {
-                        this.error = c.err().or(k.err()).or(t.err());
+                        this.error = c.err().or(k.err()).or(t.err()).map(String::from);
                     }
                 }
                 cx.notify();
@@ -299,7 +299,7 @@ impl VaultWindow {
                         cx.emit(VaultEvent::Changed);
                     }
                     Err(message) => {
-                        this.error = Some(message);
+                        this.error = Some(message.into_message());
                         cx.notify();
                     }
                 }
@@ -348,7 +348,7 @@ impl VaultWindow {
                     cx.emit(VaultEvent::Changed);
                 }
                 Err(message) => {
-                    this.error = Some(message);
+                    this.error = Some(message.into_message());
                     cx.notify();
                 }
             });

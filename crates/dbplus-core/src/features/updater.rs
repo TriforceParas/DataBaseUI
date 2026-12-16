@@ -6,6 +6,7 @@
 //! "url" } } }`. `signature` is the base64 of a minisign signature file; the public key is the
 //! base64 of a minisign public key file (the Tauri app's `plugins.updater.pubkey`).
 
+use crate::{CoreError, CoreResult};
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
@@ -33,8 +34,9 @@ pub struct Artifact {
     pub url: String,
 }
 
-pub fn parse_manifest(json: &str) -> Result<Manifest, String> {
-    serde_json::from_str(json).map_err(|e| format!("The update manifest is not valid: {e}"))
+pub fn parse_manifest(json: &str) -> CoreResult<Manifest> {
+    serde_json::from_str(json)
+        .map_err(|e| CoreError::from(e).context("The update manifest is not valid"))
 }
 
 /// The installer kind this build is updated with, as Tauri names it in platform keys.
@@ -101,22 +103,23 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
     }
 }
 
-fn base64_text(value: &str, what: &str) -> Result<String, String> {
+fn base64_text(value: &str, what: &str) -> CoreResult<String> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(value.trim())
-        .map_err(|_| format!("The {what} is not valid base64."))?;
-    String::from_utf8(bytes).map_err(|_| format!("The {what} is not text."))
+        .map_err(|_| CoreError::invalid(format!("The {what} is not valid base64.")))?;
+    String::from_utf8(bytes).map_err(|_| CoreError::invalid(format!("The {what} is not text.")))
 }
 
 /// Checks `data` against a Tauri updater signature with the Tauri public key (both base64 of the
 /// minisign files), as `tauri-plugin-updater` does.
-pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> Result<(), String> {
+pub fn verify(data: &[u8], signature_b64: &str, public_key_b64: &str) -> CoreResult<()> {
     let key = minisign_verify::PublicKey::decode(&base64_text(public_key_b64, "public key")?)
-        .map_err(|e| format!("The update public key is not valid: {e}"))?;
-    let signature = minisign_verify::Signature::decode(&base64_text(signature_b64, "signature")?)
-        .map_err(|e| format!("The update signature is not valid: {e}"))?;
+        .map_err(|e| CoreError::invalid(format!("The update public key is not valid: {e}")))?;
+    let signature =
+        minisign_verify::Signature::decode(&base64_text(signature_b64, "signature")?)
+            .map_err(|e| CoreError::invalid(format!("The update signature is not valid: {e}")))?;
     key.verify(data, &signature, true)
-        .map_err(|_| "The downloaded update does not match its signature.".to_string())
+        .map_err(|_| CoreError::other("The downloaded update does not match its signature."))
 }
 
 #[cfg(test)]

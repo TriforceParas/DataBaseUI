@@ -1,5 +1,6 @@
 use crate::db::PoolWrapper;
 use crate::utils::escape_identifier;
+use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use std::collections::{HashMap, HashSet};
@@ -67,9 +68,11 @@ impl Drop for OperationGuard<'_> {
     }
 }
 
-pub fn operation_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
+pub fn operation_cancelled(cancelled: &AtomicBool) -> CoreResult<()> {
     if cancelled.load(Ordering::Relaxed) {
-        Err("Operation cancelled; the active transaction was rolled back".to_string())
+        Err(CoreError::cancelled(
+            "Operation cancelled; the active transaction was rolled back",
+        ))
     } else {
         Ok(())
     }
@@ -98,7 +101,7 @@ pub enum ChangeOp<'a> {
     },
 }
 
-pub fn parse_change(change: &BatchChange) -> Result<ChangeOp<'_>, String> {
+pub fn parse_change(change: &BatchChange) -> CoreResult<ChangeOp<'_>> {
     let invalid = || {
         format!(
             "Invalid {} payload for table {}",
@@ -116,7 +119,10 @@ pub fn parse_change(change: &BatchChange) -> Result<ChangeOp<'_>, String> {
         "INSERT" => Ok(ChangeOp::Insert {
             values: change.insert_values.as_ref().ok_or_else(invalid)?,
         }),
-        _ => Err(format!("Unknown operation: {}", change.operation)),
+        _ => Err(CoreError::invalid(format!(
+            "Unknown operation: {}",
+            change.operation
+        ))),
     }
 }
 
@@ -125,7 +131,7 @@ pub fn change_sql(
     table: &str,
     op: &ChangeOp<'_>,
     pg_types: Option<&HashMap<String, String>>,
-) -> Result<(String, Vec<Option<String>>), String> {
+) -> CoreResult<(String, Vec<Option<String>>)> {
     match op {
         ChangeOp::Update {
             identifier,
@@ -156,9 +162,11 @@ pub async fn cached_postgres_types<'c>(
 /// Most grid changes applied (or retried) in one batch.
 pub const MAX_BATCH_CHANGES: usize = 1_000;
 
-pub fn validate_batch(changes: &[BatchChange]) -> Result<(), String> {
+pub fn validate_batch(changes: &[BatchChange]) -> CoreResult<()> {
     if changes.is_empty() || changes.len() > MAX_BATCH_CHANGES {
-        return Err("A batch must contain between 1 and 1000 changes".to_string());
+        return Err(CoreError::invalid(
+            "A batch must contain between 1 and 1000 changes",
+        ));
     }
     Ok(())
 }
@@ -271,11 +279,13 @@ pub fn build_update_query(
     identifier: &RowIdentifier,
     updates: &Vec<CellUpdate>,
     pg_types: Option<&std::collections::HashMap<String, String>>,
-) -> Result<(String, Vec<Option<String>>), String> {
+) -> CoreResult<(String, Vec<Option<String>>)> {
     validate_table_name(table)?;
     validate_identifier_payload(identifier)?;
     if updates.is_empty() || updates.len() > 256 {
-        return Err("An update must contain between 1 and 256 columns".to_string());
+        return Err(CoreError::invalid(
+            "An update must contain between 1 and 256 columns",
+        ));
     }
 
     let mut set_clauses = Vec::new();
@@ -339,7 +349,7 @@ pub fn build_delete_query(
     table: &str,
     identifier: &RowIdentifier,
     pg_types: Option<&std::collections::HashMap<String, String>>,
-) -> Result<(String, Vec<Option<String>>), String> {
+) -> CoreResult<(String, Vec<Option<String>>)> {
     validate_table_name(table)?;
     validate_identifier_payload(identifier)?;
     let mut where_clauses = Vec::new();
@@ -385,13 +395,15 @@ pub fn build_insert_query(
     table: &str,
     values: &std::collections::HashMap<String, Option<String>>,
     pg_types: Option<&std::collections::HashMap<String, String>>,
-) -> Result<(String, Vec<Option<String>>), String> {
+) -> CoreResult<(String, Vec<Option<String>>)> {
     validate_table_name(table)?;
     if values.is_empty() || values.len() > 256 {
-        return Err("An insert must contain between 1 and 256 columns".to_string());
+        return Err(CoreError::invalid(
+            "An insert must contain between 1 and 256 columns",
+        ));
     }
     if values.keys().any(|col| col.trim().is_empty()) {
-        return Err("Column names cannot be empty".to_string());
+        return Err(CoreError::invalid("Column names cannot be empty"));
     }
     let mut cols = Vec::new();
     let mut placeholders = Vec::new();
@@ -437,40 +449,46 @@ pub fn build_insert_query(
     Ok((sql, args))
 }
 
-pub fn validate_table_name(table: &str) -> Result<(), String> {
+pub fn validate_table_name(table: &str) -> CoreResult<()> {
     if table.trim().is_empty() || table.len() > 256 {
-        return Err("Invalid table name".to_string());
+        return Err(CoreError::invalid("Invalid table name"));
     }
     Ok(())
 }
 
-pub fn validate_bound_values(values: &[Option<String>]) -> Result<(), String> {
+pub fn validate_bound_values(values: &[Option<String>]) -> CoreResult<()> {
     let mut total = 0usize;
     for value in values.iter().flatten() {
         if value.len() > 10 * 1024 * 1024 {
-            return Err("A cell value exceeds the 10 MiB safety limit".to_string());
+            return Err(CoreError::invalid(
+                "A cell value exceeds the 10 MiB safety limit",
+            ));
         }
         total = total.saturating_add(value.len());
     }
     if total > 20 * 1024 * 1024 {
-        return Err("The request exceeds the 20 MiB safety limit".to_string());
+        return Err(CoreError::invalid(
+            "The request exceeds the 20 MiB safety limit",
+        ));
     }
     Ok(())
 }
 
-pub fn validate_identifier_payload(identifier: &RowIdentifier) -> Result<(), String> {
+pub fn validate_identifier_payload(identifier: &RowIdentifier) -> CoreResult<()> {
     if identifier.columns.is_empty()
         || identifier.columns.len() > 64
         || identifier.columns.len() != identifier.values.len()
     {
-        return Err("Invalid row identifier".to_string());
+        return Err(CoreError::invalid("Invalid row identifier"));
     }
     if identifier
         .columns
         .iter()
         .any(|column| column.trim().is_empty() || column.len() > 256)
     {
-        return Err("Identifier column names cannot be empty".to_string());
+        return Err(CoreError::invalid(
+            "Identifier column names cannot be empty",
+        ));
     }
     Ok(())
 }
@@ -481,7 +499,7 @@ pub async fn update_record(
     table_name: String,
     identifier: RowIdentifier,
     updates: Vec<CellUpdate>,
-) -> Result<u64, String> {
+) -> CoreResult<u64> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
@@ -500,7 +518,7 @@ pub async fn delete_record(
     connection_string: String,
     table_name: String,
     identifier: RowIdentifier,
-) -> Result<u64, String> {
+) -> CoreResult<u64> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let mut cache = HashMap::new();
     let pg_types = cached_postgres_types(&pool, &mut cache, &table_name).await;
@@ -513,7 +531,7 @@ pub async fn preview_batch_changes(
     connection_string: String,
     changes: Vec<BatchChange>,
     operation_id: String,
-) -> Result<ChangeImpactPreview, String> {
+) -> CoreResult<ChangeImpactPreview> {
     validate_batch(&changes)?;
     let cancelled = state.start_cancellable_operation(&operation_id)?;
     let _guard = OperationGuard {
@@ -642,11 +660,11 @@ pub async fn preview_batch_changes(
     })
 }
 
-pub fn cancel_change_operation(state: &AppState, operation_id: String) -> Result<(), String> {
+pub fn cancel_change_operation(state: &AppState, operation_id: String) -> CoreResult<()> {
     if state.cancel_operation(&operation_id)? {
         Ok(())
     } else {
-        Err("Operation is no longer active".to_string())
+        Err(CoreError::not_found("Operation is no longer active"))
     }
 }
 
@@ -655,7 +673,7 @@ pub async fn apply_batch_changes(
     connection_string: String,
     changes: Vec<BatchChange>,
     operation_id: Option<String>,
-) -> Result<u64, String> {
+) -> CoreResult<u64> {
     validate_batch(&changes)?;
     let cancelled = match &operation_id {
         Some(id) => state.start_cancellable_operation(id)?,
@@ -681,18 +699,18 @@ pub async fn apply_batch_changes(
 
     macro_rules! apply_in_transaction {
         ($database:expr) => {{
-            let mut tx = $database.begin().await.map_err(|e| e.to_string())?;
+            let mut tx = $database.begin().await.map_err(CoreError::from)?;
             let mut total_affected = 0u64;
             for (sql, args) in &statements {
                 operation_cancelled(&cancelled)?;
                 total_affected += bound_query!(sql.as_str(), args)
                     .execute(&mut *tx)
                     .await
-                    .map_err(|e| e.to_string())?
+                    .map_err(CoreError::from)?
                     .rows_affected();
             }
             operation_cancelled(&cancelled)?;
-            tx.commit().await.map_err(|e| e.to_string())?;
+            tx.commit().await.map_err(CoreError::from)?;
             Ok(total_affected)
         }};
     }
@@ -701,9 +719,9 @@ pub async fn apply_batch_changes(
         PoolWrapper::Sqlite(database) => apply_in_transaction!(database),
         PoolWrapper::Mysql(database) => apply_in_transaction!(database),
         PoolWrapper::Postgres(database) => apply_in_transaction!(database),
-        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(
-            "Transactional grid changes are not available for this database engine yet".to_string(),
-        ),
+        PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => Err(CoreError::not_supported(
+            "Transactional grid changes are not available for this database engine yet",
+        )),
     }
 }
 
@@ -716,19 +734,21 @@ pub struct RetryOutcome {
 }
 
 /// Each retry statement must be exactly one statement, so a retry cannot smuggle in more SQL.
-pub fn validate_retry_statements(statements: &[String]) -> Result<(), String> {
+pub fn validate_retry_statements(statements: &[String]) -> CoreResult<()> {
     use crate::services::sql_split::{split_statements, SplitOptions};
     if statements.is_empty() {
-        return Err("There is nothing to retry".to_string());
+        return Err(CoreError::not_found("There is nothing to retry"));
     }
     if statements.len() > MAX_BATCH_CHANGES {
-        return Err(format!(
+        return Err(CoreError::invalid(format!(
             "Retry is limited to {MAX_BATCH_CHANGES} statements"
-        ));
+        )));
     }
     for sql in statements {
         if split_statements(sql, SplitOptions::for_engine("mysql")).len() != 1 {
-            return Err("Each retried change must be a single SQL statement".to_string());
+            return Err(CoreError::invalid(
+                "Each retried change must be a single SQL statement",
+            ));
         }
     }
     Ok(())
@@ -741,23 +761,21 @@ pub async fn retry_without_fk_checks(
     state: &AppState,
     connection_string: String,
     statements: Vec<String>,
-) -> Result<Vec<RetryOutcome>, String> {
+) -> CoreResult<Vec<RetryOutcome>> {
     validate_retry_statements(&statements)?;
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let PoolWrapper::Mysql(database) = &pool else {
-        return Err("Foreign key bypass is only supported for MySQL databases.".to_string());
+        return Err(CoreError::not_supported(
+            "Foreign key bypass is only supported for MySQL databases.",
+        ));
     };
     // Detached from the pool: if re-enabling the checks fails, or this future is dropped part-way,
     // the connection is closed instead of going back to the pool with foreign key checks off.
-    let mut connection = database
-        .acquire()
-        .await
-        .map_err(|e| e.to_string())?
-        .detach();
+    let mut connection = database.acquire().await.map_err(CoreError::from)?.detach();
     sqlx::query("SET FOREIGN_KEY_CHECKS=0")
         .execute(&mut connection)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CoreError::from)?;
 
     let mut outcomes = Vec::with_capacity(statements.len());
     for sql in statements {
@@ -783,8 +801,9 @@ pub async fn retry_without_fk_checks(
         .await;
     use sqlx::Connection as _;
     let _ = connection.close().await;
-    restored
-        .map_err(|e| format!("Changes ran, but foreign key checks could not be re-enabled: {e}"))?;
+    restored.map_err(|e| {
+        CoreError::from(e).context("Changes ran, but foreign key checks could not be re-enabled")
+    })?;
     Ok(outcomes)
 }
 

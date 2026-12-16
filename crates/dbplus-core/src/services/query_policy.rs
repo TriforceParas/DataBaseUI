@@ -1,5 +1,7 @@
 use crate::models::QueryResult;
 use crate::utils::split_sql_statements;
+use crate::CoreError;
+use crate::CoreResult;
 
 pub const MAX_QUERY_BYTES: usize = 5 * 1024 * 1024;
 pub const MAX_QUERY_STATEMENTS: usize = 100;
@@ -31,19 +33,19 @@ pub fn account_query_result(
     total_bytes: &mut usize,
     row_limit: usize,
     byte_limit: usize,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     *total_rows = total_rows.saturating_add(result.rows.len());
     *total_bytes = total_bytes.saturating_add(result_size_bytes(result));
     if *total_rows > row_limit {
-        return Err(format!(
+        return Err(CoreError::blocked(format!(
             "Query result exceeds the configured {row_limit}-row budget"
-        ));
+        )));
     }
     if *total_bytes > byte_limit {
-        return Err(format!(
+        return Err(CoreError::blocked(format!(
             "Query result exceeds the configured {:.1} MiB budget",
             byte_limit as f64 / (1024.0 * 1024.0)
-        ));
+        )));
     }
     Ok(())
 }

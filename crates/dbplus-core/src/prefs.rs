@@ -6,6 +6,7 @@
 //! (The app's own database, by contrast, fails closed.) Values from earlier Tauri builds lived in
 //! the webview's storage; `prefs_import` carries them over on the first launch (D-17).
 
+use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -110,11 +111,13 @@ impl Prefs {
     }
 
     /// Atomic write (temp file then rename), owner-only on Unix.
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        let json = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+    pub fn save(&self, path: &Path) -> CoreResult<()> {
+        let json = serde_json::to_vec_pretty(self).map_err(CoreError::from)?;
         let temp: PathBuf = path.with_extension("json.tmp");
-        write_private(&temp, &json).map_err(|e| format!("Could not save preferences: {e}"))?;
-        std::fs::rename(&temp, path).map_err(|e| format!("Could not save preferences: {e}"))
+        write_private(&temp, &json)
+            .map_err(|e| CoreError::from(e).context("Could not save preferences"))?;
+        std::fs::rename(&temp, path)
+            .map_err(|e| CoreError::from(e).context("Could not save preferences"))
     }
 
     // ---- fonts (Preferences > Fonts)

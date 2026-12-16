@@ -4,20 +4,24 @@
 use crate::models::ColumnSchema;
 use crate::services::schema_sql::{format_default_value, validate_type_name};
 use crate::utils::escape_identifier;
+use crate::CoreError;
+use crate::CoreResult;
 
-fn supports_alter_column(engine: &str) -> Result<(), String> {
+fn supports_alter_column(engine: &str) -> CoreResult<()> {
     if matches!(engine, "mysql" | "postgres" | "sqlite") {
         Ok(())
     } else {
-        Err(format!("Altering columns is not supported for {engine}"))
+        Err(CoreError::other(format!(
+            "Altering columns is not supported for {engine}"
+        )))
     }
 }
 
 /// `ALTER TABLE … DROP COLUMN …`.
-pub fn drop_column(engine: &str, table: &str, column: &str) -> Result<String, String> {
+pub fn drop_column(engine: &str, table: &str, column: &str) -> CoreResult<String> {
     supports_alter_column(engine)?;
     if table.trim().is_empty() || column.trim().is_empty() {
-        return Err("Table and column names cannot be empty".to_string());
+        return Err(CoreError::invalid("Table and column names cannot be empty"));
     }
     Ok(format!(
         "ALTER TABLE {} DROP COLUMN {}",
@@ -29,10 +33,10 @@ pub fn drop_column(engine: &str, table: &str, column: &str) -> Result<String, St
 /// `ALTER TABLE … ADD COLUMN …`. `column.type_name` already carries any length, e.g. `VARCHAR(255)`.
 /// Primary-key and auto-increment markers are never added: those cannot be added to an existing
 /// table this way, and a primary-key column is also never given NOT NULL or UNIQUE here.
-pub fn add_column(engine: &str, table: &str, column: &ColumnSchema) -> Result<String, String> {
+pub fn add_column(engine: &str, table: &str, column: &ColumnSchema) -> CoreResult<String> {
     supports_alter_column(engine)?;
     if table.trim().is_empty() || column.name.trim().is_empty() {
-        return Err("Table and column names cannot be empty".to_string());
+        return Err(CoreError::invalid("Table and column names cannot be empty"));
     }
     validate_type_name(&column.type_name)?;
     let mut definition = format!(

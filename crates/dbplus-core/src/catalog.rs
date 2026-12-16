@@ -3,6 +3,7 @@
 
 use crate::db::PoolWrapper;
 use crate::utils::escape_identifier;
+use crate::{CoreError, CoreResult};
 use sqlx::Row;
 
 const MYSQL_SYSTEM_DATABASES: &[&str] =
@@ -16,10 +17,7 @@ fn sorted(mut names: Vec<String>) -> Vec<String> {
 
 /// Tables in the connection's current database, or in `database` where the engine can list
 /// another database without reconnecting (MySQL).
-pub async fn list_tables(
-    pool: &PoolWrapper,
-    database: Option<&str>,
-) -> Result<Vec<String>, String> {
+pub async fn list_tables(pool: &PoolWrapper, database: Option<&str>) -> CoreResult<Vec<String>> {
     let names: Vec<String> = match pool {
         PoolWrapper::Mysql(p) => {
             let sql = match database.filter(|db| !db.is_empty()) {
@@ -36,7 +34,7 @@ pub async fn list_tables(
                     .collect(),
                 // No database selected yet: nothing to list.
                 Err(error) if error.to_string().contains("1046") => Vec::new(),
-                Err(error) => return Err(format!("Failed to fetch tables: {error}")),
+                Err(error) => return Err(CoreError::from(error).context("Failed to fetch tables")),
             }
         }
         PoolWrapper::Postgres(p) => {
@@ -46,7 +44,7 @@ pub async fn list_tables(
             )
             .fetch_all(p)
             .await
-            .map_err(|e| format!("Failed to fetch tables: {e}"))?;
+            .map_err(|e| CoreError::from(e).context("Failed to fetch tables"))?;
             rows.iter()
                 .map(|row| row.try_get::<String, _>(0).unwrap_or_default())
                 .collect()
@@ -57,7 +55,7 @@ pub async fn list_tables(
             )
             .fetch_all(p)
             .await
-            .map_err(|e| format!("Failed to fetch tables: {e}"))?;
+            .map_err(|e| CoreError::from(e).context("Failed to fetch tables"))?;
             rows.iter()
                 .map(|row| row.try_get::<String, _>(0).unwrap_or_default())
                 .collect()
@@ -70,10 +68,10 @@ pub async fn list_tables(
                      WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_SCHEMA NOT IN ('sys', 'INFORMATION_SCHEMA')",
                 )
                 .await
-                .map_err(|_| "Failed to fetch SQL Server tables".to_string())?
+                .map_err(|_| CoreError::other("Failed to fetch SQL Server tables"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read SQL Server tables".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read SQL Server tables"))?;
             rows.iter()
                 .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
                 .collect()
@@ -83,31 +81,33 @@ pub async fn list_tables(
             tokio::task::spawn_blocking(move || {
                 let connection = connection
                     .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                    .map_err(|_| CoreError::other("Oracle connection lock failed"))?;
                 let rows = connection
                     .query_as::<String>(
                         "SELECT TABLE_NAME FROM USER_TABLES WHERE TABLE_NAME NOT LIKE 'BIN$%'",
                         &[],
                     )
-                    .map_err(|_| "Failed to fetch Oracle tables".to_string())?;
-                rows.map(|row| row.map_err(|_| "Failed to read an Oracle table name".to_string()))
-                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| CoreError::other("Failed to fetch Oracle tables"))?;
+                rows.map(|row| {
+                    row.map_err(|_| CoreError::other("Failed to read an Oracle table name"))
+                })
+                .collect::<Result<Vec<_>, _>>()
             })
             .await
-            .map_err(|_| "Oracle table discovery worker failed".to_string())??
+            .map_err(|_| CoreError::other("Oracle table discovery worker failed"))??
         }
     };
     Ok(sorted(names))
 }
 
 /// User databases visible on the server (system databases hidden). SQLite reports its file.
-pub async fn list_databases(pool: &PoolWrapper) -> Result<Vec<String>, String> {
+pub async fn list_databases(pool: &PoolWrapper) -> CoreResult<Vec<String>> {
     let names: Vec<String> = match pool {
         PoolWrapper::Mysql(p) => {
             let rows = sqlx::query("SHOW DATABASES")
                 .fetch_all(p)
                 .await
-                .map_err(|e| format!("Failed to fetch databases: {e}"))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch databases"))?;
             rows.iter()
                 .map(|row| row.try_get::<String, _>(0).unwrap_or_default())
                 .filter(|db| !MYSQL_SYSTEM_DATABASES.contains(&db.to_lowercase().as_str()))
@@ -119,7 +119,7 @@ pub async fn list_databases(pool: &PoolWrapper) -> Result<Vec<String>, String> {
             )
             .fetch_all(p)
             .await
-            .map_err(|e| format!("Failed to fetch databases: {e}"))?;
+            .map_err(|e| CoreError::from(e).context("Failed to fetch databases"))?;
             rows.iter()
                 .map(|row| row.try_get::<String, _>(0).unwrap_or_default())
                 .collect()
@@ -128,7 +128,7 @@ pub async fn list_databases(pool: &PoolWrapper) -> Result<Vec<String>, String> {
             let rows = sqlx::query("SELECT file FROM pragma_database_list WHERE name = 'main'")
                 .fetch_all(p)
                 .await
-                .map_err(|e| format!("Failed to fetch databases: {e}"))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch databases"))?;
             rows.iter()
                 .map(|row| row.try_get::<String, _>(0).unwrap_or_default())
                 .collect()
@@ -138,10 +138,10 @@ pub async fn list_databases(pool: &PoolWrapper) -> Result<Vec<String>, String> {
             let rows = client
                 .simple_query("SELECT name FROM sys.databases WHERE database_id > 4")
                 .await
-                .map_err(|_| "Failed to fetch SQL Server databases".to_string())?
+                .map_err(|_| CoreError::other("Failed to fetch SQL Server databases"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read SQL Server databases".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read SQL Server databases"))?;
             rows.iter()
                 .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
                 .collect()

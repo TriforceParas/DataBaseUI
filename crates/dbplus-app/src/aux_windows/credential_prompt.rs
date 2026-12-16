@@ -132,10 +132,10 @@ impl CredentialPrompt {
                         });
                     }
                     Err(message) => {
-                        this.error = Some(if message.is_empty() {
+                        this.error = Some(if message.message().is_empty() {
                             "Connection failed".into()
                         } else {
-                            message
+                            message.into_message()
                         })
                     }
                 }

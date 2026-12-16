@@ -17,6 +17,7 @@ use crate::services::schema_sql::{generate_create_table_sql, ForeignKeyInput};
 #[cfg(test)]
 use crate::services::schema_sql::{normalize_referential_action, validate_type_name};
 use crate::utils::{escape_identifier, split_sql_statements};
+use crate::{CoreError, CoreResult};
 use futures_util::{StreamExt, TryStreamExt};
 use serde::Serialize;
 use sqlx::{Column, Row};
@@ -31,7 +32,7 @@ pub fn enforce_table_result_budget(
     data: &QueryResult,
     row_limit: usize,
     byte_limit: usize,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let mut rows = 0;
     let mut bytes = 0;
     account_query_result(data, &mut rows, &mut bytes, row_limit, byte_limit)
@@ -41,11 +42,11 @@ pub fn validate_table_page_request(
     page: i32,
     page_size: i32,
     maximum_page_size: usize,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     if page < 1 || page_size < 1 || page_size as usize > maximum_page_size {
-        return Err(format!(
+        return Err(CoreError::invalid(format!(
             "Page must be positive and page size must be between 1 and {maximum_page_size}"
-        ));
+        )));
     }
     Ok(())
 }
@@ -140,10 +141,10 @@ pub fn mssql_rows_to_result(rows: Vec<tiberius::Row>) -> QueryResult {
 pub fn oracle_select_result(
     connection: &oracle::Connection,
     statement: &str,
-) -> Result<QueryResult, String> {
+) -> CoreResult<QueryResult> {
     let result_set = connection
         .query(statement, &[])
-        .map_err(|_| "Oracle query failed".to_string())?;
+        .map_err(|e| CoreError::from(e).with_message("Oracle query failed"))?;
     let columns = result_set
         .column_info()
         .iter()
@@ -151,7 +152,7 @@ pub fn oracle_select_result(
         .collect();
     let mut result_rows = Vec::new();
     for row in result_set {
-        let row = row.map_err(|_| "Failed to read an Oracle query row".to_string())?;
+        let row = row.map_err(|_| CoreError::other("Failed to read an Oracle query row"))?;
         result_rows.push(row.sql_values().iter().map(ToString::to_string).collect());
     }
     Ok(QueryResult {
@@ -237,18 +238,22 @@ pub async fn execute_query(
     query: String,
     budget_override_confirmation: Option<String>,
     safety_confirmation: Option<String>,
-) -> Result<Vec<QueryResult>, String> {
+) -> CoreResult<Vec<QueryResult>> {
     if query.trim().is_empty() {
-        return Err("Query cannot be empty".to_string());
+        return Err(CoreError::invalid("Query cannot be empty"));
     }
     if query.len() > MAX_QUERY_BYTES {
-        return Err("Query exceeds the 5 MiB safety limit".to_string());
+        return Err(CoreError::invalid("Query exceeds the 5 MiB safety limit"));
     }
     let policy = crate::db::get_session_policy(state, &connection_string)?;
     let relaxed = match budget_override_confirmation.as_deref() {
         None => false,
         Some(QUERY_BUDGET_OVERRIDE_CONFIRMATION) => true,
-        Some(_) => return Err("The one-time query budget confirmation did not match".to_string()),
+        Some(_) => {
+            return Err(CoreError::blocked(
+                "The one-time query budget confirmation did not match",
+            ))
+        }
     };
     let query_timeout_seconds = if relaxed {
         RELAXED_QUERY_TIMEOUT_SECONDS
@@ -269,17 +274,17 @@ pub async fn execute_query(
 
     let engine = pool.engine_name();
     if policy.read_only && !is_read_only_query(&query, engine) {
-        return Err(
+        return Err(CoreError::blocked(
             "This connection is read-only; only explicitly read-only SQL statements are allowed"
                 .to_string(),
-        );
+        ));
     }
     if let Some(required) = query_safety_confirmation(&query, engine, &policy.environment) {
         if safety_confirmation.as_deref() != Some(required.phrase) {
-            return Err(format!(
+            return Err(CoreError::blocked(format!(
                 "QUERY_SAFETY_CONFIRMATION_REQUIRED|{}|{}",
                 required.phrase, required.reason
-            ));
+            )));
         }
     }
 
@@ -287,20 +292,22 @@ pub async fn execute_query(
         PoolWrapper::Mysql(p) => {
             let stmts = split_sql_statements(&query, "mysql");
             if stmts.len() > MAX_QUERY_STATEMENTS {
-                return Err("A query batch cannot exceed 100 statements".to_string());
+                return Err(CoreError::invalid(
+                    "A query batch cannot exceed 100 statements",
+                ));
             }
             // One connection for the whole script, so a statement still running when the
             // timeout fires can be stopped on the server by its connection id.
             let mut conn = p
                 .acquire()
                 .await
-                .map_err(|e| format!("Query failed: {e}"))?;
+                .map_err(|e| CoreError::from(e).context("Query failed"))?;
             let connection_id: Option<u64> =
                 sqlx::query_scalar("SELECT CAST(CONNECTION_ID() AS UNSIGNED)")
                     .fetch_one(&mut *conn)
                     .await
                     .ok();
-            let outcome: Result<Vec<QueryResult>, Option<String>> = async {
+            let outcome: Result<Vec<QueryResult>, Option<CoreError>> = async {
                 let mut results = Vec::new();
                 let (mut total_rows, mut total_bytes) = (0usize, 0usize);
                 for stmt in stmts {
@@ -313,7 +320,7 @@ pub async fn execute_query(
                     )
                     .await
                     .map_err(|_| None)?
-                    .map_err(|e| Some(format!("Query failed: {}", e)))?;
+                    .map_err(|e| Some(CoreError::from(e).context("Query failed")))?;
                     let res = process_rows!(rows);
                     account_query_result(
                         &res,
@@ -335,17 +342,19 @@ pub async fn execute_query(
                     }
                     // Left mid-statement, so it is closed rather than returned to the pool.
                     drop(conn.detach());
-                    Err(format!(
+                    Err(CoreError::timeout(format!(
                         "Query timed out after {query_timeout_seconds} seconds"
-                    ))
+                    )))
                 }
-                other => other.map_err(Option::unwrap_or_default),
+                other => other.map_err(|e| e.unwrap_or_else(|| CoreError::other("Query failed"))),
             }
         }
         PoolWrapper::Postgres(p) => {
             let stmts = split_sql_statements(&query, "postgres");
             if stmts.len() > MAX_QUERY_STATEMENTS {
-                return Err("A query batch cannot exceed 100 statements".to_string());
+                return Err(CoreError::invalid(
+                    "A query batch cannot exceed 100 statements",
+                ));
             }
             // One connection for the whole script, so a statement still running when the
             // timeout fires can be cancelled by backend id. Not behind a transaction pooler,
@@ -353,7 +362,7 @@ pub async fn execute_query(
             let mut conn = p
                 .acquire()
                 .await
-                .map_err(|e| format!("Query failed: {e}"))?;
+                .map_err(|e| CoreError::from(e).context("Query failed"))?;
             let backend: Option<i32> = if policy.transaction_pooler {
                 None
             } else {
@@ -370,9 +379,9 @@ pub async fn execute_query(
                 sqlx::query("BEGIN TRANSACTION READ ONLY")
                     .execute(&mut *conn)
                     .await
-                    .map_err(|e| format!("Query failed: {e}"))?;
+                    .map_err(|e| CoreError::from(e).context("Query failed"))?;
             }
-            let outcome: Result<Vec<QueryResult>, Option<String>> = async {
+            let outcome: Result<Vec<QueryResult>, Option<CoreError>> = async {
                 let mut results = Vec::new();
                 let (mut total_rows, mut total_bytes) = (0usize, 0usize);
                 for stmt in stmts {
@@ -385,7 +394,7 @@ pub async fn execute_query(
                     )
                     .await
                     .map_err(|_| None)?
-                    .map_err(|e| Some(format!("Query failed: {}", e)))?;
+                    .map_err(|e| Some(CoreError::from(e).context("Query failed")))?;
                     let res = process_rows!(rows);
                     account_query_result(
                         &res,
@@ -407,9 +416,9 @@ pub async fn execute_query(
                     }
                     // Left mid-statement, so it is closed rather than returned to the pool.
                     drop(conn.detach());
-                    Err(format!(
+                    Err(CoreError::timeout(format!(
                         "Query timed out after {query_timeout_seconds} seconds"
-                    ))
+                    )))
                 }
                 other => {
                     if policy.read_only
@@ -417,14 +426,16 @@ pub async fn execute_query(
                     {
                         drop(conn.detach());
                     }
-                    other.map_err(Option::unwrap_or_default)
+                    other.map_err(|e| e.unwrap_or_else(|| CoreError::other("Query failed")))
                 }
             }
         }
         PoolWrapper::Sqlite(p) => {
             let stmts = split_sql_statements(&query, "sqlite");
             if stmts.len() > MAX_QUERY_STATEMENTS {
-                return Err("A query batch cannot exceed 100 statements".to_string());
+                return Err(CoreError::invalid(
+                    "A query batch cannot exceed 100 statements",
+                ));
             }
             let mut results = Vec::new();
             let mut total_rows = 0usize;
@@ -439,8 +450,12 @@ pub async fn execute_query(
                         .try_collect::<Vec<_>>(),
                 )
                 .await
-                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
-                .map_err(|e| format!("Query failed: {}", e))?;
+                .map_err(|_| {
+                    CoreError::timeout(format!(
+                        "Query timed out after {query_timeout_seconds} seconds"
+                    ))
+                })?
+                .map_err(|e| CoreError::from(e).context("Query failed"))?;
                 let res = process_rows!(rows);
                 account_query_result(
                     &res,
@@ -456,7 +471,9 @@ pub async fn execute_query(
         PoolWrapper::Mssql(client) => {
             let statements = split_sql_statements(&query, "mssql");
             if statements.len() > MAX_QUERY_STATEMENTS {
-                return Err("A query batch cannot exceed 100 statements".to_string());
+                return Err(CoreError::invalid(
+                    "A query batch cannot exceed 100 statements",
+                ));
             }
             let mut client = client.lock().await;
             let mut results = Vec::new();
@@ -469,14 +486,22 @@ pub async fn execute_query(
                         client
                             .simple_query(statement)
                             .await
-                            .map_err(|_| "SQL Server query failed".to_string())?
+                            .map_err(|e| {
+                                CoreError::from(e).with_message("SQL Server query failed")
+                            })?
                             .into_results()
                             .await
-                            .map_err(|_| "Failed to read SQL Server query results".to_string())
+                            .map_err(|_| {
+                                CoreError::other("Failed to read SQL Server query results")
+                            })
                     },
                 )
                 .await
-                .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))??;
+                .map_err(|_| {
+                    CoreError::timeout(format!(
+                        "Query timed out after {query_timeout_seconds} seconds"
+                    ))
+                })??;
                 if result_sets.is_empty() {
                     results.push(QueryResult {
                         columns: vec![],
@@ -501,7 +526,9 @@ pub async fn execute_query(
         PoolWrapper::Oracle(connection) => {
             let statements = split_sql_statements(&query, "oracle");
             if statements.len() > MAX_QUERY_STATEMENTS {
-                return Err("A query batch cannot exceed 100 statements".to_string());
+                return Err(CoreError::invalid(
+                    "A query batch cannot exceed 100 statements",
+                ));
             }
             let read_only_statements: Vec<bool> = statements
                 .iter()
@@ -511,15 +538,15 @@ pub async fn execute_query(
             let task = tokio::task::spawn_blocking(move || {
                 let connection = connection
                     .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                    .map_err(|_| CoreError::other("Oracle connection lock failed"))?;
                 let mut results = Vec::new();
                 for (statement, read_only) in statements.iter().zip(read_only_statements) {
                     if read_only {
                         results.push(oracle_select_result(&connection, statement)?);
                     } else {
-                        connection
-                            .execute(statement, &[])
-                            .map_err(|_| "Oracle statement failed".to_string())?;
+                        connection.execute(statement, &[]).map_err(|e| {
+                            CoreError::from(e).with_message("Oracle statement failed")
+                        })?;
                         results.push(QueryResult {
                             columns: vec![],
                             rows: vec![],
@@ -531,8 +558,12 @@ pub async fn execute_query(
             let results =
                 tokio::time::timeout(std::time::Duration::from_secs(query_timeout_seconds), task)
                     .await
-                    .map_err(|_| format!("Query timed out after {query_timeout_seconds} seconds"))?
-                    .map_err(|_| "Oracle query worker failed".to_string())??;
+                    .map_err(|_| {
+                        CoreError::timeout(format!(
+                            "Query timed out after {query_timeout_seconds} seconds"
+                        ))
+                    })?
+                    .map_err(|_| CoreError::other("Oracle query worker failed"))??;
             let mut total_rows = 0usize;
             let mut total_bytes = 0usize;
             for result in &results {
@@ -553,7 +584,7 @@ pub async fn get_columns(
     state: &AppState,
     connection_string: String,
     table_name: String,
-) -> Result<Vec<String>, String> {
+) -> CoreResult<Vec<String>> {
     let pool = crate::db::get_connection(state, &connection_string).await?;
 
     match pool {
@@ -565,7 +596,7 @@ pub async fn get_columns(
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Failed to fetch columns: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch columns"))?;
             let columns: Vec<String> = rows
                 .iter()
                 .map(|row| row.try_get(0).unwrap_or_default())
@@ -580,10 +611,10 @@ pub async fn get_columns(
                     &[&table_name],
                 )
                 .await
-                .map_err(|_| "Failed to fetch SQL Server columns".to_string())?
+                .map_err(|_| CoreError::other("Failed to fetch SQL Server columns"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read SQL Server columns".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read SQL Server columns"))?;
             Ok(rows
                 .iter()
                 .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
@@ -594,20 +625,20 @@ pub async fn get_columns(
             tokio::task::spawn_blocking(move || {
                 let connection = connection
                     .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                    .map_err(|_| CoreError::other("Oracle connection lock failed"))?;
                 let rows = connection
                     .query_as::<String>(
                         "SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :1 ORDER BY COLUMN_ID",
                         &[&table_name.to_uppercase()],
                     )
-                    .map_err(|_| "Failed to fetch Oracle columns".to_string())?;
+                    .map_err(|_| CoreError::other("Failed to fetch Oracle columns"))?;
                 rows.map(|row| {
-                    row.map_err(|_| "Failed to read an Oracle column name".to_string())
+                    row.map_err(|_| CoreError::other("Failed to read an Oracle column name"))
                 })
                 .collect::<Result<Vec<_>, _>>()
             })
             .await
-            .map_err(|_| "Oracle column discovery worker failed".to_string())?
+            .map_err(|_| CoreError::other("Oracle column discovery worker failed"))?
         }
         PoolWrapper::Postgres(p) => {
             let query = "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = 'public'";
@@ -615,7 +646,7 @@ pub async fn get_columns(
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Failed to fetch columns: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch columns"))?;
             let columns: Vec<String> = rows
                 .iter()
                 .map(|row| row.try_get(0).unwrap_or_default())
@@ -630,7 +661,7 @@ pub async fn get_columns(
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Failed to fetch columns: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch columns"))?;
             // PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk at indices
             // 0,1,2,3,4,5 name is index 1
             let columns: Vec<String> = rows
@@ -642,10 +673,7 @@ pub async fn get_columns(
     }
 }
 
-pub async fn get_tables(
-    state: &AppState,
-    connection_string: String,
-) -> Result<Vec<String>, String> {
+pub async fn get_tables(state: &AppState, connection_string: String) -> CoreResult<Vec<String>> {
     let pool = crate::db::get_connection(state, &connection_string).await?;
     crate::catalog::list_tables(&pool, None).await
 }
@@ -667,7 +695,7 @@ pub async fn get_table_schema(
     state: &AppState,
     connection_string: String,
     table_name: String,
-) -> Result<Vec<ColumnSchema>, String> {
+) -> CoreResult<Vec<ColumnSchema>> {
     let pool = crate::db::get_connection(state, &connection_string).await?;
 
     match pool {
@@ -712,7 +740,7 @@ pub async fn get_table_schema(
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CoreError::from)?;
 
             let schema: Vec<ColumnSchema> = rows
                 .iter()
@@ -775,7 +803,7 @@ pub async fn get_table_schema(
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(CoreError::from)?;
 
             let schema: Vec<ColumnSchema> = rows
                 .iter()
@@ -823,7 +851,7 @@ pub async fn get_table_schema(
             let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Failed to fetch schema: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to fetch schema"))?;
 
             let mut schema: Vec<ColumnSchema> = rows.iter().map(parse_sqlite_schema_row).collect();
 
@@ -859,10 +887,10 @@ pub async fn get_table_schema(
                     &[&table_name],
                 )
                 .await
-                .map_err(|_| "Failed to fetch SQL Server table schema".to_string())?
+                .map_err(|_| CoreError::other("Failed to fetch SQL Server table schema"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read SQL Server table schema".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read SQL Server table schema"))?;
             Ok(rows
                 .iter()
                 .map(|row| ColumnSchema {
@@ -882,16 +910,16 @@ pub async fn get_table_schema(
             tokio::task::spawn_blocking(move || {
                 let connection = connection
                     .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                    .map_err(|_| CoreError::other("Oracle connection lock failed"))?;
                 let rows = connection
                     .query(
                         "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.NULLABLE, c.DATA_DEFAULT, c.IDENTITY_COLUMN, CASE WHEN pk.COLUMN_NAME IS NULL THEN 'NO' ELSE 'YES' END FROM USER_TAB_COLUMNS c LEFT JOIN (SELECT cols.TABLE_NAME, cols.COLUMN_NAME FROM USER_CONSTRAINTS cons JOIN USER_CONS_COLUMNS cols ON cons.CONSTRAINT_NAME = cols.CONSTRAINT_NAME WHERE cons.CONSTRAINT_TYPE = 'P') pk ON pk.TABLE_NAME = c.TABLE_NAME AND pk.COLUMN_NAME = c.COLUMN_NAME WHERE c.TABLE_NAME = :1 ORDER BY c.COLUMN_ID",
                         &[&table_name.to_uppercase()],
                     )
-                    .map_err(|_| "Failed to fetch Oracle table schema".to_string())?;
+                    .map_err(|_| CoreError::other("Failed to fetch Oracle table schema"))?;
                 let mut schema = Vec::new();
                 for row in rows {
-                    let row = row.map_err(|_| "Failed to read an Oracle schema row".to_string())?;
+                    let row = row.map_err(|_| CoreError::other("Failed to read an Oracle schema row"))?;
                     schema.push(ColumnSchema {
                         name: row.get::<_, String>(0).unwrap_or_default(),
                         type_name: row.get::<_, String>(1).unwrap_or_default(),
@@ -906,7 +934,7 @@ pub async fn get_table_schema(
                 Ok(schema)
             })
             .await
-            .map_err(|_| "Oracle schema discovery worker failed".to_string())?
+            .map_err(|_| CoreError::other("Oracle schema discovery worker failed"))?
         }
     }
 }
@@ -915,28 +943,28 @@ pub async fn truncate_table(
     state: &AppState,
     connection_string: String,
     table_name: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let sql = ddl_sql::truncate_table(pool.engine_name(), &table_name)
         .ok_or("Table truncation is not available for this database engine yet")?;
     pool.execute(&sql, &[])
         .await
         .map(|_| ())
-        .map_err(|e| format!("Failed to truncate table: {e}"))
+        .map_err(|e| e.context("Failed to truncate table"))
 }
 
 pub async fn drop_table(
     state: &AppState,
     connection_string: String,
     table_name: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let sql = ddl_sql::drop_table(pool.engine_name(), &table_name)
         .ok_or("Dropping tables is not available for this database engine yet")?;
     pool.execute(&sql, &[])
         .await
         .map(|_| ())
-        .map_err(|e| format!("Failed to drop table: {e}"))
+        .map_err(|e| e.context("Failed to drop table"))
 }
 
 pub async fn duplicate_table(
@@ -945,20 +973,17 @@ pub async fn duplicate_table(
     source_table: String,
     new_table: String,
     include_data: bool,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let statements =
         ddl_sql::duplicate_table(pool.engine_name(), &source_table, &new_table, include_data)
             .ok_or("Duplicating tables is not available for this database engine yet")?;
     pool.execute_all(&statements)
         .await
-        .map_err(|e| format!("Failed to duplicate table: {e}"))
+        .map_err(|e| e.context("Failed to duplicate table"))
 }
 
-pub async fn get_databases(
-    state: &AppState,
-    connection_string: String,
-) -> Result<Vec<String>, String> {
+pub async fn get_databases(state: &AppState, connection_string: String) -> CoreResult<Vec<String>> {
     let pool = crate::db::get_connection(state, &connection_string).await?;
     crate::catalog::list_databases(&pool).await
 }
@@ -967,14 +992,14 @@ pub async fn create_database(
     state: &AppState,
     connection_string: String,
     database_name: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let sql = ddl_sql::create_database(pool.engine_name(), &database_name)
         .ok_or("Creating databases is not available for this database engine")?;
     pool.execute(&sql, &[])
         .await
         .map(|_| ())
-        .map_err(|e| format!("Failed to create database: {e}"))
+        .map_err(|e| e.context("Failed to create database"))
 }
 
 pub async fn duplicate_database(
@@ -982,7 +1007,7 @@ pub async fn duplicate_database(
     connection_string: String,
     source_database: String,
     target_database: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     match pool.engine_name() {
         "mysql" => {
@@ -990,7 +1015,7 @@ pub async fn duplicate_database(
                 .ok_or("Creating databases is not available for this database engine")?;
             pool.execute(&create, &[])
                 .await
-                .map_err(|e| format!("Failed to create target database: {e}"))?;
+                .map_err(|e| e.context("Failed to create target database"))?;
             // Copy each table with its keys and indexes (MySQL has no database template).
             for table in crate::catalog::list_tables(&pool, Some(&source_database)).await? {
                 let statements = ddl_sql::mysql_copy_table_between_databases(
@@ -1000,7 +1025,7 @@ pub async fn duplicate_database(
                 );
                 pool.execute_all(&statements)
                     .await
-                    .map_err(|e| format!("Failed to copy table {table}: {e}"))?;
+                    .map_err(|e| e.context(format!("Failed to copy table {table}")))?;
             }
             Ok(())
         }
@@ -1012,20 +1037,22 @@ pub async fn duplicate_database(
                 escape_identifier(&source_database, "postgres")
             );
             pool.execute(&sql, &[]).await.map(|_| ()).map_err(|e| {
-                if e.contains("is being accessed by other users") {
-                    format!(
+                if e.message().contains("is being accessed by other users") {
+                    e.with_message(format!(
                         "PostgreSQL can only copy a database that has no open connections, and \"{source_database}\" is in use (DB+ keeps connections to the database a workspace or this connection opens). Connect with a profile whose database is a different one, close other sessions on \"{source_database}\", and try again."
-                    )
+                    ))
                 } else {
                     e
                 }
             })
         }
-        "sqlite" => Err(
+        "sqlite" => Err(CoreError::other(
             "Duplicating a SQLite database means copying its file; use your file manager"
                 .to_string(),
-        ),
-        _ => Err("Duplicating databases is not available for this database engine yet".to_string()),
+        )),
+        _ => Err(CoreError::not_supported(
+            "Duplicating databases is not available for this database engine yet",
+        )),
     }
 }
 
@@ -1035,7 +1062,7 @@ pub async fn create_table(
     table_name: String,
     columns: Vec<ColumnSchema>,
     foreign_keys: Vec<ForeignKeyInput>,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
 
     let db_type = pool.engine_name();
@@ -1047,23 +1074,25 @@ pub async fn create_table(
             sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
-                .map_err(|e| format!("Failed to create table: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to create table"))?;
         }
         PoolWrapper::Postgres(p) => {
             // Execute. Note: SERIAL implies sequence creation automatically.
             sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
-                .map_err(|e| format!("Failed to create table: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to create table"))?;
         }
         PoolWrapper::Sqlite(p) => {
             sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
-                .map_err(|e| format!("Failed to create table: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Failed to create table"))?;
         }
         PoolWrapper::Mssql(_) | PoolWrapper::Oracle(_) => {
-            return Err("Creating tables is not available for this database engine yet".to_string())
+            return Err(CoreError::not_supported(
+                "Creating tables is not available for this database engine yet",
+            ))
         }
     }
 
@@ -1074,14 +1103,14 @@ pub async fn delete_database(
     state: &AppState,
     connection_string: String,
     database_name: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
     let sql = ddl_sql::drop_database(pool.engine_name(), &database_name)
         .ok_or("Deleting databases is not available for this database engine")?;
     pool.execute(&sql, &[])
         .await
         .map(|_| ())
-        .map_err(|e| format!("Failed to delete database: {e}"))
+        .map_err(|e| e.context("Failed to delete database"))
 }
 
 pub async fn get_table_data(
@@ -1092,7 +1121,7 @@ pub async fn get_table_data(
     page_size: i32,
     filters: FilterGroup,
     sort: Option<SortState>,
-) -> Result<TableDataResponse, String> {
+) -> CoreResult<TableDataResponse> {
     let policy = crate::db::get_session_policy(state, &connection_string)?;
     let maximum_page_size = policy.query_row_limit.min(100_000);
     validate_table_page_request(page, page_size, maximum_page_size)?;
@@ -1119,7 +1148,7 @@ pub async fn get_table_data(
             let data_rows: Vec<sqlx::mysql::MySqlRow> = data_statement
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Data fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Data fetch failed"))?;
 
             let mut result_data = process_rows!(data_rows);
 
@@ -1146,7 +1175,7 @@ pub async fn get_table_data(
             let count_row = count_statement
                 .fetch_one(&p)
                 .await
-                .map_err(|e| format!("Count fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Count fetch failed"))?;
 
             Ok(TableDataResponse {
                 data: result_data,
@@ -1171,7 +1200,7 @@ pub async fn get_table_data(
             let data_rows: Vec<sqlx::postgres::PgRow> = data_statement
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Data fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Data fetch failed"))?;
 
             let mut result_data = process_rows!(data_rows);
 
@@ -1200,7 +1229,7 @@ pub async fn get_table_data(
             let count_row = count_statement
                 .fetch_one(&p)
                 .await
-                .map_err(|e| format!("Count fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Count fetch failed"))?;
 
             Ok(TableDataResponse {
                 data: result_data,
@@ -1225,7 +1254,7 @@ pub async fn get_table_data(
             let data_rows: Vec<sqlx::sqlite::SqliteRow> = data_statement
                 .fetch_all(&p)
                 .await
-                .map_err(|e| format!("Data fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Data fetch failed"))?;
 
             let mut result_data = process_rows!(data_rows);
 
@@ -1254,7 +1283,7 @@ pub async fn get_table_data(
             let count_row = count_statement
                 .fetch_one(&p)
                 .await
-                .map_err(|e| format!("Count fetch failed: {}", e))?;
+                .map_err(|e| CoreError::from(e).context("Count fetch failed"))?;
 
             Ok(TableDataResponse {
                 data: result_data,
@@ -1265,8 +1294,8 @@ pub async fn get_table_data(
             let (where_clause, values) = build_where_clause(&filters, "mssql")?;
             if !where_clause.is_empty() || !values.is_empty() {
                 return Err(
-                    "Grid filters are not available for SQL Server in this release; use the SQL editor for filtered queries"
-                        .to_string(),
+                    CoreError::not_supported("Grid filters are not available for SQL Server in this release; use the SQL editor for filtered queries"
+                        .to_string()),
                 );
             }
             let escaped_table = escape_identifier(&table_name, "mssql");
@@ -1284,10 +1313,10 @@ pub async fn get_table_data(
             let data_rows = client
                 .simple_query(data_query)
                 .await
-                .map_err(|_| "Failed to fetch SQL Server table data".to_string())?
+                .map_err(|_| CoreError::other("Failed to fetch SQL Server table data"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read SQL Server table data".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read SQL Server table data"))?;
             let mut data = mssql_rows_to_result(data_rows);
             if data.columns.is_empty() {
                 let column_rows = client
@@ -1296,10 +1325,10 @@ pub async fn get_table_data(
                         &[&table_name],
                     )
                     .await
-                    .map_err(|_| "Failed to fetch SQL Server columns".to_string())?
+                    .map_err(|_| CoreError::other("Failed to fetch SQL Server columns"))?
                     .into_first_result()
                     .await
-                    .map_err(|_| "Failed to read SQL Server columns".to_string())?;
+                    .map_err(|_| CoreError::other("Failed to read SQL Server columns"))?;
                 data.columns = column_rows
                     .iter()
                     .filter_map(|row| row.get::<&str, _>(0).map(str::to_string))
@@ -1309,10 +1338,10 @@ pub async fn get_table_data(
             let count_rows = client
                 .simple_query(count_query)
                 .await
-                .map_err(|_| "Failed to count SQL Server table rows".to_string())?
+                .map_err(|_| CoreError::other("Failed to count SQL Server table rows"))?
                 .into_first_result()
                 .await
-                .map_err(|_| "Failed to read the SQL Server row count".to_string())?;
+                .map_err(|_| CoreError::other("Failed to read the SQL Server row count"))?;
             let total_count = count_rows
                 .first()
                 .and_then(|row| row.get::<i64, _>(0))
@@ -1323,8 +1352,8 @@ pub async fn get_table_data(
             let (where_clause, values) = build_where_clause(&filters, "oracle")?;
             if !where_clause.is_empty() || !values.is_empty() {
                 return Err(
-                    "Grid filters are not available for Oracle in this release; use the SQL editor for filtered queries"
-                        .to_string(),
+                    CoreError::not_supported("Grid filters are not available for Oracle in this release; use the SQL editor for filtered queries"
+                        .to_string()),
                 );
             }
             let escaped_table = escape_identifier(&table_name, "oracle");
@@ -1337,7 +1366,7 @@ pub async fn get_table_data(
             tokio::task::spawn_blocking(move || {
                 let connection = connection
                     .lock()
-                    .map_err(|_| "Oracle connection lock failed".to_string())?;
+                    .map_err(|_| CoreError::other("Oracle connection lock failed"))?;
                 let mut data = oracle_select_result(&connection, &data_query)?;
                 if data.columns.is_empty() {
                     let rows = connection
@@ -1345,17 +1374,17 @@ pub async fn get_table_data(
                             "SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME = :1 ORDER BY COLUMN_ID",
                             &[&table_name.to_uppercase()],
                         )
-                        .map_err(|_| "Failed to fetch Oracle columns".to_string())?;
+                        .map_err(|_| CoreError::other("Failed to fetch Oracle columns"))?;
                     data.columns = rows.filter_map(Result::ok).collect();
                 }
                 enforce_table_result_budget(&data, maximum_page_size, result_byte_limit)?;
                 let total_count = connection
                     .query_row_as::<i64>(&count_query, &[])
-                    .map_err(|_| "Failed to count Oracle table rows".to_string())?;
+                    .map_err(|_| CoreError::other("Failed to count Oracle table rows"))?;
                 Ok(TableDataResponse { data, total_count })
             })
             .await
-            .map_err(|_| "Oracle table data worker failed".to_string())?
+            .map_err(|_| CoreError::other("Oracle table data worker failed"))?
         }
     }
 }
@@ -1369,7 +1398,7 @@ pub async fn export_schema(
     is_allowed: &PathAuthorizer,
     connection_string: String,
     directory_path: String,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     use std::fs;
     use std::path::Path;
 
@@ -1379,14 +1408,18 @@ pub async fn export_schema(
 
     let tables = get_tables(state, connection_string.clone()).await?;
 
-    let dir = Path::new(&directory_path)
-        .canonicalize()
-        .map_err(|_| "The export directory does not exist or cannot be accessed".to_string())?;
+    let dir = Path::new(&directory_path).canonicalize().map_err(|_| {
+        CoreError::not_found("The export directory does not exist or cannot be accessed")
+    })?;
     if !dir.is_dir() {
-        return Err("The export destination must be a directory".to_string());
+        return Err(CoreError::invalid(
+            "The export destination must be a directory",
+        ));
     }
     if !is_allowed(&dir) {
-        return Err("Select the export directory with the system folder picker first".to_string());
+        return Err(CoreError::invalid(
+            "Select the export directory with the system folder picker first",
+        ));
     }
 
     let mut log = String::new();
@@ -1562,7 +1595,7 @@ async fn mysql_full_types(
     pool: &PoolWrapper,
     table: &str,
     mut columns: Vec<ColumnSchema>,
-) -> Result<Vec<ColumnSchema>, String> {
+) -> CoreResult<Vec<ColumnSchema>> {
     let PoolWrapper::Mysql(p) = pool else {
         return Ok(columns);
     };
@@ -1573,7 +1606,7 @@ async fn mysql_full_types(
     .bind(table)
     .fetch_all(p)
     .await
-    .map_err(|e| e.to_string())?;
+    .map_err(CoreError::from)?;
     let full: std::collections::HashMap<String, String> = rows
         .iter()
         .filter_map(|row| Some((row.try_get(0).ok()?, row.try_get(1).ok()?)))
@@ -1597,25 +1630,27 @@ pub async fn import_schema(
     is_allowed: &PathAuthorizer,
     connection_string: String,
     directory_path: String,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     use std::fs;
     use std::path::Path;
 
-    let dir = Path::new(&directory_path)
-        .canonicalize()
-        .map_err(|_| "The import directory does not exist or cannot be accessed".to_string())?;
+    let dir = Path::new(&directory_path).canonicalize().map_err(|_| {
+        CoreError::not_found("The import directory does not exist or cannot be accessed")
+    })?;
     if !dir.is_dir() {
-        return Err("The import source must be a directory".to_string());
+        return Err(CoreError::invalid("The import source must be a directory"));
     }
     if !is_allowed(&dir) {
-        return Err("Select the import directory with the system folder picker first".to_string());
+        return Err(CoreError::invalid(
+            "Select the import directory with the system folder picker first",
+        ));
     }
 
     let pool = crate::db::get_write_connection(state, &connection_string).await?;
 
     // By name: the export numbers its files so referenced tables come first.
     let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory: {}", e))?
+        .map_err(|e| CoreError::from(e).context("Failed to read directory"))?
         .take(MAX_SCHEMA_IMPORT_FILES + 1)
         .collect();
     entries.sort_by_key(|entry| entry.as_ref().map(|e| e.file_name()).ok());
@@ -1625,14 +1660,14 @@ pub async fn import_schema(
 
     for (entry_index, entry) in entries.into_iter().enumerate() {
         if entry_index >= MAX_SCHEMA_IMPORT_FILES {
-            return Err(format!(
+            return Err(CoreError::invalid(format!(
                 "Import is limited to {} schema files",
                 MAX_SCHEMA_IMPORT_FILES
-            ));
+            )));
         }
         if let Ok(entry) = entry {
             let path = entry.path();
-            let file_type = entry.file_type().map_err(|e| e.to_string())?;
+            let file_type = entry.file_type().map_err(CoreError::from)?;
             if file_type.is_file()
                 && !file_type.is_symlink()
                 && path
@@ -1647,7 +1682,7 @@ pub async fn import_schema(
                     ));
                     continue;
                 }
-                let metadata = entry.metadata().map_err(|e| e.to_string())?;
+                let metadata = entry.metadata().map_err(CoreError::from)?;
                 if metadata.len() > MAX_SCHEMA_FILE_BYTES {
                     error_count += 1;
                     log.push_str(&format!(

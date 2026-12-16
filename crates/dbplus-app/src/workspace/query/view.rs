@@ -1126,7 +1126,7 @@ impl QueryView {
         cx.spawn_in(window, async move |this, cx| {
             let mut result = first.await;
             if let Err(error) = &result {
-                if let Some((phrase, reason)) = model::parse_safety_confirmation(error) {
+                if let Some((phrase, reason)) = model::parse_safety_confirmation(error.message()) {
                     let ask = this.update_in(cx, |_, window, cx| {
                         dialogs::typed_confirm(
                             window,
@@ -1154,10 +1154,9 @@ impl QueryView {
                             })
                             .await
                     } else {
-                        Err(
-                            "Risky query cancelled because the confirmation phrase did not match."
-                                .to_string(),
-                        )
+                        Err(dbplus_core::CoreError::cancelled(
+                            "Risky query cancelled because the confirmation phrase did not match.",
+                        ))
                     };
                 }
             }
@@ -1171,7 +1170,7 @@ impl QueryView {
                     .ok()
                     .and_then(|sets| sets.last())
                     .map_or(0, |set| set.rows.len());
-                let error = result.as_ref().err().cloned();
+                let error = result.as_ref().err().map(ToString::to_string);
                 this.output = match result {
                     Ok(sets) => Output {
                         loading: false,
@@ -1182,7 +1181,7 @@ impl QueryView {
                     Err(error) => Output {
                         loading: false,
                         sets: Vec::new(),
-                        error: Some(error),
+                        error: Some(error.into_message()),
                         duration_ms: Some(duration),
                     },
                 };

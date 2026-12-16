@@ -4,6 +4,7 @@ use crate::ops::credential::{build_connection_string, get_password_from_keyring}
 use crate::ops::ssh::tunnel_for_connection;
 use crate::ops::tls::get_tls_material;
 use crate::services::cloud_postgres;
+use crate::{CoreError, CoreResult, ErrorKind};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,7 +82,7 @@ pub struct ConnectionProfileImportResult {
     pub needs_secret_relink: usize,
 }
 
-pub fn validate_network_host(host: &str, field: &str) -> Result<(), String> {
+pub fn validate_network_host(host: &str, field: &str) -> CoreResult<()> {
     if host.is_empty()
         || host.len() > 253
         || host.starts_with('-')
@@ -89,12 +90,12 @@ pub fn validate_network_host(host: &str, field: &str) -> Result<(), String> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_' | ':' | '[' | ']'))
     {
-        return Err(format!("Invalid {field}"));
+        return Err(CoreError::invalid(format!("Invalid {field}")));
     }
     Ok(())
 }
 
-pub fn validate_ssl_mode(db_type: &str, ssl_mode: Option<&str>) -> Result<(), String> {
+pub fn validate_ssl_mode(db_type: &str, ssl_mode: Option<&str>) -> CoreResult<()> {
     let mode = ssl_mode.unwrap_or_default();
     if mode.is_empty() {
         return Ok(());
@@ -116,35 +117,43 @@ pub fn validate_ssl_mode(db_type: &str, ssl_mode: Option<&str>) -> Result<(), St
     if allowed {
         Ok(())
     } else {
-        Err("Unsupported TLS mode for the selected database engine".to_string())
+        Err(CoreError::invalid(
+            "Unsupported TLS mode for the selected database engine",
+        ))
     }
 }
 
-pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), String> {
+pub fn validate_connection_config_fields(connection: &Connection) -> CoreResult<()> {
     if connection.name.trim().is_empty() || connection.name.len() > 128 {
-        return Err("Connection name must be between 1 and 128 characters".to_string());
+        return Err(CoreError::invalid(
+            "Connection name must be between 1 and 128 characters",
+        ));
     }
     if !matches!(
         connection.db_type.as_str(),
         "mysql" | "postgres" | "sqlite" | "mssql" | "oracle"
     ) {
-        return Err("Unsupported database type".to_string());
+        return Err(CoreError::not_supported("Unsupported database type"));
     }
     if !(1..=65535).contains(&connection.port) && connection.db_type != "sqlite" {
-        return Err("Database port must be between 1 and 65535".to_string());
+        return Err(CoreError::invalid(
+            "Database port must be between 1 and 65535",
+        ));
     }
     if connection.db_type == "postgres"
         && connection.read_only
         && cloud_postgres::is_transaction_pooler(&connection.host, connection.port)
     {
-        return Err(cloud_postgres::TRANSACTION_POOLER_READ_ONLY_ERROR.to_string());
+        return Err(CoreError::other(
+            cloud_postgres::TRANSACTION_POOLER_READ_ONLY_ERROR.to_string(),
+        ));
     }
     if connection.db_type == "sqlite" {
         if connection.host.trim().is_empty()
             || connection.host.len() > 4096
             || connection.host.chars().any(char::is_control)
         {
-            return Err("Invalid SQLite database path".to_string());
+            return Err(CoreError::invalid("Invalid SQLite database path"));
         }
     } else {
         validate_network_host(&connection.host, "database host")?;
@@ -154,7 +163,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
         .as_deref()
         .is_some_and(|name| name.len() > 256 || name.chars().any(char::is_control))
     {
-        return Err("Invalid database name".to_string());
+        return Err(CoreError::invalid("Invalid database name"));
     }
     if connection.db_type == "oracle"
         && connection
@@ -162,20 +171,21 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
             .as_deref()
             .is_none_or(|name| name.trim().is_empty())
     {
-        return Err("Oracle service name is required".to_string());
+        return Err(CoreError::invalid("Oracle service name is required"));
     }
     validate_ssl_mode(&connection.db_type, connection.ssl_mode.as_deref())?;
 
     if let Some(id) = &connection.credential_id {
-        Uuid::parse_str(id).map_err(|_| "Invalid credential ID".to_string())?;
+        Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid credential ID"))?;
     }
     if let Some(id) = &connection.tls_certificate_id {
-        Uuid::parse_str(id).map_err(|_| "Invalid TLS certificate profile ID".to_string())?;
+        Uuid::parse_str(id)
+            .map_err(|_| CoreError::invalid("Invalid TLS certificate profile ID"))?;
         if matches!(connection.db_type.as_str(), "sqlite" | "mssql" | "oracle") {
-            return Err(format!(
+            return Err(CoreError::other(format!(
                 "{} connections do not use DB+ PEM certificate profiles",
                 connection.db_type
-            ));
+            )));
         }
     }
 
@@ -183,7 +193,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
         connection.environment.as_str(),
         "development" | "test" | "staging" | "production"
     ) {
-        return Err("Unsupported environment label".to_string());
+        return Err(CoreError::invalid("Unsupported environment label"));
     }
     if !(3..=120).contains(&connection.connect_timeout_seconds)
         || !(1..=3600).contains(&connection.query_timeout_seconds)
@@ -193,8 +203,8 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
         || !(3..=120).contains(&connection.ssh_timeout_seconds)
     {
         return Err(
-            "Connection budgets are out of range (connect/SSH 3-120s, query 1-3600s, rows 100-100000, result size 1-100 MiB, idle 30-86400s)"
-                .to_string(),
+            CoreError::other("Connection budgets are out of range (connect/SSH 3-120s, query 1-3600s, rows 100-100000, result size 1-100 MiB, idle 30-86400s)"
+                .to_string()),
         );
     }
 
@@ -209,7 +219,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
                 | "planetscale"
                 | "oracle-cloud"
         ) {
-            return Err("Unsupported cloud preset".to_string());
+            return Err(CoreError::invalid("Unsupported cloud preset"));
         }
         let verifies_identity = matches!(
             (connection.db_type.as_str(), connection.ssl_mode.as_deref()),
@@ -219,9 +229,9 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
                 | ("oracle", Some("required"))
         );
         if !verifies_identity {
-            return Err(
-                "Cloud presets require TLS certificate and hostname verification".to_string(),
-            );
+            return Err(CoreError::other(
+                "Cloud presets require TLS certificate and hostname verification",
+            ));
         }
     }
 
@@ -231,7 +241,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
             "SSH host",
         )?;
         if !(1..=65535).contains(&connection.ssh_port.unwrap_or(22)) {
-            return Err("SSH port must be between 1 and 65535".to_string());
+            return Err(CoreError::invalid("SSH port must be between 1 and 65535"));
         }
         if connection
             .ssh_username
@@ -239,17 +249,17 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
             .unwrap_or_default()
             .is_empty()
         {
-            return Err("SSH username is required".to_string());
+            return Err(CoreError::invalid("SSH username is required"));
         }
         if !matches!(connection.ssh_auth_method.as_str(), "key" | "agent") {
-            return Err("Unsupported SSH authentication method".to_string());
+            return Err(CoreError::invalid("Unsupported SSH authentication method"));
         }
         if connection.ssh_auth_method == "key" {
             let key_id = connection
                 .ssh_key_id
                 .as_deref()
-                .ok_or_else(|| "A vaulted SSH key is required".to_string())?;
-            Uuid::parse_str(key_id).map_err(|_| "Invalid SSH key ID".to_string())?;
+                .ok_or_else(|| CoreError::invalid("A vaulted SSH key is required"))?;
+            Uuid::parse_str(key_id).map_err(|_| CoreError::invalid("Invalid SSH key ID"))?;
         }
         if !matches!(
             connection
@@ -258,25 +268,25 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
                 .unwrap_or("strict"),
             "strict" | "accept-new" | ""
         ) {
-            return Err("Unsupported SSH host-key policy".to_string());
+            return Err(CoreError::invalid("Unsupported SSH host-key policy"));
         }
     }
     Ok(())
 }
 
-pub async fn connection_by_id(state: &AppState, connection_id: i64) -> Result<Connection, String> {
+pub async fn connection_by_id(state: &AppState, connection_id: i64) -> CoreResult<Connection> {
     let sql = format!("SELECT {CONNECTION_SELECT} FROM connections WHERE id = ?");
     sqlx::query_as::<_, Connection>(crate::db::dynamic_sql(&sql))
         .bind(connection_id)
         .fetch_one(&state.db)
         .await
-        .map_err(|_| "Connection not found".to_string())
+        .map_err(|_| CoreError::not_found("Connection not found"))
 }
 
 pub async fn credentials_for_connection(
     state: &AppState,
     credential_id: Option<&str>,
-) -> Result<(Option<Zeroizing<String>>, Option<Zeroizing<String>>), String> {
+) -> CoreResult<(Option<Zeroizing<String>>, Option<Zeroizing<String>>)> {
     let Some(id) = credential_id else {
         return Ok((None, None));
     };
@@ -287,7 +297,7 @@ pub async fn credentials_for_connection(
     .bind(id)
     .fetch_one(&state.db)
     .await
-    .map_err(|_| "Credential metadata not found".to_string())?;
+    .map_err(|_| CoreError::not_found("Credential metadata not found"))?;
     Ok((
         Some(Zeroizing::new(credential.username)),
         Some(Zeroizing::new(get_password_from_keyring(&credential.id)?)),
@@ -297,7 +307,7 @@ pub async fn credentials_for_connection(
 pub async fn insert_connection_record<'executor, Executor>(
     database: Executor,
     connection: &Connection,
-) -> Result<i64, String>
+) -> CoreResult<i64>
 where
     Executor: sqlx::Executor<'executor, Database = sqlx::Sqlite>,
 {
@@ -337,7 +347,7 @@ where
     .bind(&connection.cloud_provider)
     .execute(database)
     .await
-    .map_err(|_| "Failed to save imported connection profile".to_string())?;
+    .map_err(|_| CoreError::other("Failed to save imported connection profile"))?;
     Ok(result.last_insert_rowid())
 }
 
@@ -377,7 +387,7 @@ pub async fn connect_pool(
     selected_database: Option<&str>,
     username: Option<&Zeroizing<String>>,
     password: Option<&Zeroizing<String>>,
-) -> Result<(PoolWrapper, Option<Arc<Mutex<Child>>>), String> {
+) -> CoreResult<(PoolWrapper, Option<Arc<Mutex<Child>>>)> {
     let tls = get_tls_material(state, connection.tls_certificate_id.as_deref()).await?;
     let (database_host, database_port, tunnel) = tunnel_for_connection(connection).await?;
     let url = if matches!(connection.db_type.as_str(), "mssql" | "oracle") {
@@ -394,7 +404,7 @@ pub async fn connect_pool(
         )?))
     };
 
-    let mut last_error = "Database connection failed".to_string();
+    let mut last_error = CoreError::new(ErrorKind::Connection, "Database connection failed");
     for attempt in 0..3 {
         match PoolWrapper::new(
             url.as_ref().map(|value| value.as_str()),
@@ -567,7 +577,7 @@ pub async fn diagnose_connection_config(
     idle_timeout_seconds: i32,
     ssh_timeout_seconds: i32,
     cloud_provider: Option<String>,
-) -> Result<Vec<DiagnosticStage>, String> {
+) -> CoreResult<Vec<DiagnosticStage>> {
     let cancelled = state.start_cancellable_operation(&diagnostic_id)?;
     let _guard = OperationGuard {
         state,
@@ -602,7 +612,12 @@ pub async fn diagnose_connection_config(
     let mut stages = Vec::new();
     let started = Instant::now();
     if let Err(error) = validate_connection_config_fields(&connection) {
-        stages.push(diagnostic("Configuration", "failed", &error, started));
+        stages.push(diagnostic(
+            "Configuration",
+            "failed",
+            error.message(),
+            started,
+        ));
         return Ok(stages);
     }
     stages.push(diagnostic(
@@ -845,8 +860,8 @@ pub async fn diagnose_connection_config(
         }
         Err(error) => {
             // The raw error stays private; only a fixed Supabase hint may be derived from it.
-            let supabase_hint =
-                supabase.map(|endpoint| cloud_postgres::supabase_failure_hint(endpoint, &error));
+            let supabase_hint = supabase
+                .map(|endpoint| cloud_postgres::supabase_failure_hint(endpoint, error.message()));
             for stage in stages.iter_mut().filter(|stage| stage.status == "pending") {
                 stage.status = "failed".into();
                 stage.message = format!(
@@ -870,14 +885,11 @@ pub async fn diagnose_connection_config(
     Ok(stages)
 }
 
-pub fn cancel_connection_diagnostics(
-    state: &AppState,
-    diagnostic_id: String,
-) -> Result<bool, String> {
+pub fn cancel_connection_diagnostics(state: &AppState, diagnostic_id: String) -> CoreResult<bool> {
     state.cancel_operation(&diagnostic_id)
 }
 
-pub async fn verify_connection_by_id(state: &AppState, connection_id: i64) -> Result<(), String> {
+pub async fn verify_connection_by_id(state: &AppState, connection_id: i64) -> CoreResult<()> {
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
     let (username, password) =
@@ -898,7 +910,7 @@ pub async fn verify_connection_manual(
     connection_id: i64,
     username: String,
     password: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let username = Zeroizing::new(username);
     let password = Zeroizing::new(password);
     if username.trim().is_empty()
@@ -906,7 +918,7 @@ pub async fn verify_connection_manual(
         || username.chars().any(char::is_control)
         || password.len() > 64 * 1024
     {
-        return Err("Invalid manual credentials".to_string());
+        return Err(CoreError::invalid("Invalid manual credentials"));
     }
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
@@ -925,7 +937,7 @@ pub async fn get_connection_string_internal(
     state: &AppState,
     connection_id: i64,
     database_name: Option<String>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
     let selected_database = database_name.or(connection.database_name.clone());
@@ -969,7 +981,7 @@ pub async fn get_connection_string(
     state: &AppState,
     connection_id: i64,
     database_name: Option<String>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     get_connection_string_internal(state, connection_id, database_name).await
 }
 
@@ -1000,7 +1012,7 @@ pub async fn save_connection(
     idle_timeout_seconds: i32,
     ssh_timeout_seconds: i32,
     cloud_provider: Option<String>,
-) -> Result<i64, String> {
+) -> CoreResult<i64> {
     let mut candidate = connection_candidate(
         db_type,
         host,
@@ -1030,28 +1042,30 @@ pub async fn save_connection(
     validate_connection_config_fields(&candidate)?;
     insert_connection_record(&state.db, &candidate)
         .await
-        .map_err(|_| "Failed to save connection".to_string())
+        .map_err(|_| CoreError::other("Failed to save connection"))
 }
 
-pub async fn list_connections(state: &AppState) -> Result<Vec<Connection>, String> {
+pub async fn list_connections(state: &AppState) -> CoreResult<Vec<Connection>> {
     let sql = format!("SELECT {CONNECTION_SELECT} FROM connections ORDER BY created_at DESC");
     sqlx::query_as::<_, Connection>(crate::db::dynamic_sql(&sql))
         .fetch_all(&state.db)
         .await
-        .map_err(|error| format!("Failed to list connections: {error}"))
+        .map_err(|error| CoreError::from(error).context("Failed to list connections"))
 }
 
 pub async fn export_connection_profiles(
     state: &AppState,
     connection_ids: Option<Vec<i64>>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     let selected: Option<HashSet<i64>> = connection_ids
         .filter(|ids| !ids.is_empty())
         .map(|ids| ids.into_iter().collect());
     if selected.as_ref().is_some_and(|ids| {
         ids.len() > MAX_CONNECTION_PROFILE_COUNT || ids.iter().any(|id| *id <= 0)
     }) {
-        return Err("Connection export selection is invalid or too large".to_string());
+        return Err(CoreError::invalid(
+            "Connection export selection is invalid or too large",
+        ));
     }
 
     let connections = list_connections(state).await?;
@@ -1065,7 +1079,9 @@ pub async fn export_connection_profiles(
         .collect();
     if let Some(selected) = &selected {
         if connections.len() != selected.len() {
-            return Err("One or more selected connections no longer exist".to_string());
+            return Err(CoreError::not_found(
+                "One or more selected connections no longer exist",
+            ));
         }
     }
 
@@ -1118,28 +1134,32 @@ pub async fn export_connection_profiles(
         version: CONNECTION_PROFILE_BUNDLE_VERSION,
         profiles,
     })
-    .map_err(|_| "Failed to serialize connection profiles".to_string())
+    .map_err(|_| CoreError::other("Failed to serialize connection profiles"))
 }
 
 pub async fn import_connection_profiles(
     state: &AppState,
     content: String,
     relink_vault_items: bool,
-) -> Result<ConnectionProfileImportResult, String> {
+) -> CoreResult<ConnectionProfileImportResult> {
     if content.is_empty() || content.len() > MAX_CONNECTION_PROFILE_IMPORT_BYTES {
-        return Err("Connection profile bundle must be between 1 byte and 1 MiB".to_string());
+        return Err(CoreError::invalid(
+            "Connection profile bundle must be between 1 byte and 1 MiB",
+        ));
     }
     let bundle: ConnectionProfileBundle = serde_json::from_str(&content)
-        .map_err(|_| "Connection profile bundle is invalid".to_string())?;
+        .map_err(|_| CoreError::invalid("Connection profile bundle is invalid"))?;
     if bundle.format != "dbplus.connection-profiles"
         || bundle.version != CONNECTION_PROFILE_BUNDLE_VERSION
     {
-        return Err("Unsupported connection profile bundle format or version".to_string());
+        return Err(CoreError::invalid(
+            "Unsupported connection profile bundle format or version",
+        ));
     }
     if bundle.profiles.is_empty() || bundle.profiles.len() > MAX_CONNECTION_PROFILE_COUNT {
-        return Err(
-            "Connection profile bundle must contain between 1 and 1000 profiles".to_string(),
-        );
+        return Err(CoreError::other(
+            "Connection profile bundle must contain between 1 and 1000 profiles",
+        ));
     }
 
     let mut used_names: HashSet<String> = list_connections(state)
@@ -1166,7 +1186,9 @@ pub async fn import_connection_profiles(
         .flatten()
         {
             if hint.is_empty() || hint.len() > 128 || hint.chars().any(char::is_control) {
-                return Err("Connection profile contains an invalid vault link hint".to_string());
+                return Err(CoreError::other(
+                    "Connection profile contains an invalid vault link hint",
+                ));
             }
         }
 
@@ -1258,7 +1280,7 @@ pub async fn import_connection_profiles(
         .db
         .begin()
         .await
-        .map_err(|_| "Failed to start connection profile import".to_string())?;
+        .map_err(|_| CoreError::other("Failed to start connection profile import"))?;
     for candidate in &candidates {
         insert_connection_record(&mut *transaction, candidate).await?;
         result.imported += 1;
@@ -1266,19 +1288,19 @@ pub async fn import_connection_profiles(
     transaction
         .commit()
         .await
-        .map_err(|_| "Failed to commit connection profile import".to_string())?;
+        .map_err(|_| CoreError::other("Failed to commit connection profile import"))?;
     Ok(result)
 }
 
-pub async fn delete_connection(state: &AppState, id: i64) -> Result<(), String> {
+pub async fn delete_connection(state: &AppState, id: i64) -> CoreResult<()> {
     if id <= 0 {
-        return Err("Invalid connection ID".to_string());
+        return Err(CoreError::invalid("Invalid connection ID"));
     }
     sqlx::query("DELETE FROM connections WHERE id = ?")
         .bind(id)
         .execute(&state.db)
         .await
-        .map_err(|error| format!("Failed to delete connection: {error}"))?;
+        .map_err(|error| CoreError::from(error).context("Failed to delete connection"))?;
     Ok(())
 }
 
@@ -1310,7 +1332,7 @@ pub async fn update_connection(
     idle_timeout_seconds: i32,
     ssh_timeout_seconds: i32,
     cloud_provider: Option<String>,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let mut candidate = connection_candidate(
         db_type,
         host,
@@ -1376,9 +1398,9 @@ pub async fn update_connection(
     .bind(id)
     .execute(&state.db)
     .await
-    .map_err(|error| format!("Failed to update connection: {error}"))?;
+    .map_err(|error| CoreError::from(error).context("Failed to update connection"))?;
     if result.rows_affected() == 0 {
-        return Err("Connection not found".to_string());
+        return Err(CoreError::not_found("Connection not found"));
     }
     Ok(())
 }

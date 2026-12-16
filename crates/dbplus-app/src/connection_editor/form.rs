@@ -278,7 +278,12 @@ impl ConnectionForm {
     pub fn apply_url(&mut self, input: &str) -> UrlNotice {
         let parsed = match parse_connection_url(input) {
             Ok(parsed) => parsed,
-            Err(text) => return UrlNotice { error: true, text },
+            Err(error) => {
+                return UrlNotice {
+                    error: true,
+                    text: error.into_message(),
+                }
+            }
         };
         if parsed.engine != self.engine {
             self.change_engine(parsed.engine);

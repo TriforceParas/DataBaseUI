@@ -1,5 +1,7 @@
 use crate::db::AppState;
 pub use crate::filter::*;
+use crate::CoreError;
+use crate::CoreResult;
 use sqlx::Row;
 
 pub async fn save_table_filters(
@@ -8,19 +10,21 @@ pub async fn save_table_filters(
     database_name: String,
     table_name: String,
     filters: FilterGroup,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     if connection_id <= 0
         || database_name.len() > 256
         || table_name.is_empty()
         || table_name.len() > 256
     {
-        return Err("Invalid filter target".to_string());
+        return Err(CoreError::invalid("Invalid filter target"));
     }
     validate_filter_group(&filters)?;
-    let filters_json =
-        serde_json::to_string(&filters).map_err(|_| "Failed to serialize filters".to_string())?;
+    let filters_json = serde_json::to_string(&filters)
+        .map_err(|_| CoreError::other("Failed to serialize filters"))?;
     if filters_json.len() > 1024 * 1024 {
-        return Err("Filter configuration exceeds the 1 MiB safety limit".to_string());
+        return Err(CoreError::invalid(
+            "Filter configuration exceeds the 1 MiB safety limit",
+        ));
     }
 
     sqlx::query(
@@ -35,7 +39,7 @@ pub async fn save_table_filters(
     .bind(&filters_json)
     .execute(&state.db)
     .await
-    .map_err(|_| "Failed to save filter metadata".to_string())?;
+    .map_err(|_| CoreError::other("Failed to save filter metadata"))?;
     Ok(())
 }
 
@@ -44,7 +48,7 @@ pub async fn get_table_filters(
     connection_id: i64,
     database_name: String,
     table_name: String,
-) -> Result<FilterGroup, String> {
+) -> CoreResult<FilterGroup> {
     let row = sqlx::query(
         "SELECT filters_json FROM table_filters
          WHERE connection_id = ? AND database_name = ? AND table_name = ?",
@@ -54,7 +58,7 @@ pub async fn get_table_filters(
     .bind(&table_name)
     .fetch_optional(&state.db)
     .await
-    .map_err(|_| "Failed to load filter metadata".to_string())?;
+    .map_err(|_| CoreError::other("Failed to load filter metadata"))?;
 
     let Some(row) = row else {
         return Ok(FilterGroup::empty());
@@ -69,7 +73,7 @@ pub async fn delete_table_filters(
     connection_id: i64,
     database_name: String,
     table_name: String,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     sqlx::query(
         "DELETE FROM table_filters
          WHERE connection_id = ? AND database_name = ? AND table_name = ?",
@@ -79,7 +83,7 @@ pub async fn delete_table_filters(
     .bind(&table_name)
     .execute(&state.db)
     .await
-    .map_err(|_| "Failed to delete filter metadata".to_string())?;
+    .map_err(|_| CoreError::other("Failed to delete filter metadata"))?;
     Ok(())
 }
 

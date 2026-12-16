@@ -1,5 +1,6 @@
 use crate::db::{AppState, PoolWrapper};
 use crate::models::{TableTag, Tag};
+use crate::{CoreError, CoreResult};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -21,7 +22,7 @@ pub async fn get_sidebar_view(
     connection_id: Option<i64>,
     database_name: Option<String>,
     search_query: Option<String>,
-) -> Result<SidebarView, String> {
+) -> CoreResult<SidebarView> {
     // Retained for IPC compatibility with existing callers; session metadata is authoritative.
     let _ = (&connection_id, &database_name);
 
@@ -55,7 +56,10 @@ pub async fn get_sidebar_view(
     let mut all_tables = crate::catalog::list_tables(&pool, effective_db_name.as_deref())
         .await
         .unwrap_or_else(|error| {
-            log::warn!("Sidebar table discovery failed: {}", error_category(&error));
+            log::warn!(
+                "Sidebar table discovery failed: {}",
+                error_category(error.message())
+            );
             Vec::new()
         });
 
@@ -77,7 +81,7 @@ pub async fn get_sidebar_view(
             .unwrap_or_else(|error| {
                 log::warn!(
                     "Sidebar database discovery failed: {}",
-                    error_category(&error)
+                    error_category(error.message())
                 );
                 Vec::new()
             }),
@@ -91,14 +95,14 @@ pub async fn get_sidebar_view(
         .bind(&db_scope)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CoreError::from)?;
 
     let table_tags: Vec<TableTag> = sqlx::query_as("SELECT tag_id, table_name, connection_id, database_name FROM table_tags WHERE connection_id = ? AND database_name = ?")
         .bind(target_conn_id)
         .bind(&db_scope)
         .fetch_all(&state.db)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CoreError::from)?;
 
     // 7. Build View
     let mut groups: Vec<TagGroupView> = Vec::new();

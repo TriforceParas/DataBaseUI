@@ -1,6 +1,8 @@
 //! Where DB+ keeps its own data. Must match what the Tauri build used
 //! (`dirs::data_dir()/<bundle identifier>`) so upgrading keeps connections, tags and saved queries.
 
+use crate::CoreError;
+use crate::CoreResult;
 use std::path::PathBuf;
 
 /// Bundle identifier of the shipped app (unchanged from the Tauri builds); also the data folder name.
@@ -8,10 +10,10 @@ pub const APP_IDENTIFIER: &str = "com.dbplus.sqlmanager";
 
 /// The app data directory: Linux `~/.local/share/<id>`, macOS `~/Library/Application Support/<id>`,
 /// Windows `%APPDATA%\<id>`.
-pub fn app_data_dir() -> Result<PathBuf, String> {
+pub fn app_data_dir() -> CoreResult<PathBuf> {
     dirs::data_dir()
         .map(|dir| dir.join(APP_IDENTIFIER))
-        .ok_or_else(|| "Could not determine the application data directory".to_string())
+        .ok_or_else(|| CoreError::other("Could not determine the application data directory"))
 }
 
 #[cfg(test)]

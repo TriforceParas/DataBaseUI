@@ -1,6 +1,7 @@
 use crate::db::AppState;
 use crate::models::TlsCertificate;
 pub use crate::models::TlsMaterial;
+use crate::{CoreError, CoreResult, ErrorKind};
 use keyring::Entry;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -9,39 +10,47 @@ pub const TLS_SERVICE: &str = "com.dbplus.sqlclient.tls";
 
 pub const MAX_TLS_SECRET_BYTES: usize = 2 * 1024 * 1024;
 
-pub fn entry(id: &str, kind: &str) -> Result<Entry, String> {
-    Uuid::parse_str(id).map_err(|_| "Invalid TLS certificate ID".to_string())?;
+pub fn entry(id: &str, kind: &str) -> CoreResult<Entry> {
+    Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid TLS certificate ID"))?;
     Entry::new(TLS_SERVICE, &format!("{id}:{kind}"))
-        .map_err(|_| "Failed to access the operating-system TLS vault".to_string())
+        .map_err(|_| CoreError::other("Failed to access the operating-system TLS vault"))
 }
 
 pub fn validate_optional_pem(
     value: &Option<Zeroizing<String>>,
     begin_markers: &[&str],
     label: &str,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     let Some(value) = value else {
         return Ok(());
     };
     if value.is_empty() || value.len() > MAX_TLS_SECRET_BYTES {
-        return Err(format!("{label} must be between 1 byte and 2 MiB"));
+        return Err(CoreError::invalid(format!(
+            "{label} must be between 1 byte and 2 MiB"
+        )));
     }
     if !begin_markers.iter().any(|marker| value.contains(marker)) || !value.contains("-----END ") {
-        return Err(format!("{label} must be PEM encoded"));
+        return Err(CoreError::invalid(format!("{label} must be PEM encoded")));
     }
     Ok(())
 }
 
-pub fn store_secret(id: &str, kind: &str, value: &Zeroizing<String>) -> Result<(), String> {
-    entry(id, kind)?
-        .set_password(value.as_str())
-        .map_err(|_| "Failed to store TLS material in the operating-system vault".to_string())
+pub fn store_secret(id: &str, kind: &str, value: &Zeroizing<String>) -> CoreResult<()> {
+    entry(id, kind)?.set_password(value.as_str()).map_err(|_| {
+        CoreError::new(
+            ErrorKind::Keyring,
+            "Failed to store TLS material in the operating-system vault",
+        )
+    })
 }
 
-pub fn delete_secret(id: &str, kind: &str) -> Result<(), String> {
+pub fn delete_secret(id: &str, kind: &str) -> CoreResult<()> {
     match entry(id, kind)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Failed to delete TLS material from the operating-system vault".to_string()),
+        Err(_) => Err(CoreError::new(
+            ErrorKind::Keyring,
+            "Failed to delete TLS material from the operating-system vault",
+        )),
     }
 }
 
@@ -51,7 +60,7 @@ pub async fn save_tls_certificate(
     ca_certificate: Option<String>,
     client_certificate: Option<String>,
     client_key: Option<String>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
         return Err("TLS profile name must be between 1 and 128 printable characters".into());
     }
@@ -128,13 +137,13 @@ pub async fn save_tls_certificate(
         for kind in stored_kinds {
             let _ = delete_secret(&id, kind);
         }
-        return Err(format!("Failed to save TLS profile metadata: {error}"));
+        return Err(CoreError::from(error).context("Failed to save TLS profile metadata"));
     }
 
     Ok(id)
 }
 
-pub async fn list_tls_certificates(state: &AppState) -> Result<Vec<TlsCertificate>, String> {
+pub async fn list_tls_certificates(state: &AppState) -> CoreResult<Vec<TlsCertificate>> {
     sqlx::query_as::<_, TlsCertificate>(
         "SELECT id, name, has_ca_certificate, has_client_certificate, has_client_key,
          datetime(created_at) AS created_at
@@ -142,11 +151,11 @@ pub async fn list_tls_certificates(state: &AppState) -> Result<Vec<TlsCertificat
     )
     .fetch_all(&state.db)
     .await
-    .map_err(|error| format!("Failed to list TLS profiles: {error}"))
+    .map_err(|error| CoreError::from(error).context("Failed to list TLS profiles"))
 }
 
-pub async fn delete_tls_certificate(state: &AppState, id: String) -> Result<(), String> {
-    Uuid::parse_str(&id).map_err(|_| "Invalid TLS certificate ID".to_string())?;
+pub async fn delete_tls_certificate(state: &AppState, id: String) -> CoreResult<()> {
+    Uuid::parse_str(&id).map_err(|_| CoreError::invalid("Invalid TLS certificate ID"))?;
     for kind in ["ca", "cert", "key"] {
         delete_secret(&id, kind)?;
     }
@@ -154,15 +163,11 @@ pub async fn delete_tls_certificate(state: &AppState, id: String) -> Result<(), 
         .bind(id)
         .execute(&state.db)
         .await
-        .map_err(|error| format!("Failed to delete TLS profile metadata: {error}"))?;
+        .map_err(|error| CoreError::from(error).context("Failed to delete TLS profile metadata"))?;
     Ok(())
 }
 
-pub fn read_secret(
-    id: &str,
-    kind: &str,
-    present: bool,
-) -> Result<Option<Zeroizing<String>>, String> {
+pub fn read_secret(id: &str, kind: &str, present: bool) -> CoreResult<Option<Zeroizing<String>>> {
     if !present {
         return Ok(None);
     }
@@ -170,17 +175,22 @@ pub fn read_secret(
         .get_password()
         .map(Zeroizing::new)
         .map(Some)
-        .map_err(|_| "TLS material is missing from the operating-system vault".to_string())
+        .map_err(|_| {
+            CoreError::new(
+                ErrorKind::Keyring,
+                "TLS material is missing from the operating-system vault",
+            )
+        })
 }
 
 pub async fn get_tls_material(
     state: &AppState,
     tls_certificate_id: Option<&str>,
-) -> Result<TlsMaterial, String> {
+) -> CoreResult<TlsMaterial> {
     let Some(id) = tls_certificate_id else {
         return Ok(TlsMaterial::default());
     };
-    Uuid::parse_str(id).map_err(|_| "Invalid TLS certificate ID".to_string())?;
+    Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid TLS certificate ID"))?;
     let metadata = sqlx::query_as::<_, TlsCertificate>(
         "SELECT id, name, has_ca_certificate, has_client_certificate, has_client_key,
          datetime(created_at) AS created_at FROM tls_certificates WHERE id = ?",
@@ -188,7 +198,7 @@ pub async fn get_tls_material(
     .bind(id)
     .fetch_one(&state.db)
     .await
-    .map_err(|_| "TLS profile not found".to_string())?;
+    .map_err(|_| CoreError::not_found("TLS profile not found"))?;
 
     Ok(TlsMaterial {
         ca_certificate: read_secret(id, "ca", metadata.has_ca_certificate)?,

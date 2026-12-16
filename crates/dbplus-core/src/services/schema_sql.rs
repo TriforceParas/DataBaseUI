@@ -1,5 +1,7 @@
 use crate::models::ColumnSchema;
 use crate::utils::escape_identifier;
+use crate::CoreError;
+use crate::CoreResult;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -12,7 +14,7 @@ pub struct ForeignKeyInput {
     pub on_update: String,
 }
 
-pub fn validate_type_name(type_name: &str) -> Result<(), String> {
+pub fn validate_type_name(type_name: &str) -> CoreResult<()> {
     let value = type_name.trim();
     if is_enum_type(value) {
         return Ok(());
@@ -24,7 +26,9 @@ pub fn validate_type_name(type_name: &str) -> Result<(), String> {
                 || matches!(ch, '_' | ' ' | '(' | ')' | ',' | '.' | '[' | ']')
         })
     {
-        return Err(format!("Unsupported or unsafe SQL type: {type_name}"));
+        return Err(CoreError::invalid(format!(
+            "Unsupported or unsafe SQL type: {type_name}"
+        )));
     }
     Ok(())
 }
@@ -57,14 +61,14 @@ pub fn normalize_mysql_default(default_value: &str) -> String {
     }
 }
 
-pub fn normalize_referential_action(action: &str) -> Result<&'static str, String> {
+pub fn normalize_referential_action(action: &str) -> CoreResult<&'static str> {
     match action.trim().to_ascii_uppercase().as_str() {
         "NO ACTION" => Ok("NO ACTION"),
         "RESTRICT" => Ok("RESTRICT"),
         "CASCADE" => Ok("CASCADE"),
         "SET NULL" => Ok("SET NULL"),
         "SET DEFAULT" => Ok("SET DEFAULT"),
-        _ => Err("Unsupported foreign-key action".to_string()),
+        _ => Err(CoreError::invalid("Unsupported foreign-key action")),
     }
 }
 
@@ -97,20 +101,24 @@ pub fn generate_create_table_sql(
     columns: &[ColumnSchema],
     foreign_keys: &[ForeignKeyInput],
     db_type: &str,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     if table_name.trim().is_empty() || columns.is_empty() || columns.len() > 256 {
-        return Err("A table must have a name and between 1 and 256 columns".to_string());
+        return Err(CoreError::other(
+            "A table must have a name and between 1 and 256 columns",
+        ));
     }
     if foreign_keys.len() > 256 {
-        return Err("A table cannot contain more than 256 foreign keys".to_string());
+        return Err(CoreError::other(
+            "A table cannot contain more than 256 foreign keys",
+        ));
     }
 
     let columns_sql: Vec<String> = columns
         .iter()
-        .map(|column| -> Result<String, String> {
+        .map(|column| -> CoreResult<String> {
             validate_type_name(&column.type_name)?;
             if column.name.trim().is_empty() {
-                return Err("Column names cannot be empty".to_string());
+                return Err(CoreError::invalid("Column names cannot be empty"));
             }
 
             let is_postgres_auto = db_type == "postgres"
@@ -163,7 +171,9 @@ pub fn generate_create_table_sql(
             || foreign_key.ref_table.trim().is_empty()
             || foreign_key.ref_column.trim().is_empty()
         {
-            return Err("Foreign-key identifiers cannot be empty".to_string());
+            return Err(CoreError::invalid(
+                "Foreign-key identifiers cannot be empty",
+            ));
         }
         definitions.push(format!(
             "FOREIGN KEY ({}) REFERENCES {}({}) ON DELETE {} ON UPDATE {}",

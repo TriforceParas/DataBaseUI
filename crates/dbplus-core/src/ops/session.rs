@@ -2,9 +2,11 @@ use crate::db::{AppState, NewSession};
 use crate::ops::connection::{
     connect_pool, connection_by_id, credentials_for_connection, validate_connection_config_fields,
 };
+use crate::CoreError;
+use crate::CoreResult;
 use serde::Serialize;
 
-pub async fn close_session(state: &AppState, session_id: String) -> Result<(), String> {
+pub async fn close_session(state: &AppState, session_id: String) -> CoreResult<()> {
     crate::db::SessionId::parse(&session_id)?;
     state.sessions.remove_session(&session_id);
     Ok(())
@@ -22,17 +24,17 @@ pub struct SessionHealth {
 pub async fn check_session_health(
     state: &AppState,
     session_id: String,
-) -> Result<SessionHealth, String> {
+) -> CoreResult<SessionHealth> {
     let session = state
         .sessions
         .get_session(&session_id)
-        .ok_or_else(|| "Session expired or invalid".to_string())?;
+        .ok_or_else(|| CoreError::not_found("Session expired or invalid"))?;
 
     if let Some(tunnel) = &session.tunnel {
         let mut child = tunnel.lock().await;
         if child
             .try_wait()
-            .map_err(|_| "Failed to inspect the SSH tunnel".to_string())?
+            .map_err(|_| CoreError::other("Failed to inspect the SSH tunnel"))?
             .is_some()
         {
             return Ok(SessionHealth {
@@ -58,7 +60,7 @@ pub async fn check_session_health(
             latency_ms: None,
             read_only: session.read_only,
             environment: session.environment,
-            message,
+            message: message.into_message(),
         }),
     }
 }
@@ -70,7 +72,7 @@ pub async fn create_session(
     credential_handoff_key: Option<&str>,
     connection_id: i64,
     database_name: Option<String>,
-) -> Result<String, String> {
+) -> CoreResult<String> {
     let connection = connection_by_id(state, connection_id).await?;
     validate_connection_config_fields(&connection)?;
 

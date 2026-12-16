@@ -230,7 +230,11 @@ pub fn open_prompt(id: i64, name: String, cx: &mut App) {
                         }
                         Err(message) => {
                             cx.update(|cx| {
-                                open_error_window(cx, "Could not open the connection", message)
+                                open_error_window(
+                                    cx,
+                                    "Could not open the connection",
+                                    message.into_message(),
+                                )
                             });
                         }
                     })

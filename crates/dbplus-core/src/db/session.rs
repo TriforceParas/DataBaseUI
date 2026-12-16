@@ -1,6 +1,8 @@
 //! Opaque backend sessions: the UI only ever holds a `session:<uuid>` handle.
 
 use super::*;
+use crate::CoreResult;
+use crate::{CoreError, ErrorKind};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::RwLock;
@@ -36,12 +38,12 @@ impl SessionId {
         Self(format!("{}{}", Self::PREFIX, uuid::Uuid::new_v4()))
     }
 
-    pub fn parse(value: &str) -> Result<Self, String> {
+    pub fn parse(value: &str) -> CoreResult<Self> {
         value
             .strip_prefix(Self::PREFIX)
             .filter(|rest| uuid::Uuid::parse_str(rest).is_ok())
             .map(|_| Self(value.to_string()))
-            .ok_or_else(|| "Invalid session handle".to_string())
+            .ok_or_else(|| CoreError::invalid("Invalid session handle"))
     }
 
     pub fn as_str(&self) -> &str {
@@ -148,34 +150,29 @@ impl SessionManager {
     }
 }
 
-pub async fn get_connection(
-    state: &AppState,
-    connection_string: &str,
-) -> Result<PoolWrapper, String> {
+pub async fn get_connection(state: &AppState, connection_string: &str) -> CoreResult<PoolWrapper> {
     if SessionId::parse(connection_string).is_ok() {
         if let Some(session) = state.sessions.get_session(connection_string) {
             return Ok(session.pool);
         }
-        return Err("Session expired or invalid".to_string());
+        return Err(CoreError::not_found("Session expired or invalid"));
     }
-    Err(
+    Err(CoreError::new(
+        ErrorKind::Connection,
         "Raw database connection strings are not accepted; an active session is required"
             .to_string(),
-    )
+    ))
 }
 
-pub async fn get_write_connection(
-    state: &AppState,
-    session_id: &str,
-) -> Result<PoolWrapper, String> {
+pub async fn get_write_connection(state: &AppState, session_id: &str) -> CoreResult<PoolWrapper> {
     let session = state
         .sessions
         .get_session(session_id)
-        .ok_or_else(|| "Session expired or invalid".to_string())?;
+        .ok_or_else(|| CoreError::not_found("Session expired or invalid"))?;
     if session.read_only {
-        return Err(
-            "This connection is read-only; write operations are blocked by DB+".to_string(),
-        );
+        return Err(CoreError::blocked(
+            "This connection is read-only; write operations are blocked by DB+",
+        ));
     }
     Ok(session.pool)
 }
@@ -190,11 +187,11 @@ pub struct SessionPolicy {
     pub transaction_pooler: bool,
 }
 
-pub fn get_session_policy(state: &AppState, session_id: &str) -> Result<SessionPolicy, String> {
+pub fn get_session_policy(state: &AppState, session_id: &str) -> CoreResult<SessionPolicy> {
     let session = state
         .sessions
         .get_session(session_id)
-        .ok_or_else(|| "Session expired or invalid".to_string())?;
+        .ok_or_else(|| CoreError::not_found("Session expired or invalid"))?;
     Ok(SessionPolicy {
         read_only: session.read_only,
         environment: session.environment,

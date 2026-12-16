@@ -11,6 +11,7 @@ use crate::workspace::changelog_model::{
 use crate::workspace::changes::{is_foreign_key_error, Change};
 use crate::workspace::error_summary::{ErrorRow, ErrorSummary, ErrorSummaryEvent};
 use crate::workspace::model::Write;
+use dbplus_core::{CoreError, ErrorKind};
 
 /// A change that could not be applied, kept for the retry.
 #[derive(Clone)]
@@ -20,7 +21,7 @@ pub(super) struct Failed {
     pub table: String,
     pub columns: Vec<String>,
     pub change: Change,
-    pub error: String,
+    pub error: CoreError,
 }
 
 /// Everything one tab contributes to a confirm.
@@ -332,7 +333,7 @@ impl WorkspaceWindow {
                     let mut result = run(None).await;
                     if let Err(error) = &result {
                         if let Some((phrase, reason)) =
-                            crate::workspace::query::model::parse_safety_confirmation(error)
+                            crate::workspace::query::model::parse_safety_confirmation(error.message())
                         {
                             let ask = this.update_in(cx, |_, window, cx| {
                                 dialogs::typed_confirm(
@@ -351,7 +352,7 @@ impl WorkspaceWindow {
                             result = if confirmed {
                                 run(Some(phrase)).await
                             } else {
-                                Err("Risky query cancelled because the confirmation phrase did not match.".to_string())
+                                Err(CoreError::cancelled("Risky query cancelled because the confirmation phrase did not match."))
                             };
                         }
                     }
@@ -371,9 +372,9 @@ impl WorkspaceWindow {
                                 _ => format!("Drop column \"{}\" from \"{}\"", change.column, change.table),
                             };
                             let _ = this.update(cx, |this, cx| {
-                                this.record_run(&statement, false, true, Some(&error), 0, cx)
+                                this.record_run(&statement, false, true, Some(error.message()), 0, cx)
                             });
-                            schema_failures.push((what, error));
+                            schema_failures.push((what, error.into_message()));
                         }
                     }
                 }
@@ -432,7 +433,7 @@ impl WorkspaceWindow {
                     }
                     Err(error) => {
                         let _ = this.update(cx, |this, cx| {
-                            this.record_run("BATCH", false, true, Some(&error), 0, cx)
+                            this.record_run("BATCH", false, true, Some(error.message()), 0, cx)
                         });
                         for (index, change) in job.indices.iter().zip(job.changes) {
                             failed.push(Failed {
@@ -499,8 +500,12 @@ impl WorkspaceWindow {
             .iter()
             .map(|f| ErrorRow {
                 description: describe(&f.change, &f.table),
-                error: f.error.clone(),
-                foreign_key: is_foreign_key_error(&f.error),
+                error: f.error.to_string(),
+                // Typed when the driver classified it; the wording is only a fallback for
+                // failures that arrive without a kind.
+                foreign_key: f.error.is_foreign_key()
+                    || (f.error.kind() == ErrorKind::Other
+                        && is_foreign_key_error(f.error.message())),
             })
             .collect();
         // Schema failures follow the row failures; they cannot be retried without integrity checks.
@@ -582,7 +587,10 @@ impl WorkspaceWindow {
                     for (f, outcome) in kept.into_iter().zip(outcomes) {
                         match outcome.error {
                             None => by_tab.entry(f.tab_id.clone()).or_default().push(f.index),
-                            Some(error) => still_failing.push(Failed { error, ..f }),
+                            Some(error) => still_failing.push(Failed {
+                                error: CoreError::other(error),
+                                ..f
+                            }),
                         }
                     }
                     for (tab, indices) in by_tab {

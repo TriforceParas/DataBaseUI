@@ -1,17 +1,19 @@
 //! The app's own SQLite store (`app_data.db`): creation, permissions, and inline migrations.
 
+use crate::{CoreError, CoreResult};
 use sqlx::{migrate::MigrateDatabase, sqlite::SqlitePoolOptions, Pool, Sqlite};
 use std::fs;
 
-pub async fn init_db(app_data_dir: &std::path::Path) -> Result<Pool<Sqlite>, String> {
+pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>> {
     if !app_data_dir.exists() {
-        fs::create_dir_all(app_data_dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(app_data_dir).map_err(CoreError::from)?;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(app_data_dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("Failed to secure application data directory: {}", e))?;
+        fs::set_permissions(app_data_dir, fs::Permissions::from_mode(0o700)).map_err(|e| {
+            CoreError::from(e).context("Failed to secure application data directory")
+        })?;
     }
 
     let db_path = app_data_dir.join("app_data.db");
@@ -20,13 +22,13 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> Result<Pool<Sqlite>, Str
     if !Sqlite::database_exists(&db_url).await.unwrap_or(false) {
         Sqlite::create_database(&db_url)
             .await
-            .map_err(|e| format!("Failed to create database: {}", e))?;
+            .map_err(|e| CoreError::from(e).context("Failed to create database"))?;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("Failed to secure application database: {}", e))?;
+            .map_err(|e| CoreError::from(e).context("Failed to secure application database"))?;
     }
 
     let pool = SqlitePoolOptions::new()
@@ -44,7 +46,7 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> Result<Pool<Sqlite>, Str
         })
         .connect(&db_url)
         .await
-        .map_err(|e| format!("Failed to connect to database: {}", e))?;
+        .map_err(|e| CoreError::from(e).context("Failed to connect to database"))?;
 
     // Create credentials table first (since connections references it)
     create_table_schema(
@@ -527,15 +529,14 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> Result<Pool<Sqlite>, Str
     sqlx::query("DELETE FROM app_events WHERE timestamp < datetime('now', '-7 days')")
         .execute(&pool)
         .await
-        .map_err(|_| "Failed to expire application events".to_string())?;
+        .map_err(|_| CoreError::other("Failed to expire application events"))?;
 
     // Legacy releases stored complete connection URLs in SQLite. After migrating
     // that column away, compact the file so deleted pages cannot retain passwords.
     if needs_migration {
-        sqlx::query("VACUUM")
-            .execute(&pool)
-            .await
-            .map_err(|e| format!("Failed to securely finalize credential migration: {}", e))?;
+        sqlx::query("VACUUM").execute(&pool).await.map_err(|e| {
+            CoreError::from(e).context("Failed to securely finalize credential migration")
+        })?;
     }
 
     Ok(pool)
@@ -578,7 +579,7 @@ const CONNECTIONS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connections (
 /// schema. Runs in one transaction: if any row fails to copy, nothing changes and startup fails
 /// closed instead of dropping the user's saved connections. Credentials embedded in the old
 /// strings are not carried over; they must be re-added to the vault.
-async fn migrate_legacy_connections(pool: &Pool<Sqlite>) -> Result<(), String> {
+async fn migrate_legacy_connections(pool: &Pool<Sqlite>) -> CoreResult<()> {
     let fail = |step: &str, e: sqlx::Error| format!("Connection migration failed ({step}): {e}");
     log::info!("Migrating connections to the current schema");
 
@@ -635,14 +636,14 @@ async fn migrate_legacy_connections(pool: &Pool<Sqlite>) -> Result<(), String> {
 
 /// Adds a column for older installs. "Already exists" is expected and ignored; any other
 /// error (locked or read-only database, disk full, …) fails startup.
-async fn add_column_if_missing(pool: &Pool<Sqlite>, statement: &str) -> Result<(), String> {
+async fn add_column_if_missing(pool: &Pool<Sqlite>, statement: &str) -> CoreResult<()> {
     match sqlx::query(crate::db::dynamic_sql(statement))
         .execute(pool)
         .await
     {
         Ok(_) => Ok(()),
         Err(e) if e.to_string().contains("duplicate column name") => Ok(()),
-        Err(e) => Err(format!("Schema migration failed ({statement}): {e}")),
+        Err(e) => Err(CoreError::from(e).context(format!("Schema migration failed ({statement})"))),
     }
 }
 
@@ -650,11 +651,13 @@ async fn create_table_schema(
     pool: &Pool<Sqlite>,
     table_name: &str,
     schema_sql: &str,
-) -> Result<(), String> {
+) -> CoreResult<()> {
     sqlx::query(crate::db::dynamic_sql(schema_sql))
         .execute(pool)
         .await
-        .map_err(|e| format!("Failed to create {} table: {}", table_name, e))?;
+        .map_err(|e| {
+            CoreError::from(e).context(format!("Failed to create {} table", table_name))
+        })?;
     Ok(())
 }
 
@@ -803,7 +806,10 @@ mod migration_tests {
             .unwrap();
 
         let error = migrate_legacy_connections(&pool).await.unwrap_err();
-        assert!(error.contains("copy row"), "unexpected failure: {error}");
+        assert!(
+            error.message().contains("copy row"),
+            "unexpected failure: {error}"
+        );
 
         let legacy_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM connections")
             .fetch_one(&pool)

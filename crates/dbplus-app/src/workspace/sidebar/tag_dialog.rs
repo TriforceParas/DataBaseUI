@@ -138,7 +138,7 @@ impl TagDialog {
                 match result {
                     Ok(()) => cx.emit(TagDialogEvent::Saved),
                     Err(error) => {
-                        this.error = error;
+                        this.error = error.into_message();
                         cx.notify();
                     }
                 }

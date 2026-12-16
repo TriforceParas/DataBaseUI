@@ -415,7 +415,7 @@ impl WelcomeScreen {
                     })
                     .await
                 }
-                Err(e) => Err(e),
+                Err(e) => Err(e.into_message()),
             };
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -498,7 +498,7 @@ impl WelcomeScreen {
                         })
                         .await
                 }
-                Err(message) => Err(message),
+                Err(message) => Err(dbplus_core::CoreError::from(message)),
             };
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
@@ -509,7 +509,7 @@ impl WelcomeScreen {
                         ));
                         this.reload(window, cx);
                     }
-                    Err(message) => this.error = Some(message),
+                    Err(message) => this.error = Some(message.into_message()),
                 }
                 cx.notify();
             });
@@ -560,10 +560,10 @@ impl WelcomeScreen {
                     });
                 }
                 Err(message) => {
-                    let message = if message.is_empty() {
+                    let message = if message.message().is_empty() {
                         "The connection could not be deleted.".to_string()
                     } else {
-                        message
+                        message.into_message()
                     };
                     let _ = this.update(cx, |this, cx| this.set_error(Some(message), cx));
                 }
@@ -667,7 +667,7 @@ impl WelcomeScreen {
                         let services = cx.global_mut::<Services>();
                         services.prefs.take_tab_restore_request(connection.id);
                         services.save_prefs();
-                        this.error = Some(if message.is_empty() { "Failed to connect.".into() } else { message });
+                        this.error = Some(if message.message().is_empty() { "Failed to connect.".into() } else { message.into_message() });
                     }
                 }
                 cx.notify();

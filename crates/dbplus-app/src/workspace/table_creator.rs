@@ -164,7 +164,7 @@ impl TableCreator {
         ) {
             Ok(changes) => changes,
             Err(error) => {
-                self.error = Some(error);
+                self.error = Some(error.into_message());
                 cx.notify();
                 return;
             }
@@ -375,7 +375,7 @@ impl TableCreator {
                 this.busy = false;
                 match result {
                     Ok(()) => cx.emit(CreatorEvent::Created(table)),
-                    Err(e) => this.error = Some(e),
+                    Err(e) => this.error = Some(e.into_message()),
                 }
                 cx.notify();
             });

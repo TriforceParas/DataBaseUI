@@ -110,7 +110,7 @@ impl WorkspaceSession {
                             this.health = Some(model::connected(&this.connection));
                             cx.emit(SessionEvent::Changed);
                         }
-                        Err(error) => this.error = Some(error.clone()),
+                        Err(error) => this.error = Some(error.to_string()),
                     }
                     cx.notify();
                     created.is_ok()
@@ -142,7 +142,8 @@ impl WorkspaceSession {
                     if this.generation != generation {
                         return true;
                     }
-                    let health = result.unwrap_or_else(|e| model::failed(&this.connection, e));
+                    let health = result
+                        .unwrap_or_else(|e| model::failed(&this.connection, e.into_message()));
                     let ok = health.healthy;
                     this.health = Some(health);
                     cx.notify();
@@ -210,7 +211,7 @@ impl WorkspaceSession {
                             Some(true)
                         }
                         Err(error) => {
-                            this.error = Some(error);
+                            this.error = Some(error.into_message());
                             cx.notify();
                             None
                         }

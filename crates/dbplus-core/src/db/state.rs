@@ -1,5 +1,7 @@
 //! Shared application state: app store pool, sessions, and short-lived window data.
 
+use crate::CoreError;
+use crate::CoreResult;
 use sqlx::{Pool, Sqlite};
 
 use super::*;
@@ -90,15 +92,17 @@ impl AppState {
             .remove(window_label)
     }
 
-    pub fn start_cancellable_operation(&self, id: &str) -> Result<Arc<AtomicBool>, String> {
-        uuid::Uuid::parse_str(id).map_err(|_| "Invalid operation ID".to_string())?;
+    pub fn start_cancellable_operation(&self, id: &str) -> CoreResult<Arc<AtomicBool>> {
+        uuid::Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid operation ID"))?;
         let mut operations = self
             .cancellable_operations
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         operations.retain(|_, (_, created)| created.elapsed().as_secs() < 15 * 60);
         if operations.len() >= 64 || operations.contains_key(id) {
-            return Err("Too many active operations or duplicate operation ID".to_string());
+            return Err(CoreError::invalid(
+                "Too many active operations or duplicate operation ID",
+            ));
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         operations.insert(
@@ -108,8 +112,8 @@ impl AppState {
         Ok(cancelled)
     }
 
-    pub fn cancel_operation(&self, id: &str) -> Result<bool, String> {
-        uuid::Uuid::parse_str(id).map_err(|_| "Invalid operation ID".to_string())?;
+    pub fn cancel_operation(&self, id: &str) -> CoreResult<bool> {
+        uuid::Uuid::parse_str(id).map_err(|_| CoreError::invalid("Invalid operation ID"))?;
         let operations = self
             .cancellable_operations
             .read()

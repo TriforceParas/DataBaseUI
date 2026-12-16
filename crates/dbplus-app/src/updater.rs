@@ -326,7 +326,7 @@ pub fn check_and_prompt(
             }
             Err(error) => {
                 log::warn!("update check failed: {error}");
-                on_result(Err(error), cx);
+                on_result(Err(error.message()), cx);
             }
         });
     })

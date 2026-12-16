@@ -5,6 +5,8 @@ use super::defaults::{
 };
 use crate::models::ColumnSchema;
 use crate::services::schema_sql::ForeignKeyInput;
+use crate::CoreError;
+use crate::CoreResult;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ColumnDef {
@@ -419,7 +421,7 @@ pub fn schema_changes(
     original: &[ColumnDef],
     current: &[ColumnDef],
     deleted: &std::collections::HashSet<String>,
-) -> Result<Vec<SchemaChange>, String> {
+) -> CoreResult<Vec<SchemaChange>> {
     let table_sql = ident(engine, table);
     let mut out = Vec::new();
     for column in original.iter().filter(|c| deleted.contains(&c.name)) {
@@ -440,7 +442,7 @@ pub fn schema_changes(
         // The length box is free text: hold the type to the same rule as CREATE TABLE.
         crate::services::schema_sql::validate_type_name(&type_with_length(column))?;
         if column.name.trim().is_empty() {
-            return Err("Column names cannot be empty".to_string());
+            return Err(CoreError::invalid("Column names cannot be empty"));
         }
         let definition = column_sql(engine, column)
             .replace(" PRIMARY KEY", "")

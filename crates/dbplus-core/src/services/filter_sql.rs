@@ -1,5 +1,6 @@
 use crate::filter::{validate_filter_group, FilterCondition, FilterGroup, FilterNode};
 use crate::utils::escape_identifier;
+use crate::CoreResult;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -13,7 +14,7 @@ pub struct SortState {
 pub fn build_where_clause(
     filters: &FilterGroup,
     db_type: &str,
-) -> Result<(String, Vec<String>), String> {
+) -> CoreResult<(String, Vec<String>)> {
     validate_filter_group(filters)?;
     let mut values = Vec::new();
 
@@ -30,7 +31,7 @@ pub fn build_where_clause(
         filter: &FilterCondition,
         db_type: &str,
         values: &mut Vec<String>,
-    ) -> Result<String, String> {
+    ) -> CoreResult<String> {
         let column = escape_identifier(filter.column.trim(), db_type);
         if filter.operator == "is_null" {
             return Ok(format!("{column} IS NULL"));
@@ -117,7 +118,7 @@ pub fn build_where_clause(
         group: &FilterGroup,
         db_type: &str,
         values: &mut Vec<String>,
-    ) -> Result<Option<String>, String> {
+    ) -> CoreResult<Option<String>> {
         if !group.enabled {
             return Ok(None);
         }
@@ -155,7 +156,7 @@ pub fn build_where_clause(
     ))
 }
 
-pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> Result<String, String> {
+pub fn build_order_by(sort: &Option<SortState>, db_type: &str) -> CoreResult<String> {
     let Some(sort) = sort else {
         return Ok(String::new());
     };

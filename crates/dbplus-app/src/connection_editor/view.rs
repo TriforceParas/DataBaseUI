@@ -524,7 +524,7 @@ impl ConnectionEditor {
             let result = task.await.and_then(|all| {
                 all.into_iter()
                     .find(|c| c.id == id)
-                    .ok_or_else(|| "Connection not found".to_string())
+                    .ok_or_else(|| dbplus_core::CoreError::not_found("Connection not found"))
             });
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(connection) => {
@@ -533,7 +533,7 @@ impl ConnectionEditor {
                 }
                 Err(message) => cx.emit(EditorEvent::ShowError {
                     title: "Load Failed".into(),
-                    message,
+                    message: message.into_message(),
                 }),
             });
         })
@@ -681,10 +681,10 @@ impl ConnectionEditor {
                     }
                     Err(message) => {
                         this.test_success = Some(false);
-                        let message = if message.is_empty() {
+                        let message = if message.message().is_empty() {
                             "Unable to run connection diagnostics".to_string()
                         } else {
-                            message
+                            message.into_message()
                         };
                         cx.emit(EditorEvent::ShowError {
                             title: "Diagnostics Failed".into(),
@@ -776,7 +776,7 @@ impl ConnectionEditor {
                     Ok(()) => cx.emit(EditorEvent::Close),
                     Err(message) => cx.emit(EditorEvent::ShowError {
                         title: "Save Failed".into(),
-                        message: if message.is_empty() { "Failed to save connection".into() } else { message },
+                        message: if message.message().is_empty() { "Failed to save connection".into() } else { message.into_message() },
                     }),
                 }
                 cx.notify();

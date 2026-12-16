@@ -9,6 +9,7 @@
 //!
 //! Best effort throughout: anything missing or unreadable is skipped, never an error.
 
+use crate::{CoreError, CoreResult};
 use std::path::{Path, PathBuf};
 
 use crate::prefs::{Prefs, RememberedTab, WorkspaceMemory, MAX_REMEMBERED_TABS};
@@ -88,7 +89,7 @@ pub fn decode_value(blob: &[u8]) -> String {
 }
 
 /// Reads every `(key, value)` of a WebKit localStorage file, read-only.
-pub async fn read_items(path: &Path) -> Result<Vec<(String, String)>, String> {
+pub async fn read_items(path: &Path) -> CoreResult<Vec<(String, String)>> {
     use sqlx::sqlite::SqliteConnectOptions;
     use sqlx::{ConnectOptions, Row};
     let mut connection = SqliteConnectOptions::new()
@@ -96,11 +97,11 @@ pub async fn read_items(path: &Path) -> Result<Vec<(String, String)>, String> {
         .read_only(true)
         .connect()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CoreError::from)?;
     let rows = sqlx::query("SELECT key, value FROM ItemTable")
         .fetch_all(&mut connection)
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(CoreError::from)?;
     Ok(rows
         .iter()
         .filter_map(|row| {

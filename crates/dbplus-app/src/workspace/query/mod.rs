@@ -1,5 +1,6 @@
 //! The query tab: editor, run workflow and results pane.
 
+pub mod brackets;
 pub mod completion;
 pub mod model;
 pub mod relaxed_dialog;

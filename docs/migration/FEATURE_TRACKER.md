@@ -279,7 +279,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-08 | Snippet tab-stop navigation                                                                                | Not started |
 | ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | Not started |
 | ED-10 | Sticky scroll                                                                                              | Deferred    |
-| ED-11 | Bracket pair colourisation, active pair guide, indentation guides                                          | Not started |
+| ED-11 | Bracket pair colourisation, active pair guide, indentation guides                                          | In progress |
 | ED-12 | Folding                                                                                                    | In progress |
 | ED-13 | Find / replace widget                                                                                      | In progress |
 | ED-14 | Command palette (F1)                                                                                       | Not started |

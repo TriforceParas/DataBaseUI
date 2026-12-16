@@ -6,7 +6,8 @@ use std::time::Instant;
 use dbplus_core::models::{Connection, QueryResult};
 use gpui_kit::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, InputEvent, LineDecoration,
-    LineDecorationProvider, Spacer, SpacerProvider,
+    LineDecorationProvider, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle,
+    Spacer, SpacerProvider, TextDecoration, TextDecorationCollection,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -69,6 +70,64 @@ impl LineDecorationProvider for StatementBand {
 }
 
 type Lenses = std::rc::Rc<std::cell::RefCell<Vec<model::RunLens>>>;
+type Brackets = std::rc::Rc<std::cell::RefCell<Vec<super::brackets::Bracket>>>;
+
+fn bracket_colour(depth: Option<usize>, cx: &App) -> Hsla {
+    let light = cx.global::<AppTheme>().0.mode == crate::theme::Mode::Light;
+    let rgb = super::brackets::colour(depth, light);
+    let mut colour: Hsla = gpui_kit::rgb(rgb).into();
+    if depth.is_none() {
+        // `editorBracketHighlight.unexpectedBracket.foreground`: rgba(255, 18, 18, 0.8).
+        colour.a = 0.8;
+    }
+    colour
+}
+
+/// ED-11: the active bracket-pair guide, a 1 px line in the pair's colour down the left of the
+/// innermost multi-line pair around the caret. Drawn after the editor, like the Run lenses.
+fn bracket_guide_layer(editor: Entity<EditorState>, brackets: Brackets) -> impl IntoElement {
+    canvas(
+        move |_, _, cx| {
+            let state = editor.read(cx);
+            let caret = state.cursor();
+            let (open, close, depth) = super::brackets::enclosing_pair(&brackets.borrow(), caret)?;
+            let text = state.value();
+            let line_of = |offset: usize| text[..offset.min(text.len())].matches('\n').count();
+            let (open_line, close_line) = (line_of(open), line_of(close));
+            if open_line == close_line {
+                return None;
+            }
+            let open_row = state.row_bounds(open_line)?;
+            let close_row = state.row_bounds(close_line)?;
+            // The guide stands at the opening line's indentation, never right of the closer.
+            let line_start = text[..open].rfind('\n').map_or(0, |i| i + 1);
+            let indent = line_start
+                + text[line_start..]
+                    .find(|c: char| !c.is_whitespace())
+                    .unwrap_or(0);
+            let x = state
+                .range_to_bounds(&(indent..indent))?
+                .origin
+                .x
+                .min(state.range_to_bounds(&(close..close))?.origin.x);
+            let top = open_row.bottom();
+            let bottom = close_row.origin.y;
+            (bottom > top).then(|| {
+                (
+                    Bounds::new(point(x, top), size(px(1.0), bottom - top)),
+                    bracket_colour(Some(depth), cx),
+                )
+            })
+        },
+        |_, guide, window, _| {
+            if let Some((bounds, colour)) = guide {
+                window.paint_quad(fill(bounds, colour));
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
 
 /// ED-06: one blank row above each statement's first line, where its "▶ Run" lens is painted.
 struct RunLensRows {
@@ -280,6 +339,9 @@ pub struct QueryView {
     band: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
     gutter: GutterDecorationCollection,
     lenses: Lenses,
+    brackets: Brackets,
+    bracket_colours: TextDecorationCollection,
+    bracket_match: RangeDecorationCollection,
     _tab_accepts: Subscription,
 }
 
@@ -404,6 +466,12 @@ impl QueryView {
             e.create_gutter_decorations_collection(Vec::new(), cx)
         });
         let lenses: Lenses = Default::default();
+        let (bracket_colours, bracket_match) = editor.update(cx, |e, cx| {
+            (
+                e.create_decorations_collection(Vec::new(), cx),
+                e.create_range_decorations_collection(Vec::new(), cx),
+            )
+        });
         editor.update(cx, |e, cx| {
             e.set_spacer_provider(
                 Some(std::rc::Rc::new(RunLensRows {
@@ -452,10 +520,16 @@ impl QueryView {
             band,
             gutter,
             lenses,
+            brackets: Default::default(),
+            bracket_colours,
+            bracket_match,
             _tab_accepts: tab_accepts,
         };
         view.text_changed(cx);
         view.rebuild_menus(cx);
+        // Bracket colours and the match tint come from the theme.
+        cx.observe_global::<AppTheme>(|this, cx| this.text_changed(cx))
+            .detach();
         view
     }
 
@@ -542,6 +616,24 @@ impl QueryView {
         let engine = self.engine(cx);
         let text = self.text(cx);
         self.statements = model::statement_count(&text, &engine);
+        // ED-11: parentheses coloured by depth (`bracketPairColorization`).
+        let brackets = super::brackets::scan(&text, &engine);
+        self.bracket_colours.set(
+            brackets
+                .iter()
+                .map(|b| {
+                    TextDecoration::new(
+                        b.offset..b.offset + 1,
+                        HighlightStyle {
+                            color: Some(bracket_colour(b.depth, cx)),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+            cx,
+        );
+        *self.brackets.borrow_mut() = brackets;
         let lenses = model::run_lenses(&text, &engine);
         if *self.lenses.borrow() != lenses {
             *self.lenses.borrow_mut() = lenses;
@@ -570,6 +662,26 @@ impl QueryView {
         let current = model::current_statement(&text, caret, range.start != range.end, &engine);
         let accent = hsla(cx.global::<AppTheme>().tokens().accent_primary);
         *self.band.borrow_mut() = current.as_ref().map(|(_, rows)| rows.clone());
+        // ED-02 bracket match: `editorBracketMatch.background` accent 25 hex, border 80 hex.
+        let matched = super::brackets::matching_pair(&self.brackets.borrow(), caret);
+        let theme_accent = cx.global::<AppTheme>().tokens().accent_primary;
+        self.bracket_match.set(
+            matched
+                .into_iter()
+                .flat_map(|(a, b)| [a, b])
+                .flat_map(|at| {
+                    [
+                        RangeDecoration::new(at..at + 1)
+                            .with_style(RangeDecorationStyle::Fill)
+                            .with_color(hsla(theme_accent.with_alpha(0x25 as f32 / 255.0))),
+                        RangeDecoration::new(at..at + 1)
+                            .with_style(RangeDecorationStyle::Frame)
+                            .with_color(hsla(theme_accent.with_alpha(0x80 as f32 / 255.0))),
+                    ]
+                })
+                .collect(),
+            cx,
+        );
         self.gutter.set(
             current
                 .into_iter()
@@ -1122,6 +1234,10 @@ impl Render for QueryView {
                             .bordered(false)
                             .h(relative(1.0)),
                     )
+                    .child(bracket_guide_layer(
+                        self.editor.clone(),
+                        self.brackets.clone(),
+                    ))
                     .child(run_lens_layer(
                         self.editor.clone(),
                         self.lenses.clone(),

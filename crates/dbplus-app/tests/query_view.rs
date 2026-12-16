@@ -459,3 +459,25 @@ async fn clicking_a_run_lens_runs_its_statement(cx: &mut TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn brackets_are_matched_and_guided_without_disturbing_the_text(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "brackets");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let text = "select coalesce(\n    (select 1),\n    2\n) as x";
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        QueryView::new(session.clone(), text.into(), None, window, cx)
+    });
+    for caret in [0, 16, 17, 30, text.len()] {
+        view.update(cx, |v, cx| v.set_selection(caret..caret, cx));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    view.read_with(cx, |v, cx| assert_eq!(v.text(cx), text));
+    let _ = std::fs::remove_dir_all(dir);
+}

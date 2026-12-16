@@ -5,6 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::modal_layer::modal_backdrop;
 use super::navbar::{Navbar, NavbarEvent};
 use super::query::relaxed_dialog::{RelaxedDialog, RelaxedEvent};
 use super::query::save_dialog::{SaveDialog, SaveDialogEvent};
@@ -51,18 +52,15 @@ pub struct WorkspaceWindow {
     pending_queries: Vec<i64>,
     preferences: Option<Entity<super::preferences::Preferences>>,
     query_views: std::collections::HashMap<String, Entity<QueryView>>,
-    save_dialog: Option<(String, Entity<SaveDialog>)>,
-    relaxed_dialog: Option<(String, Entity<RelaxedDialog>)>,
+    /// Centred modals: save query, relaxed limits, duplicate table, database manager, errors.
+    modals: super::modal_layer::ModalLayer,
     changelog: Entity<super::changelog::Changelog>,
     edit_pane: Entity<super::edit_pane::EditPane>,
     schema_grids: std::collections::HashMap<String, Entity<super::grid::view::DataGrid>>,
     logs: Option<(String, Entity<super::logs_view::LogsView>)>,
     diagram: Option<(String, Entity<super::schema_diagram::SchemaDiagram>)>,
     creators: std::collections::HashMap<String, Entity<super::table_creator::TableCreator>>,
-    manager: Option<Entity<super::database_manager::DatabaseManager>>,
-    duplicate_dialog: Option<Entity<super::duplicate_dialog::DuplicateDialog>>,
     filter_modal: Option<(String, Entity<super::filter_modal::FilterModal>)>,
-    error_summary: Option<Entity<super::error_summary::ErrorSummary>>,
     /// Id of the running preview/apply, so it can be cancelled.
     change_op: Option<String>,
     /// A confirm run (schema statements, previews, applies) is in progress.
@@ -134,18 +132,14 @@ impl WorkspaceWindow {
             pending_queries: Vec::new(),
             preferences: None,
             query_views: std::collections::HashMap::new(),
-            save_dialog: None,
-            relaxed_dialog: None,
+            modals: Default::default(),
             changelog: changelog_flow::new_changelog(window, cx),
             edit_pane: editing::new_edit_pane(window, cx),
             schema_grids: std::collections::HashMap::new(),
             logs: None,
             diagram: None,
             creators: std::collections::HashMap::new(),
-            manager: None,
-            duplicate_dialog: None,
             filter_modal: None,
-            error_summary: None,
             change_op: None,
             confirm_running: false,
             failed: Vec::new(),
@@ -188,7 +182,7 @@ impl WorkspaceWindow {
     }
 
     pub fn manager(&self) -> Option<&Entity<super::database_manager::DatabaseManager>> {
-        self.manager.as_ref()
+        self.modals.get()
     }
 
     pub fn changelog(&self) -> &Entity<super::changelog::Changelog> {
@@ -197,7 +191,7 @@ impl WorkspaceWindow {
 
     /// "Change Application Errors", while it is shown.
     pub fn error_summary(&self) -> Option<&Entity<super::error_summary::ErrorSummary>> {
-        self.error_summary.as_ref()
+        self.modals.get()
     }
 
     pub fn table_view(&self, tab_id: &str) -> Option<&Entity<TableView>> {
@@ -364,7 +358,9 @@ impl Render for WorkspaceWindow {
                 cx.listener(|this, _: &crate::actions::popup::Cancel, _, cx| {
                     // Escape closes the side panels, unless something on top is handling it.
                     cx.propagate();
-                    if this.preferences.is_some() || this.error_summary.is_some() {
+                    if this.preferences.is_some()
+                        || this.modals.is_open::<super::error_summary::ErrorSummary>()
+                    {
                         return;
                     }
                     if this.changelog.read(cx).is_open() {
@@ -460,36 +456,7 @@ impl Render for WorkspaceWindow {
                     .cloned()
                     .map(modal_backdrop),
             )
-            .children(self.duplicate_dialog.clone().map(modal_backdrop))
-            .children(self.manager.clone().map(modal_backdrop))
-            .children(
-                self.error_summary
-                    .as_ref()
-                    .map(|d| modal_backdrop(d.clone())),
-            )
-            .children(
-                self.save_dialog
-                    .as_ref()
-                    .map(|(_, d)| modal_backdrop(d.clone())),
-            )
-            .children(
-                self.relaxed_dialog
-                    .as_ref()
-                    .map(|(_, d)| modal_backdrop(d.clone())),
-            )
+            .children(self.modals.render())
             .child(self.close_confirm.clone())
     }
-}
-
-/// A dimmed full-window layer centring `child` (the saved-query and relaxed-limits modals).
-fn modal_backdrop(child: impl IntoElement) -> impl IntoElement {
-    div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(gpui_kit::black().opacity(0.5))
-        .occlude()
-        .child(child)
 }

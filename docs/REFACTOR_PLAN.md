@@ -155,6 +155,6 @@ shared state; R4 is easier once commands are actions. The owner checks the app a
 | R2 App-wide state | Done (stores notify observers with `cx.notify()` rather than Added/Updated/Removed events; owner check pending) |
 | R3 Actions and keymap | Done, except: buttons still call the same view method as the action rather than dispatching it (dispatching from a click needs focus inside the view); the F1 palette still lists the editor commands only, since listing every action is a visible change for the owner to decide. Owner check pending |
 | R4 Views and components | Partly done: the big views are split into files by responsibility. Left: shorter `render` bodies, `RenderOnce` component kit, animation helper (these need the owner's visual check) |
-| R5 Overlays and windows | In progress: `WindowRoot` already is the one overlay layer per window (hosts now named fields; untested commit, run the gates) |
+| R5 Overlays and windows | Done: `WindowRoot` is the one overlay layer per window (context menus, dialogs, toasts, loader as named fields); the workspace's centred modals go through `workspace/modal_layer.rs` (one of each kind, stacked in opening order) instead of a field and a render branch each. Modals keep their own events rather than a shared `DismissEvent` |
 | R6 Async hygiene | Not started |
 | R7 Docs and tooling | Ongoing |

@@ -322,7 +322,7 @@ impl WorkspaceWindow {
 
     /// Opens the database manager (the sidebar menu only offers it where the engine allows).
     pub fn open_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.manager.is_some() {
+        if self.modals.is_open::<DatabaseManager>() {
             return;
         }
         let connection = self.session.read(cx).connection().clone();
@@ -332,14 +332,14 @@ impl WorkspaceWindow {
             window,
             |this, _, event: &ManagerEvent, _, cx| match event {
                 ManagerEvent::Close => {
-                    this.manager = None;
+                    this.modals.close::<DatabaseManager>();
                     cx.notify();
                 }
                 ManagerEvent::Changed => this.sidebar.update(cx, |s, cx| s.refresh(true, cx)),
             },
         )
         .detach();
-        self.manager = Some(manager);
+        self.modals.show(manager);
         cx.notify();
     }
 
@@ -356,7 +356,7 @@ impl WorkspaceWindow {
             &dialog,
             window,
             move |this, _, event: &DuplicateEvent, window, cx| {
-                this.duplicate_dialog = None;
+                this.modals.close::<DuplicateDialog>();
                 if let DuplicateEvent::Confirm { name, include_data } = event {
                     this.run_table_op(
                         TableOp::Duplicate {
@@ -372,7 +372,7 @@ impl WorkspaceWindow {
             },
         )
         .detach();
-        self.duplicate_dialog = Some(dialog);
+        self.modals.show(dialog);
         cx.notify();
     }
 

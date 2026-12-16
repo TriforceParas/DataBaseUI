@@ -19,6 +19,7 @@ pub mod font_picker;
 pub mod grid;
 pub mod logs_model;
 pub mod logs_view;
+pub mod modal_layer;
 pub mod model;
 pub mod navbar;
 pub mod navbar_model;

@@ -84,6 +84,31 @@ pub fn sweep_alpha(dx: f32, dy: f32, rotation: f32) -> f32 {
     ((local - 0.5) * 2.0).clamp(0.0, 1.0)
 }
 
+/// The sweep's tail shape: stays bright near the head and falls off faster towards the end, so it
+/// reads as a comet rather than an even smear.
+pub fn comet_alpha(linear: f32) -> f32 {
+    linear.clamp(0.0, 1.0).powf(1.8)
+}
+
+/// The pending-changes amber: the bright one on dark themes, a deeper one that keeps its contrast
+/// on light backgrounds.
+pub fn pending_amber(light: bool) -> crate::theme::Color {
+    crate::theme::Color::parse(if light { "#d97706" } else { "#f59e0b" }).expect("colour")
+}
+
+/// The count badge's fill and text colours.
+pub fn pending_badge(light: bool) -> (crate::theme::Color, crate::theme::Color) {
+    let (fill, ink) = if light {
+        ("#b45309", "#ffffff")
+    } else {
+        ("#f59e0b", "#1c1917")
+    };
+    (
+        crate::theme::Color::parse(fill).expect("colour"),
+        crate::theme::Color::parse(ink).expect("colour"),
+    )
+}
+
 /// Points one pixel apart along a rounded rectangle of `width` x `height` with corner `radius`,
 /// relative to its top-left corner, in clockwise order from the top-left end of the top edge.
 pub fn rounded_outline(width: f32, height: f32, radius: f32, step: f32) -> Vec<(f32, f32)> {
@@ -179,6 +204,14 @@ mod tests {
         assert_eq!(sweep_rotation(Duration::ZERO), 0.0);
         assert!((sweep_rotation(Duration::from_millis(500)) - 90.0).abs() < 1e-3);
         assert!(sweep_rotation(Duration::from_millis(2_500)) - 90.0 < 1e-3);
+    }
+
+    #[test]
+    fn the_comet_keeps_its_head_bright_and_thins_its_tail() {
+        assert_eq!(comet_alpha(1.0), 1.0);
+        assert_eq!(comet_alpha(0.0), 0.0);
+        assert!(comet_alpha(0.5) < 0.3, "the tail falls off faster than linearly");
+        assert!(comet_alpha(0.9) > 0.8, "near the head it stays bright");
     }
 
     #[test]

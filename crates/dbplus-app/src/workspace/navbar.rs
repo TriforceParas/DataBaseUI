@@ -457,9 +457,12 @@ impl Render for Navbar {
                     .child(label),
             );
 
+        let light = cx.global::<AppTheme>().0.mode == crate::theme::Mode::Light;
+        let reduce_motion = cx.reduce_motion();
         let changes = (self.change_log_enabled).then(|| {
             let pending = self.total_changes > 0;
-            if pending {
+            let amber = model::pending_amber(light);
+            if pending && !reduce_motion {
                 // The amber sweep turns for as long as changes are pending.
                 window.request_animation_frame();
             }
@@ -477,10 +480,24 @@ impl Render for Navbar {
                 .mr(r(8.0))
                 .rounded(r(6.0))
                 .border_1()
-                .border_color(hsla(t.border_color))
+                .border_color(hsla(if pending {
+                    // Without motion the whole border carries the colour instead of the sweep.
+                    amber.mix(if reduce_motion { 100.0 } else { 40.0 }, t.border_color)
+                } else {
+                    t.border_color
+                }))
                 .cursor_pointer()
-                // Pending: the inner mask keeps the secondary background, whatever the state.
-                .when(pending, |el| el.bg(hsla(t.bg_secondary)))
+                // Pending: a faint amber wash and glow, whatever the hover or panel state.
+                .when(pending, |el| {
+                    el.bg(hsla(amber.mix(10.0, t.bg_secondary)))
+                        .shadow(vec![BoxShadow {
+                            color: hsla(amber).opacity(0.28),
+                            offset: point(px(0.0), px(0.0)),
+                            blur_radius: px(8.0),
+                            spread_radius: px(0.0),
+                            inset: false,
+                        }])
+                })
                 .when(!pending && self.show_changelog, |el| {
                     el.bg(hsla(t.bg_tertiary))
                 })
@@ -496,7 +513,9 @@ impl Render for Navbar {
                         }
                     },
                 )
-                .when(pending, |el| el.child(changes_sweep(rotation)))
+                .when(pending && !reduce_motion, |el| {
+                    el.child(changes_sweep(rotation, amber))
+                })
                 .child(
                     div()
                         .text_size(r(13.6))
@@ -504,19 +523,29 @@ impl Render for Navbar {
                         .child("Changes"),
                 )
                 .when(pending, |el| {
+                    // The count as an amber badge (it replaces the status dot).
+                    let (badge, ink) = model::pending_badge(light);
                     el.child(
                         div()
-                            .text_size(r(13.6))
-                            .opacity(0.8)
+                            .min_w(r(18.0))
+                            .px(r(5.0))
+                            .rounded_full()
+                            .bg(hsla(badge))
+                            .text_color(hsla(ink))
+                            .text_size(r(11.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_center()
                             .child(self.total_changes.to_string()),
                     )
                 })
-                .child(
-                    div().size(r(6.0)).rounded_full().bg(hsla(
-                        crate::theme::Color::parse(if pending { "#f59e0b" } else { "#10b981" })
-                            .expect("colour"),
-                    )),
-                )
+                .when(!pending, |el| {
+                    el.child(
+                        div()
+                            .size(r(6.0))
+                            .rounded_full()
+                            .bg(hsla(crate::theme::Color::parse("#10b981").expect("colour"))),
+                    )
+                })
                 .on_click(emit(|| NavbarEvent::ToggleChangelog))
         });
 
@@ -588,29 +617,32 @@ impl Render for Navbar {
 
 /// The rotating amber gradient just inside the Changes button's border (`.changesBtnPending`):
 /// a 1 px ring whose opacity follows the turning conic gradient.
-fn changes_sweep(rotation: f32) -> impl IntoElement {
-    let amber = hsla(crate::theme::Color::parse("#f59e0b").expect("colour"));
+/// The comet that runs around the Changes button: 2 px wide, bright at its head and fading along
+/// a tail of half the border.
+fn changes_sweep(rotation: f32, amber: crate::theme::Color) -> impl IntoElement {
+    let amber = hsla(amber);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let unit = f32::from(window.rem_size()) / 16.0;
+            const STROKE: f32 = 2.0;
             let (w, h) = (
-                f32::from(bounds.size.width) - 1.0,
-                f32::from(bounds.size.height) - 1.0,
+                f32::from(bounds.size.width) - STROKE,
+                f32::from(bounds.size.height) - STROKE,
             );
             if w <= 0.0 || h <= 0.0 {
                 return;
             }
             let (cx, cy) = (w / 2.0, h / 2.0);
-            for (x, y) in model::rounded_outline(w, h, 6.0 * unit - 1.0, 1.0) {
-                let alpha = model::sweep_alpha(x - cx, y - cy, rotation);
+            for (x, y) in model::rounded_outline(w, h, 6.0 * unit - STROKE, 1.0) {
+                let alpha = model::comet_alpha(model::sweep_alpha(x - cx, y - cy, rotation));
                 if alpha <= 0.01 {
                     continue;
                 }
                 window.paint_quad(fill(
                     Bounds::new(
                         point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
-                        size(px(1.0), px(1.0)),
+                        size(px(STROKE), px(STROKE)),
                     ),
                     amber.opacity(alpha),
                 ));

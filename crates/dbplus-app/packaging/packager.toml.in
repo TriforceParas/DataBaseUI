@@ -1,0 +1,30 @@
+# D-01/D-03/D-04: installer settings for cargo-packager. `package.sh` fills in the @…@ values and
+# runs it; see that script. The product name and identifier are the Tauri app's, so installs,
+# uninstall entries and the app data folder (`com.dbplus.sqlmanager`) carry over.
+name = "dbplus-app"
+product-name = "DB+ SQL Manager"
+identifier = "com.dbplus.sqlmanager"
+version = "@VERSION@"
+description = "A desktop SQL client for MySQL, PostgreSQL, SQLite, SQL Server and Oracle."
+publisher = "TriforceParas"
+authors = ["TriforceParas"]
+homepage = "https://github.com/TriforceParas/DataBaseUI"
+category = "DeveloperTool"
+out-dir = "@OUT@"
+binaries-dir = "@STAGE@"
+binaries = [{ path = "@BINARY@", main = true }]
+icons = ["@ICONS@/icon.png", "@ICONS@/icon.ico", "@ICONS@/icon.icns"]
+
+[deb]
+package-name = "db-sql-manager"
+section = "database"
+# What the binary links (libxcb, xkbcommon, D-Bus for the keyring) and what GPUI loads at run time
+# (Wayland, Vulkan, fontconfig, FreeType).
+depends = ["libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libvulkan1", "libfontconfig1", "libfreetype6", "libdbus-1-3"]
+
+[nsis]
+# As the Tauri installer: per-user, no administrator prompt.
+installer-mode = "currentUser"
+
+[macos]
+minimum-system-version = "11.0"

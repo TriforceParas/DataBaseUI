@@ -10,6 +10,8 @@ on:
             - main
             - gpui-migration
     workflow_dispatch:
+    # gpui-release.yml runs this gate before building installers.
+    workflow_call:
 
 concurrency:
     group: gpui-${{ github.workflow }}-${{ github.ref }}

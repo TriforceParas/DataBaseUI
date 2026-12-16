@@ -199,4 +199,21 @@ QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfN
         assert!(!is_newer("1.0.1", "1.0.0"));
         assert!(!is_newer("1.0.0", "latest"));
     }
+
+    /// Checks a file signed by the release tooling (`cargo packager signer sign`) against its key:
+    /// `DBPLUS_SIGNED_FILE=<file> DBPLUS_SIGNING_PUBKEY=<file.pub> cargo test --release --lib
+    /// updater::tests::a_release_signature -- --ignored` (the `.sig` sits beside the file).
+    #[test]
+    #[ignore]
+    fn a_release_signature_verifies() {
+        let file = std::env::var("DBPLUS_SIGNED_FILE").expect("DBPLUS_SIGNED_FILE");
+        let key = std::env::var("DBPLUS_SIGNING_PUBKEY").expect("DBPLUS_SIGNING_PUBKEY");
+        let data = std::fs::read(&file).unwrap();
+        let signature = std::fs::read_to_string(format!("{file}.sig")).unwrap();
+        let key = std::fs::read_to_string(key).unwrap();
+        assert_eq!(verify(&data, &signature, &key), Ok(()));
+        let mut tampered = data.clone();
+        tampered[0] ^= 1;
+        assert!(verify(&tampered, &signature, &key).is_err());
+    }
 }

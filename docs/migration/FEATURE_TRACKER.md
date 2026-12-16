@@ -637,16 +637,16 @@ Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The 
 
 | ID   | Item                                                                                                              | Status      |
 | ---- | ----------------------------------------------------------------------------------------------------------------- | ----------- |
-| D-01 | Windows installer (x64)                                                                                           | Not started |
-| D-02 | macOS universal build, signing and notarization                                                                   | Not started |
-| D-03 | Linux AppImage, DEB, RPM                                                                                          | Not started |
-| D-04 | App icons and metadata (identifier, version sync script in Rust/shell)                                            | Not started |
+| D-01 | Windows installer (x64)                                                                                           | In progress |
+| D-02 | macOS universal build, signing and notarization                                                                   | In progress |
+| D-03 | Linux AppImage, DEB, RPM                                                                                          | In progress |
+| D-04 | App icons and metadata (identifier, version sync script in Rust/shell)                                            | In progress |
 | D-05 | Updater: check at launch and on demand, skip version, release notes, download/verify/install/relaunch             | In progress |
 | D-06 | Same signing key as Tauri (`TAURI_SIGNING_PRIVATE_KEY` pubkey); manifest compatible or migrated                   | In progress |
 | D-07 | Upgrade path tested: last Tauri release → GPUI release                                                            | Not started |
-| D-08 | Pre-release versions for `-suffix` tags                                                                           | Not started |
+| D-08 | Pre-release versions for `-suffix` tags                                                                           | In progress |
 | D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | In progress |
-| D-10 | New `release.yml`                                                                                                 | Not started |
+| D-10 | New `release.yml`                                                                                                 | In progress |
 | D-11 | Oracle Instant Client runtime note retained                                                                       | Not started |
 | D-12 | Manual parity pass (port `ideas/test.md` checklist)                                                               | Not started |
 | D-13 | Security re-audit; update `ideas/SECURITY_AUDIT.md`                                                               | Not started |

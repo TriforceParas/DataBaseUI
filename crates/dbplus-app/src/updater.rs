@@ -68,8 +68,12 @@ fn client() -> Result<reqwest::Client, String> {
 
 /// Fetches the manifest and picks the release for this install.
 pub async fn check(skipped: Option<String>, manual: bool) -> Result<Check, String> {
+    // For testing an update end to end against a local manifest; the signature is still checked
+    // against the built-in key, so this cannot install anything the release key did not sign.
+    let endpoint =
+        std::env::var("DBPLUS_UPDATE_ENDPOINT").unwrap_or_else(|_| manifest::ENDPOINT.to_string());
     let response = client()?
-        .get(manifest::ENDPOINT)
+        .get(endpoint)
         .timeout(std::time::Duration::from_secs(15))
         .send()
         .await
@@ -135,6 +139,18 @@ async fn download(url: &str, mut progress: impl FnMut(u8) + Send) -> Result<Vec<
             }
         }
     }
+    Ok(bytes)
+}
+
+/// Downloads an artifact and checks it against its signature with `public_key` (the release key
+/// in the app; a test key in tests).
+pub async fn download_verified(
+    artifact: &Artifact,
+    public_key: &str,
+    progress: impl FnMut(u8) + Send,
+) -> Result<Vec<u8>, String> {
+    let bytes = download(&artifact.url, progress).await?;
+    manifest::verify(&bytes, &artifact.signature, public_key)?;
     Ok(bytes)
 }
 
@@ -326,15 +342,12 @@ fn run_install(window: Entity<UpdateWindow>, found: Found, cx: &mut App) {
         return;
     };
     let (progress_tx, mut progress_rx) = futures::channel::mpsc::unbounded::<u8>();
-    let url = found.artifact.url.clone();
-    let signature = found.artifact.signature.clone();
+    let artifact = found.artifact.clone();
     let task = cx.global::<Services>().backend.call(move |_| async move {
-        let bytes = download(&url, move |p| {
+        download_verified(&artifact, manifest::PUBLIC_KEY, move |p| {
             let _ = progress_tx.unbounded_send(p);
         })
-        .await?;
-        manifest::verify(&bytes, &signature, manifest::PUBLIC_KEY)?;
-        Ok(bytes)
+        .await
     });
     let progress_window = window.downgrade();
     cx.spawn(async move |cx| {
@@ -460,5 +473,52 @@ mod tests {
             result.is_ok() || result.as_ref().is_err_and(|e| e.contains("HTTP 404")),
             "{result:?}"
         );
+    }
+
+    /// The whole update path short of the window: check a served manifest, download, verify with
+    /// the signing key, and swap an "installed" AppImage. Serve a directory with `latest.json`
+    /// (version above this build, `linux-x86_64-appimage` pointing at a file beside it, signed by
+    /// `cargo packager signer sign`), then run with `DBPLUS_UPDATE_ENDPOINT=<url of latest.json>
+    /// DBPLUS_SIGNING_PUBKEY=<key.pub file> ... -- --ignored an_update_installs`.
+    #[test]
+    #[ignore]
+    fn an_update_installs_end_to_end() {
+        let key = std::fs::read_to_string(std::env::var("DBPLUS_SIGNING_PUBKEY").unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("dbplus-e2e-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let installed = dir.join("DB+.AppImage");
+        std::fs::write(&installed, b"old version").unwrap();
+        // The app reads $APPIMAGE; this test process is the only reader.
+        std::env::set_var("APPIMAGE", &installed);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let found = match runtime.block_on(super::check(None, true)).unwrap() {
+            Check::Available(found) => found,
+            other => panic!("expected an update, got {other:?}"),
+        };
+        let mut seen = Vec::new();
+        let bytes = runtime
+            .block_on(super::download_verified(&found.artifact, &key, |p| {
+                seen.push(p)
+            }))
+            .unwrap();
+        assert_eq!(seen.last(), Some(&100), "progress reaches 100%: {seen:?}");
+        let release_key = dbplus_core::features::updater::PUBLIC_KEY;
+        assert!(
+            runtime
+                .block_on(super::download_verified(
+                    &found.artifact,
+                    release_key,
+                    |_| {}
+                ))
+                .is_err(),
+            "a file signed by another key is refused"
+        );
+
+        match super::install(&bytes, Installer::AppImage).unwrap() {
+            super::Restart::Program(program, _) => assert_eq!(program, installed),
+            super::Restart::ByInstaller => panic!("an AppImage restarts itself"),
+        }
+        assert_eq!(std::fs::read(&installed).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

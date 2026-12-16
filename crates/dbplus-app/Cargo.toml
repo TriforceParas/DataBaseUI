@@ -7,6 +7,10 @@ rust-version = "1.85"
 license = ""
 publish = false
 
+# The RPM's settings are in packaging/rpm.toml.in (cargo-generate-rpm needs this table to exist).
+[package.metadata.generate-rpm]
+assets = []
+
 # Standalone until Phase 9 (see dbplus-core/Cargo.toml). The lockfiles merge once src-tauri is removed.
 [workspace]
 

@@ -1,0 +1,14 @@
+# D-03: the RPM (cargo-generate-rpm; cargo-packager makes no RPMs). `package.sh` fills in the @…@
+# values. Same package name, binary, desktop entry and icon as the .deb.
+name = "db-sql-manager"
+version = "@RPM_VERSION@"
+release = "1"
+summary = "DB+ SQL Manager: a desktop SQL client"
+license = "LicenseRef-Proprietary"
+url = "https://github.com/TriforceParas/DataBaseUI"
+auto-req = "builtin"
+assets = [
+    { source = "@STAGE@/db-sql-manager", dest = "/usr/bin/db-sql-manager", mode = "755" },
+    { source = "@STAGE@/db-sql-manager.desktop", dest = "/usr/share/applications/db-sql-manager.desktop", mode = "644" },
+    { source = "@ICONS@/icon.png", dest = "/usr/share/icons/hicolor/512x512/apps/db-sql-manager.png", mode = "644" },
+]

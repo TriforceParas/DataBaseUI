@@ -54,7 +54,14 @@ IDs refer to [`FEATURE_TRACKER.md`](./FEATURE_TRACKER.md); visual targets are in
 - [ ] Find / replace, folding, context menu with Run / Run All, scrollbars.
 - [ ] Results: several result sets, row budget chip, risky-query typed confirmation, cancel, error display, copy and export, resize and collapse of the pane.
 - [ ] Saved queries: save new, update, run button reveal on hover, delete.
-- [ ] **Known gaps (not built):** ED-06 code lens, ED-08 snippet tab stops, ED-09 minimap, ED-10 sticky scroll, ED-11 bracket colouring, ED-14 command palette, ED-16 multi-cursor, ED-17 smooth caret.
+- [ ] Run lens (ED-06): "▶ Run" above each statement runs that statement only.
+- [ ] Brackets (ED-11, ED-02): nested parentheses colour by depth (Monaco's colours, light and dark), the pair at the caret is boxed, unmatched ones are red, an indent guide marks the enclosing pair; strings and comments are skipped.
+- [ ] Snippets (ED-08): accept `sel`, `cnt`, `join` from completion; Tab / Shift+Tab walk the stops, typing replaces the selected stop, Escape leaves; `COUNT(` puts the caret inside.
+- [ ] Multi-cursor and editing keys (ED-16): Ctrl/Cmd+D, Ctrl+Shift+L, Ctrl+/, Alt+Up/Down, copy lines (Ctrl+Shift+Alt+Up/Down on Linux, Shift+Alt+Up/Down elsewhere), Ctrl+Shift+K, Alt+click, Shift+Alt drag; each is one undo step.
+- [ ] Command palette (ED-14): F1, filter, arrows, Enter runs, Escape or click outside closes; shortcuts shown.
+- [ ] Caret and scrolling (ED-17): accent caret glides between positions, blinks smoothly, hides when the window is inactive; mouse-wheel steps scroll smoothly (off with reduced motion).
+- [ ] Minimap (ED-09): right of the text; slider on hover, click centres, drag and wheel scroll.
+- [ ] **Known gap (deferred):** ED-10 sticky scroll.
 
 ## 5. Editing workflow (6a–6d)
 
@@ -85,9 +92,16 @@ IDs refer to [`FEATURE_TRACKER.md`](./FEATURE_TRACKER.md); visual targets are in
 ## 8. Visual and motion pass (section V)
 
 - [ ] Theme colours for several light and dark themes (TOK-01), interface zoom 50–200 % (TOK-07), scrollbars (TOK-08).
-- [ ] Fonts: Inter / JetBrains Mono are **not bundled yet** (TOK-05, GAP-08), so text will differ on machines without them. Open question for you.
+- [ ] Fonts: Inter and JetBrains Mono are bundled (TOK-05); the Preferences font pickers list installed fonts and apply live.
 - [ ] Element specs EL-01…22 and transitions TR-01…14: compare hover, focus and pressed states side by side.
 
-## 9. What to send back
+## 9. Updates and installers (D-01…D-10)
+
+- [ ] Welcome footer: "Check for updates" spins, then says "Up to date", "Update available" or "Couldn’t check for updates" (expected until a full release has a `latest.json`).
+- [ ] Installed copies check once at launch (quietly; a skipped version stays quiet); `cargo run` builds do not.
+- [ ] End to end on Linux, see `RELEASING.md` "Trying an update locally": the update window shows the notes, Update downloads with progress, the AppImage is replaced and relaunches as the new version.
+- [ ] Installers from a `GPUI release` run (draft): AppImage, .deb and .rpm install and start; the Windows setup installs per user and the app starts; the macOS .dmg opens (unsigned: right-click, then Open).
+
+## 10. What to send back
 
 For each failed item: the ID (for example `DG-06`), what React does, what GPUI does, and a screenshot if you can. I will fix only what you report and keep everything else stable until you finish.

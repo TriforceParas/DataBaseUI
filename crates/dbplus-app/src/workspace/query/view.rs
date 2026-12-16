@@ -69,6 +69,7 @@ impl LineDecorationProvider for StatementBand {
     }
 }
 
+type Snippet = std::rc::Rc<std::cell::RefCell<Option<super::snippet::SnippetSession>>>;
 type Lenses = std::rc::Rc<std::cell::RefCell<Vec<model::RunLens>>>;
 type Brackets = std::rc::Rc<std::cell::RefCell<Vec<super::brackets::Bracket>>>;
 
@@ -342,6 +343,9 @@ pub struct QueryView {
     brackets: Brackets,
     bracket_colours: TextDecorationCollection,
     bracket_match: RangeDecorationCollection,
+    offered_snippets: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    snippet: Snippet,
+    snippet_marks: RangeDecorationCollection,
     _tab_accepts: Subscription,
 }
 
@@ -376,18 +380,39 @@ fn toolbar_button(t: &crate::theme::Tokens, id: &'static str) -> crate::ui::hove
 /// Monaco accepts the selected suggestion with Tab as well as Enter; the editor widget only
 /// knows Enter and would indent instead. While this editor has focus and its suggestion list is
 /// open, a plain Tab is turned into the list's Enter before the indent binding sees it.
-fn accept_completion_on_tab(editor: &Entity<EditorState>, cx: &mut App) -> Subscription {
+fn accept_completion_on_tab(
+    editor: &Entity<EditorState>,
+    view: WeakEntity<QueryView>,
+    snippet: Snippet,
+    cx: &mut App,
+) -> Subscription {
     let editor = editor.downgrade();
     cx.intercept_keystrokes(move |event, window, cx| {
         let key = &event.keystroke;
-        if key.key != "tab" || key.modifiers.modified() {
-            return;
-        }
         let Some(editor) = editor.upgrade() else {
             return;
         };
-        let state = editor.read(cx);
-        if !state.focus_handle(cx).is_focused(window) || !state.completion_menu_state().open {
+        if !editor.read(cx).focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let menu_open = editor.read(cx).completion_menu_state().open;
+        // ED-08: Escape leaves the snippet; Tab / Shift+Tab move between its stops.
+        if key.key == "escape" && !menu_open {
+            snippet.borrow_mut().take();
+            let _ = view.update(cx, |this, cx| this.mark_snippet(cx));
+            return;
+        }
+        if key.key != "tab" {
+            return;
+        }
+        let shift_only = key.modifiers.shift
+            && !(key.modifiers.control || key.modifiers.alt || key.modifiers.platform);
+        if !menu_open && snippet.borrow().is_some() && (shift_only || !key.modifiers.modified()) {
+            let _ = view.update(cx, |this, cx| this.step_snippet(!shift_only, cx));
+            cx.stop_propagation();
+            return;
+        }
+        if key.modifiers.modified() || !menu_open {
             return;
         }
         let accepted = editor.update(cx, |state, cx| {
@@ -445,6 +470,14 @@ impl QueryView {
             },
         )
         .detach();
+        cx.subscribe(
+            &editor,
+            |this, _, event: &gpui_kit::component::input::InputEditsEvent, cx| {
+                this.snippet_edits(event, cx)
+            },
+        )
+        .detach();
+        let offered_snippets: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
         let schema = super::completion::SharedSchema::default();
         let engine =
             dbplus_core::features::engines::Engine::from_id(&session.read(cx).connection().db_type)
@@ -455,6 +488,7 @@ impl QueryView {
                     engine,
                     session: session.clone(),
                     schema: schema.clone(),
+                    offered_snippets: offered_snippets.clone(),
                 }));
         });
         let band = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -466,12 +500,14 @@ impl QueryView {
             e.create_gutter_decorations_collection(Vec::new(), cx)
         });
         let lenses: Lenses = Default::default();
-        let (bracket_colours, bracket_match) = editor.update(cx, |e, cx| {
+        let (bracket_colours, bracket_match, snippet_marks) = editor.update(cx, |e, cx| {
             (
                 e.create_decorations_collection(Vec::new(), cx),
                 e.create_range_decorations_collection(Vec::new(), cx),
+                e.create_range_decorations_collection(Vec::new(), cx),
             )
         });
+        let snippet: Snippet = Default::default();
         editor.update(cx, |e, cx| {
             e.set_spacer_provider(
                 Some(std::rc::Rc::new(RunLensRows {
@@ -480,7 +516,7 @@ impl QueryView {
                 cx,
             )
         });
-        let tab_accepts = accept_completion_on_tab(&editor, cx);
+        let tab_accepts = accept_completion_on_tab(&editor, cx.weak_entity(), snippet.clone(), cx);
         let grid = cx.new(DataGrid::new);
         let copy_menu = cx.new(|cx| {
             MenuButton::new("results-copy", |_| div().into_any_element(), vec![], cx)
@@ -523,6 +559,9 @@ impl QueryView {
             brackets: Default::default(),
             bracket_colours,
             bracket_match,
+            offered_snippets,
+            snippet,
+            snippet_marks,
             _tab_accepts: tab_accepts,
         };
         view.text_changed(cx);
@@ -643,6 +682,101 @@ impl QueryView {
         cx.notify();
     }
 
+    /// ED-08: starts a snippet's tab stops when an offered snippet was just inserted, and keeps a
+    /// running one in step with the edits made in its placeholders.
+    fn snippet_edits(
+        &mut self,
+        event: &gpui_kit::component::input::InputEditsEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let edits = event.edits();
+        let running = self.snippet.borrow().is_some();
+        if running {
+            let mut session = self.snippet.borrow_mut();
+            let alive = edits.iter().all(|(e, _)| {
+                session
+                    .as_mut()
+                    .is_some_and(|s| s.edited(e.start_byte, e.old_end_byte, e.new_end_byte))
+            });
+            if !alive {
+                session.take();
+            }
+        } else if let [(edit, after)] = edits {
+            if edit.new_end_byte > after.len() || edit.start_byte > edit.new_end_byte {
+                return;
+            }
+            let inserted = after.slice(edit.start_byte..edit.new_end_byte).to_string();
+            let found = self.offered_snippets.borrow().iter().find_map(|raw| {
+                let parsed = dbplus_core::features::completion::parse_snippet(raw);
+                (!parsed.stops.is_empty() && parsed.text == inserted).then_some(parsed)
+            });
+            if let Some(parsed) = found {
+                self.offered_snippets.borrow_mut().clear();
+                match super::snippet::SnippetSession::start(&parsed, edit.start_byte) {
+                    Ok(session) => {
+                        *self.snippet.borrow_mut() = Some(session);
+                        self.select_snippet_stop(cx);
+                    }
+                    Err(caret) => self.editor.update(cx, |e, cx| {
+                        e.set_selected_range(caret..caret, cx);
+                    }),
+                }
+            }
+        }
+        self.mark_snippet(cx);
+    }
+
+    /// Moves to the next (or previous) tab stop; the final stop ends the snippet.
+    fn step_snippet(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(session) = self.snippet.borrow_mut().as_mut() {
+            if forward {
+                session.next();
+            } else {
+                session.prev();
+            }
+        }
+        self.select_snippet_stop(cx);
+        self.mark_snippet(cx);
+    }
+
+    fn select_snippet_stop(&mut self, cx: &mut Context<Self>) {
+        let Some((ranges, finished)) = self
+            .snippet
+            .borrow()
+            .as_ref()
+            .map(|s| (s.selections().to_vec(), s.finished()))
+        else {
+            return;
+        };
+        if finished {
+            self.snippet.borrow_mut().take();
+        }
+        self.editor.update(cx, |e, cx| {
+            e.set_selections(ranges.into_iter().map(|r| (r, false)).collect(), cx);
+        });
+    }
+
+    /// Placeholders still ahead get Monaco's `editor.snippetTabstopHighlightBackground` tint.
+    fn mark_snippet(&mut self, cx: &mut Context<Self>) {
+        let accent = cx.global::<AppTheme>().tokens().accent_primary;
+        let marks = self
+            .snippet
+            .borrow()
+            .as_ref()
+            .map(|s| {
+                s.pending()
+                    .filter(|r| !r.is_empty())
+                    .map(|r| {
+                        RangeDecoration::new(r.clone())
+                            .with_style(RangeDecorationStyle::Fill)
+                            .with_color(hsla(accent.with_alpha(0.2)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.snippet_marks.set(marks, cx);
+    }
+
     fn refresh_cursor(&mut self, cx: &mut Context<Self>) {
         let (text, caret, range) = {
             let state = self.editor.read(cx);
@@ -658,6 +792,16 @@ impl QueryView {
             range.start
         };
         self.cursor = model::cursor_info(&text, caret, anchor);
+        // Moving the caret out of a snippet ends it.
+        let left = self
+            .snippet
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| !s.contains(caret));
+        if left {
+            self.snippet.borrow_mut().take();
+            self.mark_snippet(cx);
+        }
         let engine = self.engine(cx);
         let current = model::current_statement(&text, caret, range.start != range.end, &engine);
         let accent = hsla(cx.global::<AppTheme>().tokens().accent_primary);

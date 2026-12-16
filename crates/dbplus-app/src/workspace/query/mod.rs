@@ -5,6 +5,7 @@ pub mod completion;
 pub mod model;
 pub mod relaxed_dialog;
 pub mod save_dialog;
+pub mod snippet;
 pub mod view;
 
 pub use view::{bind_keys, QueryView, QueryViewEvent};

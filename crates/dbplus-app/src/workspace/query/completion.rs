@@ -61,6 +61,9 @@ pub struct SqlProvider {
     pub engine: Engine,
     pub session: Entity<WorkspaceSession>,
     pub schema: SharedSchema,
+    /// The snippet inserts of the last list offered, so the view can recognise an accepted one
+    /// and start its tab stops (ED-08).
+    pub offered_snippets: Rc<RefCell<Vec<String>>>,
 }
 
 impl CompletionProvider for SqlProvider {
@@ -76,6 +79,7 @@ impl CompletionProvider for SqlProvider {
         let offset = clamp(&text, offset);
         let engine = self.engine;
         let schema = self.schema.clone();
+        let offered = self.offered_snippets.clone();
         let wanted = missing_columns(&text, offset, &schema.borrow());
         let session_id = self.session.read(cx).session_id().map(str::to_string);
         let backend = cx.global::<Services>().backend.clone();
@@ -108,7 +112,13 @@ impl CompletionProvider for SqlProvider {
             };
             let schema = schema.borrow();
             let columns = |table: &str| schema.columns.get(table).cloned().unwrap_or_default();
-            let items = suggest(&text, offset, engine, &schema.tables, &columns)
+            let suggestions = suggest(&text, offset, engine, &schema.tables, &columns);
+            *offered.borrow_mut() = suggestions
+                .iter()
+                .filter(|s| s.snippet)
+                .map(|s| s.insert.clone())
+                .collect();
+            let items = suggestions
                 .into_iter()
                 .map(|s| CompletionItem {
                     label: s.label.clone(),
@@ -124,7 +134,7 @@ impl CompletionProvider for SqlProvider {
                     insert_text_format: Some(InsertTextFormat::PLAIN_TEXT),
                     text_edit: Some(CompletionTextEdit::Edit(TextEdit {
                         range,
-                        // Snippet tab stops are expanded by ED-08; until then they insert as text.
+                        // The view selects the tab stops once the text is in (ED-08).
                         new_text: if s.snippet {
                             flatten_snippet(&s.insert)
                         } else {

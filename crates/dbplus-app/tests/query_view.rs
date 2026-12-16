@@ -294,6 +294,7 @@ async fn completion_offers_the_columns_of_the_referenced_table(cx: &mut TestAppC
     let provider = SqlProvider {
         engine: dbplus_core::features::engines::Engine::Sqlite,
         session,
+        offered_snippets: Default::default(),
         schema: Rc::new(RefCell::new(Schema {
             tables: vec!["users".into()],
             ..Schema::default()
@@ -479,5 +480,92 @@ async fn brackets_are_matched_and_guided_without_disturbing_the_text(cx: &mut Te
         cx.run_until_parked();
     }
     view.read_with(cx, |v, cx| assert_eq!(v.text(cx), text));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+async fn a_snippet_completion_walks_its_tab_stops(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "snippet");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let (view, cx) =
+        cx.add_window_view(|window, cx| QueryView::new(session, String::new(), None, window, cx));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+    let selections = |view: &Entity<QueryView>, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let state = v.editor().read(cx);
+            let text = state.value().to_string();
+            let mut all: Vec<String> = state
+                .selections()
+                .into_iter()
+                .map(|(r, _)| text[r].to_string())
+                .collect();
+            all.sort();
+            all
+        })
+    };
+
+    cx.simulate_input("join");
+    for _ in 0..300 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        if view.read_with(cx, |v, cx| v.completion_open(cx)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // An exact label match ranks the `join` snippet above the JOIN keyword.
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.text(cx), "JOIN table t ON t.id = other.id")
+    });
+    assert_eq!(selections(&view, cx), ["table"]);
+
+    cx.simulate_input("users");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(selections(&view, cx), ["t", "t"], "both aliases");
+    cx.simulate_input("u");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.text(cx), "JOIN users u ON u.id = other.id")
+    });
+    // Typing opened suggestions, where Tab would accept one (as in Monaco); close them.
+    for _ in 0..50 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+    }
+    if view.read_with(cx, |v, cx| v.completion_open(cx)) {
+        cx.simulate_keystrokes("escape");
+    }
+    assert_eq!(
+        selections(&view, cx),
+        ["", ""],
+        "two carets after the typed alias"
+    );
+    cx.simulate_keystrokes("tab");
+    assert_eq!(selections(&view, cx), ["id"]);
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(selections(&view, cx), ["u", "u"], "back one stop");
+    cx.simulate_keystrokes("tab tab tab tab");
+    cx.run_until_parked();
+    view.read_with(cx, |v, cx| {
+        let end = v.text(cx).len();
+        assert_eq!(
+            v.editor().read(cx).selections(),
+            [(end..end, false)],
+            "at the end"
+        );
+    });
+    // Past the final stop Tab indents again.
+    cx.simulate_keystrokes("tab");
+    view.read_with(cx, |v, cx| assert!(v.text(cx).ends_with("other.id    ")));
     let _ = std::fs::remove_dir_all(dir);
 }

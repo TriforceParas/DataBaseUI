@@ -319,6 +319,38 @@ pub fn flatten_snippet(snippet: &str) -> String {
     re.replace_all(snippet, "$1").into_owned()
 }
 
+/// A snippet with its tab stops resolved: the text to insert and, for each `$n` / `${n:text}`,
+/// its number and byte range inside that text, in order of appearance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedSnippet {
+    pub text: String,
+    pub stops: Vec<(u32, std::ops::Range<usize>)>,
+}
+
+/// Parses LSP snippet syntax (the subset our snippets use: `$n` and `${n:placeholder}`).
+pub fn parse_snippet(snippet: &str) -> ParsedSnippet {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"\$\{(\d+):([^}]*)\}|\$(\d+)").expect("valid regex"));
+    let mut text = String::with_capacity(snippet.len());
+    let mut stops = Vec::new();
+    let mut last = 0;
+    for m in re.captures_iter(snippet) {
+        let whole = m.get(0).expect("match");
+        text.push_str(&snippet[last..whole.start()]);
+        let (n, placeholder) = match (m.get(1), m.get(2), m.get(3)) {
+            (Some(n), Some(p), _) => (n.as_str(), p.as_str()),
+            (_, _, Some(n)) => (n.as_str(), ""),
+            _ => unreachable!("one alternative matched"),
+        };
+        let start = text.len();
+        text.push_str(placeholder);
+        stops.push((n.parse().unwrap_or(0), start..text.len()));
+        last = whole.end();
+    }
+    text.push_str(&snippet[last..]);
+    ParsedSnippet { text, stops }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -384,6 +416,20 @@ mod tests {
         assert_eq!(word_start("SELECT na", 9), 7);
         assert_eq!(word_start("SELECT ", 7), 7);
         assert_eq!(word_start("a.b_c$", 6), 2);
+    }
+
+    #[test]
+    fn snippets_parse_into_text_and_tab_stops() {
+        let p = super::parse_snippet("JOIN ${1:table} ${2:t} ON ${2:t}.id = $0");
+        assert_eq!(p.text, "JOIN table t ON t.id = ");
+        assert_eq!(
+            p.stops,
+            vec![(1, 5..10), (2, 11..12), (2, 16..17), (0, 23..23)]
+        );
+        assert_eq!(
+            p.text,
+            flatten_snippet("JOIN ${1:table} ${2:t} ON ${2:t}.id = $0")
+        );
     }
 
     #[test]

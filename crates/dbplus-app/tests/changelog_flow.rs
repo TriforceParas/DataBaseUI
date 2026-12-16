@@ -7,7 +7,6 @@ use dbplus_app::workspace::{TableViewEvent, WorkspaceSession, WorkspaceWindow};
 use gpui::{AppContext as _, Entity, TestAppContext};
 
 fn setup(cx: &mut TestAppContext, tag: &str) -> (Entity<WorkspaceSession>, std::path::PathBuf) {
-    sqlx::any::install_default_drivers();
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!("dbplus-flow-test-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

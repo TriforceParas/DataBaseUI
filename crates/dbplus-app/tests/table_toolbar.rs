@@ -14,7 +14,6 @@ fn setup(
     row_limit: i32,
     rows: usize,
 ) -> (Entity<WorkspaceSession>, std::path::PathBuf) {
-    sqlx::any::install_default_drivers();
     cx.executor().allow_parking();
     let dir =
         std::env::temp_dir().join(format!("dbplus-toolbar-test-{}-{tag}", std::process::id()));

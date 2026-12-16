@@ -35,7 +35,6 @@ struct Fixture<'a> {
 }
 
 fn open(cx: &mut TestAppContext) -> Fixture<'_> {
-    sqlx::any::install_default_drivers();
     // Never touch the real OS keyring from a test.
     keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
     cx.executor().allow_parking();

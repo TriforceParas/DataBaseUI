@@ -280,7 +280,6 @@ pub fn setup(
     tag: &str,
     o: Options,
 ) -> (Entity<WorkspaceSession>, Scratch) {
-    sqlx::any::install_default_drivers();
     cx.executor().allow_parking();
     let dir = std::env::temp_dir().join(format!(
         "dbplus-live-{}-{}-{tag}",

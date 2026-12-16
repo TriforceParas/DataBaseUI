@@ -48,7 +48,6 @@ fn open_seeded(cx: &mut TestAppContext) -> Fixture<'_> {
 }
 
 fn open_with(cx: &mut TestAppContext, edit: Option<i64>, seed: bool) -> Fixture<'_> {
-    sqlx::any::install_default_drivers();
     cx.executor().allow_parking();
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(

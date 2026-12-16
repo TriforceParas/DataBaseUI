@@ -7,6 +7,5 @@ fn main() {
         let _ = dbplus_core::ops::ssh::run_askpass_helper(&key_id);
         return;
     }
-    sqlx::any::install_default_drivers();
     dbplus_app::app::run();
 }

@@ -1,7 +1,8 @@
 //! The app's own SQLite store (`app_data.db`): creation, permissions, and inline migrations.
 
 use crate::{CoreError, CoreResult};
-use sqlx::{migrate::MigrateDatabase, sqlite::SqlitePoolOptions, Pool, Sqlite};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::{Pool, Sqlite};
 use std::fs;
 
 pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>> {
@@ -17,11 +18,19 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>>
     }
 
     let db_path = app_data_dir.join("app_data.db");
-    let db_url = format!("sqlite://{}", db_path.to_string_lossy());
 
-    if !Sqlite::database_exists(&db_url).await.unwrap_or(false) {
-        Sqlite::create_database(&db_url)
-            .await
+    // An empty file is a valid empty database; creating it here (owner-only on Unix) means it is
+    // never readable by others, not even before the first connection.
+    if !db_path.exists() {
+        let mut create = fs::OpenOptions::new();
+        create.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            create.mode(0o600);
+        }
+        create
+            .open(&db_path)
             .map_err(|e| CoreError::from(e).context("Failed to create database"))?;
     }
     #[cfg(unix)]
@@ -44,7 +53,7 @@ pub async fn init_db(app_data_dir: &std::path::Path) -> CoreResult<Pool<Sqlite>>
                 Ok(())
             })
         })
-        .connect(&db_url)
+        .connect_with(SqliteConnectOptions::new().filename(&db_path))
         .await
         .map_err(|e| CoreError::from(e).context("Failed to connect to database"))?;
 

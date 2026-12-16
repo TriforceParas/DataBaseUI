@@ -17,7 +17,6 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pr
 gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
-sqlx = { workspace = true, features = ["any", "sqlite"] }
 serde.workspace = true
 serde_json.workspace = true
 anyhow = "1"
@@ -43,6 +42,8 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"] }
 
 [dev-dependencies]
+# Test fixtures seed SQLite files directly.
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
 keyring.workspace = true
 # Headless GPUI windows with simulated keystrokes (`#[gpui::test]`).
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

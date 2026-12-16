@@ -6,7 +6,7 @@ use std::time::Instant;
 use dbplus_core::models::{Connection, QueryResult};
 use gpui_kit::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, InputEvent, LineDecoration,
-    LineDecorationProvider,
+    LineDecorationProvider, Spacer, SpacerProvider,
 };
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -68,6 +68,177 @@ impl LineDecorationProvider for StatementBand {
     }
 }
 
+type Lenses = std::rc::Rc<std::cell::RefCell<Vec<model::RunLens>>>;
+
+/// ED-06: one blank row above each statement's first line, where its "▶ Run" lens is painted.
+struct RunLensRows {
+    lenses: Lenses,
+}
+
+impl SpacerProvider for RunLensRows {
+    fn spacers(&self, lines: std::ops::Range<usize>, _: &App) -> Vec<Spacer> {
+        let mut rows: Vec<usize> = self
+            .lenses
+            .borrow()
+            .iter()
+            .map(|lens| lens.line)
+            .filter(|line| lines.contains(line))
+            .collect();
+        rows.dedup();
+        rows.into_iter()
+            .map(|line| Spacer::above(line, 1))
+            .collect()
+    }
+}
+
+/// Monaco's code lens: 90% of the 13.5 px editor font, sans 600, accent; underlined on hover.
+const LENS_FONT_PX: f32 = 13.5 * 0.9;
+const LENS_LABEL: &str = "▶ Run";
+const LENS_SEPARATOR: &str = " | ";
+
+/// Paints the lenses into their spacer rows. It is drawn after the editor, so it reads the
+/// layout of the same frame and follows scrolling without lag; clicking a lens runs its
+/// statement.
+fn run_lens_layer(
+    editor: Entity<EditorState>,
+    lenses: Lenses,
+    view: WeakEntity<QueryView>,
+    accent: Hsla,
+    family: SharedString,
+) -> impl IntoElement {
+    let paint_family = family.clone();
+    canvas(
+        move |_, window, cx| {
+            let state = editor.read(cx);
+            let Some(line_height) = state.line_height() else {
+                return Vec::new();
+            };
+            let font_size = window.rem_size() * (LENS_FONT_PX / 16.0);
+            let mut placed: Vec<(Bounds<Pixels>, Hitbox, String)> = Vec::new();
+            let mut line_end: Option<(usize, Pixels)> = None;
+            for lens in lenses.borrow().iter() {
+                let Some(row) = state.row_bounds(lens.line) else {
+                    continue;
+                };
+                let x = match line_end {
+                    // A second statement on the same line goes after ` | `.
+                    Some((line, end)) if line == lens.line => end,
+                    _ => match state.range_to_bounds(&(lens.offset..lens.offset)) {
+                        Some(at) => at.origin.x,
+                        None => continue,
+                    },
+                };
+                let width = window
+                    .text_system()
+                    .shape_line(
+                        LENS_LABEL.into(),
+                        font_size,
+                        &[lens_run(&family, accent, LENS_LABEL.len(), false)],
+                        None,
+                    )
+                    .width;
+                let bounds = Bounds::new(
+                    point(x, row.origin.y - line_height),
+                    size(width, line_height),
+                );
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                let separator = window
+                    .text_system()
+                    .shape_line(
+                        LENS_SEPARATOR.into(),
+                        font_size,
+                        &[lens_run(&family, accent, LENS_SEPARATOR.len(), false)],
+                        None,
+                    )
+                    .width;
+                line_end = Some((lens.line, x + width + separator));
+                placed.push((bounds, hitbox, lens.statement.clone()));
+            }
+            placed
+        },
+        move |_, placed, window, cx| {
+            let family = paint_family;
+            let font_size = window.rem_size() * (LENS_FONT_PX / 16.0);
+            let mut previous: Option<Bounds<Pixels>> = None;
+            for (bounds, hitbox, statement) in placed {
+                let hovered = hitbox.is_hovered(window);
+                if hovered {
+                    window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+                }
+                // ` | ` between two lenses on one line.
+                if let Some(before) = previous.filter(|b| b.origin.y == bounds.origin.y) {
+                    let separator = window.text_system().shape_line(
+                        LENS_SEPARATOR.into(),
+                        font_size,
+                        &[lens_run(&family, accent, LENS_SEPARATOR.len(), false)],
+                        None,
+                    );
+                    let _ = separator.paint(
+                        point(before.right(), bounds.origin.y),
+                        bounds.size.height,
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
+                }
+                previous = Some(bounds);
+                let label = window.text_system().shape_line(
+                    LENS_LABEL.into(),
+                    font_size,
+                    &[lens_run(&family, accent, LENS_LABEL.len(), hovered)],
+                    None,
+                );
+                let _ = label.paint(
+                    bounds.origin,
+                    bounds.size.height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                let view = view.clone();
+                let click = hitbox.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.button == MouseButton::Left
+                        && click.is_hovered(window)
+                    {
+                        cx.stop_propagation();
+                        let statement = statement.clone();
+                        let _ = view.update(cx, |this, cx| this.run(statement, None, window, cx));
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+                    if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) != hovered {
+                        window.refresh();
+                    }
+                });
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
+fn lens_run(family: &SharedString, color: Hsla, len: usize, underline: bool) -> TextRun {
+    TextRun {
+        len,
+        font: Font {
+            weight: FontWeight::SEMIBOLD,
+            ..font(family.clone())
+        },
+        color,
+        background_color: None,
+        underline: underline.then(|| UnderlineStyle {
+            thickness: px(1.0),
+            color: Some(color),
+            wavy: false,
+        }),
+        strikethrough: None,
+    }
+}
+
 pub enum QueryViewEvent {
     /// Save as a new saved query (or update when `saved_query_id` is set); owner shows the modal.
     Save {
@@ -108,6 +279,7 @@ pub struct QueryView {
     schema: super::completion::SharedSchema,
     band: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
     gutter: GutterDecorationCollection,
+    lenses: Lenses,
     _tab_accepts: Subscription,
 }
 
@@ -231,6 +403,15 @@ impl QueryView {
             );
             e.create_gutter_decorations_collection(Vec::new(), cx)
         });
+        let lenses: Lenses = Default::default();
+        editor.update(cx, |e, cx| {
+            e.set_spacer_provider(
+                Some(std::rc::Rc::new(RunLensRows {
+                    lenses: lenses.clone(),
+                })),
+                cx,
+            )
+        });
         let tab_accepts = accept_completion_on_tab(&editor, cx);
         let grid = cx.new(DataGrid::new);
         let copy_menu = cx.new(|cx| {
@@ -270,6 +451,7 @@ impl QueryView {
             schema,
             band,
             gutter,
+            lenses,
             _tab_accepts: tab_accepts,
         };
         view.text_changed(cx);
@@ -280,6 +462,10 @@ impl QueryView {
     fn request_save(&mut self, cx: &mut Context<Self>) {
         let text = self.text(cx);
         cx.emit(QueryViewEvent::Save { text });
+    }
+
+    pub fn editor(&self) -> &Entity<EditorState> {
+        &self.editor
     }
 
     /// Whether the editor's suggestion list is showing.
@@ -356,6 +542,11 @@ impl QueryView {
         let engine = self.engine(cx);
         let text = self.text(cx);
         self.statements = model::statement_count(&text, &engine);
+        let lenses = model::run_lenses(&text, &engine);
+        if *self.lenses.borrow() != lenses {
+            *self.lenses.borrow_mut() = lenses;
+            self.editor.update(cx, |e, cx| e.refresh_spacers(cx));
+        }
         self.refresh_cursor(cx);
         cx.notify();
     }
@@ -920,12 +1111,26 @@ impl Render for QueryView {
             )
             .child(toolbar)
             .child(
-                div().flex_1().min_h_0().overflow_hidden().child(
-                    Editor::new(&self.editor)
-                        .appearance(false)
-                        .bordered(false)
-                        .h(relative(1.0)),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&self.editor)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(relative(1.0)),
+                    )
+                    .child(run_lens_layer(
+                        self.editor.clone(),
+                        self.lenses.clone(),
+                        cx.entity().downgrade(),
+                        hsla(t.accent_primary),
+                        cx.global::<gpui_kit::component::Theme>()
+                            .font_family
+                            .clone(),
+                    )),
             )
             .child(status)
             .child(panel)

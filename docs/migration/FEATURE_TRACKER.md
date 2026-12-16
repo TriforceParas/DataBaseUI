@@ -274,7 +274,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-03 | Font 13.5 px / line height 21 / ligatures / tab 4 / padding 12 / line-number width                         | In progress |
 | ED-04 | Whole-line current-line highlight                                                                          | In progress |
 | ED-05 | Current-statement tint + 3 px accent gutter bar                                                            | In progress |
-| ED-06 | Code lens "▶ Run" above each statement                                                                     | Not started |
+| ED-06 | Code lens "▶ Run" above each statement                                                                     | In progress |
 | ED-07 | Completion: columns, qualified columns, tables, keywords, functions, snippets, ordering, preview           | In progress |
 | ED-08 | Snippet tab-stop navigation                                                                                | Not started |
 | ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | Not started |

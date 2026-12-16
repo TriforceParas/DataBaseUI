@@ -408,3 +408,54 @@ async fn the_results_pane_eases_open_and_closed(cx: &mut TestAppContext) {
     view.read_with(cx, |v, _| assert_eq!(v.drawn_results_height(), 300.0));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn clicking_a_run_lens_runs_its_statement(cx: &mut TestAppContext) {
+    use gpui::{px, Modifiers};
+    let (session, dir) = setup(cx, "lens");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let text = "select 1 as first;\nselect 2 as second";
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        QueryView::new(session.clone(), text.into(), None, window, cx)
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    let (lens, gap, line_height) = view.read_with(cx, |v, cx| {
+        let e = v.editor().read(cx);
+        let line_height = e.line_height().expect("laid out");
+        let (first, second) = (e.row_bounds(0).unwrap(), e.row_bounds(1).unwrap());
+        let start = e.range_to_bounds(&(19..19)).unwrap();
+        (
+            gpui::point(
+                start.origin.x + px(4.0),
+                second.origin.y - line_height / 2.0,
+            ),
+            second.origin.y - first.bottom(),
+            line_height,
+        )
+    });
+    // One blank row above each statement holds its lens.
+    assert_eq!(gap, line_height, "a spacer row above the second statement");
+    cx.simulate_click(lens, Modifiers::none());
+    let v = view.clone();
+    for _ in 0..200 {
+        cx.run_until_parked();
+        if v.read_with(cx, |v, _| {
+            !v.output().loading && !v.output().sets.is_empty()
+        }) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    view.read_with(cx, |v, _| {
+        let out = v.output();
+        assert_eq!(out.sets.len(), 1, "{:?}", out.error);
+        assert_eq!(out.sets[0].columns, ["second"]);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

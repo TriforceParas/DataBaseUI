@@ -226,6 +226,27 @@ pub fn current_statement(
     Some((statement.start..statement.end, first..last + 1))
 }
 
+/// One "▶ Run" code lens per statement (`registerCodeLensProvider` in `sqlLanguage.ts`): the
+/// zero-based line of the statement's first character, its byte offset and its text.
+pub fn run_lenses(text: &str, engine: &str) -> Vec<RunLens> {
+    use dbplus_core::services::sql_split::{split_statements, SplitOptions};
+    split_statements(text, SplitOptions::for_engine(engine))
+        .into_iter()
+        .map(|s| RunLens {
+            line: text[..s.start].matches('\n').count(),
+            offset: s.start,
+            statement: s.text,
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunLens {
+    pub line: usize,
+    pub offset: usize,
+    pub statement: String,
+}
+
 /// Number of statements, for the status bar ("2 statements").
 pub fn statement_count(text: &str, engine: &str) -> usize {
     use dbplus_core::services::sql_split::{split_statements, SplitOptions};
@@ -368,5 +389,25 @@ mod tests {
         assert_eq!(rows, 1..3);
         assert_eq!(current_statement("select 1", 2, false, "sqlite"), None);
         assert_eq!(current_statement(text, 14, true, "sqlite"), None);
+    }
+
+    #[test]
+    fn a_run_lens_sits_on_the_first_line_of_each_statement() {
+        let text = "SELECT 1;\n\n  -- totals\n  SELECT count(*)\n  FROM t; SELECT 2";
+        let lenses = super::run_lenses(text, "postgres");
+        let at: Vec<(usize, &str)> = lenses
+            .iter()
+            .map(|l| (l.line, l.statement.as_str()))
+            .collect();
+        assert_eq!(
+            at,
+            vec![
+                (0, "SELECT 1"),
+                (2, "-- totals\n  SELECT count(*)\n  FROM t"),
+                (4, "SELECT 2"),
+            ]
+        );
+        assert_eq!(&text[lenses[2].offset..lenses[2].offset + 8], "SELECT 2");
+        assert!(super::run_lenses("  \n ", "mysql").is_empty());
     }
 }

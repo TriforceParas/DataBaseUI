@@ -315,7 +315,15 @@ impl Render for MenuButton {
             .when(self.disabled, |el| el.opacity(0.5).cursor_not_allowed())
             .when(!self.disabled, |el| {
                 el.cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press()))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.press();
+                            // The press is the menu's: a title bar behind it must not take it
+                            // as a drag or a double-click to maximise.
+                            cx.stop_propagation();
+                        }),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| {
                         // Menus inside clickable cards must not trigger the card.
                         cx.stop_propagation();

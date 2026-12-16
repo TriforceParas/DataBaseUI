@@ -123,3 +123,54 @@ async fn a_context_menu_runs_the_chosen_action_then_closes(cx: &mut TestAppConte
     );
     assert!(!host.read_with(cx, |h, _| h.is_open()));
 }
+
+/// The title bar's connection switcher: a press on the trigger opens the menu and does not reach
+/// the title bar behind it (which would start a window drag or maximise on a double-click).
+#[gpui::test]
+async fn a_click_on_the_trigger_opens_the_menu_and_stays_out_of_the_title_bar(
+    cx: &mut TestAppContext,
+) {
+    struct TitleBar {
+        button: Entity<MenuButton>,
+        presses: Rc<RefCell<usize>>,
+    }
+    impl Render for TitleBar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            use gpui::InteractiveElement as _;
+            let presses = self.presses.clone();
+            div()
+                .size_full()
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                    *presses.borrow_mut() += 1
+                })
+                .child(self.button.clone())
+        }
+    }
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
+        gpui_theme::apply(resolve("midnight-blue"), cx);
+    });
+    let presses: Rc<RefCell<usize>> = Default::default();
+    let log: Log = Default::default();
+    let (root, cx) = cx.add_window_view({
+        let presses = presses.clone();
+        move |_, cx| TitleBar {
+            button: cx.new(|cx| {
+                MenuButton::new(
+                    "switcher",
+                    |_| div().w(px(60.0)).h(px(30.0)).into_any_element(),
+                    entries(&log),
+                    cx,
+                )
+            }),
+            presses,
+        }
+    });
+    let button = root.read_with(cx, |r, _| r.button.clone());
+    cx.run_until_parked();
+    cx.simulate_click(point(px(10.0), px(10.0)), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(button.read_with(cx, |b, _| b.is_open()), "the menu opens");
+    assert_eq!(*presses.borrow(), 0, "the title bar never saw the press");
+}

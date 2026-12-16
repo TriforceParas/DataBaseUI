@@ -239,7 +239,6 @@ fn db_plus_logo(t: crate::theme::Tokens) -> impl IntoElement {
 fn switcher_trigger(engine: Option<Engine>, t: &crate::theme::Tokens) -> impl IntoElement {
     h_flex()
         .id("switcher")
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .w(r(58.0))
         .h(r(32.0))
         .items_center()

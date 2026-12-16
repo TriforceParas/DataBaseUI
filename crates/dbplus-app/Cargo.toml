@@ -27,6 +27,17 @@ rust-embed = "8"
 lsp-types = "=0.97.0"
 dirs = "6"
 resvg = { version = "0.45", default-features = false, features = ["text"] }
+futures = "0.3"
+
+# Reading the system "reduce motion" preference (ui/motion.rs).
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"] }
 
 [dev-dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

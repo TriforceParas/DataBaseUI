@@ -20,6 +20,7 @@ pub fn run() {
         .run(move |cx| {
             gpui_kit::init(cx);
             crate::ui::fonts::register_bundled(cx);
+            crate::ui::motion::follow_system(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

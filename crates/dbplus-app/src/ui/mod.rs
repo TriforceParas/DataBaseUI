@@ -10,6 +10,7 @@ pub mod keys;
 #[rustfmt::skip]
 pub mod icon_names;
 pub mod loader;
+pub mod motion;
 pub mod per_window;
 pub mod refresh_spin;
 pub mod spinner;

@@ -1532,6 +1532,7 @@ dependencies = [
  "dbplus-core",
  "dirs 6.0.0",
  "futures",
+ "gpui-base",
  "gpui-kit",
  "gpui-pre",
  "keyring",

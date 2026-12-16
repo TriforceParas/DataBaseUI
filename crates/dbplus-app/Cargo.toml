@@ -13,6 +13,8 @@ publish = false
 [dependencies]
 dbplus-core = { path = "../dbplus-core" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages", "x11"] }
+# The editor engine under gpui-kit (already in the lock): its caret style type (ED-17).
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 sqlx = { version = "0.8.6", features = ["any", "sqlite"] }
 serde = { version = "1.0", features = ["derive"] }

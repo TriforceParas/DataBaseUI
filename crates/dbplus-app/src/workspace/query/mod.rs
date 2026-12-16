@@ -1,6 +1,7 @@
 //! The query tab: editor, run workflow and results pane.
 
 pub mod brackets;
+pub mod caret;
 pub mod completion;
 pub mod editing;
 pub mod model;

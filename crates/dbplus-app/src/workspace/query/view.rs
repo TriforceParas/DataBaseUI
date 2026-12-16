@@ -166,6 +166,8 @@ fn bracket_guide_layer(editor: Entity<EditorState>, brackets: Brackets) -> impl 
         },
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 
@@ -317,6 +319,8 @@ fn run_lens_layer(
         },
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 
@@ -387,6 +391,7 @@ pub struct QueryView {
     occurrences: (Vec<std::ops::Range<usize>>, bool),
     snippet: Snippet,
     palette: Option<(Entity<super::palette::CommandPalette>, Subscription)>,
+    caret: super::caret::SharedCaret,
     snippet_marks: RangeDecorationCollection,
     _tab_accepts: Subscription,
 }
@@ -605,6 +610,7 @@ impl QueryView {
             occurrences: (Vec::new(), false),
             snippet,
             palette: None,
+            caret: Default::default(),
             snippet_marks,
             _tab_accepts: tab_accepts,
         };
@@ -794,6 +800,11 @@ impl QueryView {
         );
         self.palette = Some((palette, subscription));
         cx.notify();
+    }
+
+    /// The caret layer's state (ED-17).
+    pub fn caret(&self) -> std::cell::Ref<'_, super::caret::CaretState> {
+        self.caret.borrow()
     }
 
     /// The open command palette, if any.
@@ -1607,6 +1618,12 @@ impl Render for QueryView {
                     .child(bracket_guide_layer(
                         self.editor.clone(),
                         self.brackets.clone(),
+                    ))
+                    // `editorCursor.foreground` is the accent.
+                    .child(super::caret::caret_layer(
+                        self.editor.clone(),
+                        self.caret.clone(),
+                        hsla(t.accent_primary),
                     ))
                     .child(run_lens_layer(
                         self.editor.clone(),

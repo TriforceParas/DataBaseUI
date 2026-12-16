@@ -285,7 +285,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-14 | Command palette (F1)                                                                                       | In progress |
 | ED-15 | Editor context menu with Run / Run All                                                                     | In progress |
 | ED-16 | Multi-cursor, column selection, undo/redo, standard keybindings                                            | In progress |
-| ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | Not started |
+| ED-17 | Smooth caret, smooth blink, smooth scrolling                                                               | In progress |
 | ED-18 | Themed 10 px scrollbars                                                                                    | In progress |
 | ED-19 | Format document via sqlformat (Shift+Alt+F)                                                                | In progress |
 | ED-20 | Keybindings Ctrl/Cmd+Enter, +Shift+Enter, +S                                                               | In progress |

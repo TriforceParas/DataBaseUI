@@ -680,3 +680,71 @@ async fn f1_opens_a_command_palette_that_runs_editor_commands(cx: &mut TestAppCo
     view.read_with(cx, |v, cx| assert!(v.text(cx).contains('x')));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn carets_glide_and_a_wheel_step_scrolls_smoothly(cx: &mut TestAppContext) {
+    use gpui::{point, Modifiers, ScrollDelta, ScrollEvent, TouchPhase};
+    let (session, dir) = setup(cx, "smooth");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let text: String = (0..200).map(|i| format!("select {i};\n")).collect();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| QueryView::new(session, text.clone(), None, window, cx));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+    cx.run_until_parked();
+    // Carets show only in the active window, as the editor's own.
+    view.read_with(cx, |v, _| {
+        assert_eq!(v.caret().drawn().0, 0, "inactive window")
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert_eq!(v.caret().drawn().0, 1, "one caret"));
+
+    // Moving the caret starts a glide.
+    view.update(cx, |v, cx| v.set_selection(30..30, cx));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(v.caret().drawn().1, "gliding"));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    view.read_with(cx, |v, _| assert!(!v.caret().drawn().1, "settled"));
+
+    // A wheel step eases rather than jumping.
+    let (centre, before) = view.read_with(cx, |v, cx| {
+        let e = v.editor().read(cx);
+        (e.input_bounds().center(), e.scroll_y_f64())
+    });
+    cx.simulate_mouse_move(centre, None, Modifiers::none());
+    cx.simulate_event(ScrollEvent {
+        position: centre,
+        delta: ScrollDelta::Lines(point(0.0, -3.0)),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+        source: Default::default(),
+    });
+    for _ in 0..100 {
+        cx.run_until_parked();
+        if !view.read_with(cx, |v, _| v.caret().scrolling().0) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (easing, steps) = view.read_with(cx, |v, _| v.caret().scrolling());
+    assert!(!easing, "finished");
+    assert!(
+        steps > 3,
+        "eased over several frames, not one jump: {steps}"
+    );
+    let after = view.read_with(cx, |v, cx| v.editor().read(cx).scroll_y_f64());
+    assert!(
+        (after - (before - 60.0)).abs() < 0.5,
+        "three lines down: {before} -> {after}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

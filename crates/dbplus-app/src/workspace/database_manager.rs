@@ -811,6 +811,9 @@ impl DatabaseManager {
             .border_b_1()
             .border_color(hsla(t.border_color))
             .bg(hsla(t.bg_secondary))
+            // The panel clips square, so the header rounds its own top corners (inside the 1 px
+            // border of the 12 px panel).
+            .rounded_t(r(11.0))
             .child(
                 h_flex()
                     .gap(r(12.0))

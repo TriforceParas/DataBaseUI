@@ -112,6 +112,27 @@ type Snippet = std::rc::Rc<std::cell::RefCell<Option<super::snippet::SnippetSess
 type Lenses = std::rc::Rc<std::cell::RefCell<Vec<model::RunLens>>>;
 type Brackets = std::rc::Rc<std::cell::RefCell<Vec<super::brackets::Bracket>>>;
 
+/// The minimap's colours: `defineAppThemes` token colours, softened as Monaco's blocks are, and
+/// `minimapSlider.background` (the scrollbar slider at half its alpha).
+fn minimap_colors(t: &crate::theme::Tokens, cx: &App) -> super::minimap::Colors {
+    let light = cx.global::<AppTheme>().0.mode == crate::theme::Mode::Light;
+    let block = |c: Hsla| c.opacity(0.6);
+    let fixed = |dark: u32, light_rgb: u32| -> Hsla {
+        gpui_kit::rgb(if light { light_rgb } else { dark }).into()
+    };
+    super::minimap::Colors {
+        background: hsla(t.bg_primary),
+        keyword: block(hsla(t.accent_primary)),
+        string: block(fixed(0x7fd18b, 0x16794a)),
+        number: block(fixed(0xf0b86e, 0xb45309)),
+        comment: block(hsla(t.text_muted)),
+        punctuation: block(hsla(t.text_secondary)),
+        identifier: block(hsla(t.text_primary)),
+        slider: hsla(t.text_muted.with_alpha(0x30 as f32 / 255.0 * 0.5)),
+        slider_hover: hsla(t.text_muted.with_alpha(0x50 as f32 / 255.0 * 0.5)),
+    }
+}
+
 fn bracket_colour(depth: Option<usize>, cx: &App) -> Hsla {
     let light = cx.global::<AppTheme>().0.mode == crate::theme::Mode::Light;
     let rgb = super::brackets::colour(depth, light);
@@ -392,6 +413,7 @@ pub struct QueryView {
     snippet: Snippet,
     palette: Option<(Entity<super::palette::CommandPalette>, Subscription)>,
     caret: super::caret::SharedCaret,
+    minimap_blocks: super::minimap::SharedBlocks,
     snippet_marks: RangeDecorationCollection,
     _tab_accepts: Subscription,
 }
@@ -611,6 +633,7 @@ impl QueryView {
             snippet,
             palette: None,
             caret: Default::default(),
+            minimap_blocks: Default::default(),
             snippet_marks,
             _tab_accepts: tab_accepts,
         };
@@ -705,6 +728,7 @@ impl QueryView {
         let engine = self.engine(cx);
         let text = self.text(cx);
         self.statements = model::statement_count(&text, &engine);
+        *self.minimap_blocks.borrow_mut() = super::minimap::blocks(&text);
         // ED-11: parentheses coloured by depth (`bracketPairColorization`).
         let brackets = super::brackets::scan(&text, &engine);
         self.bracket_colours.set(
@@ -1605,47 +1629,62 @@ impl Render for QueryView {
             .child(toolbar)
             .child(
                 div()
-                    .relative()
+                    .flex()
+                    .flex_row()
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
                     .child(
-                        Editor::new(&self.editor)
-                            .appearance(false)
-                            .bordered(false)
-                            .h(relative(1.0)),
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(
+                                Editor::new(&self.editor)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h(relative(1.0)),
+                            )
+                            .child(bracket_guide_layer(
+                                self.editor.clone(),
+                                self.brackets.clone(),
+                            ))
+                            // `editorCursor.foreground` is the accent.
+                            .child(super::caret::caret_layer(
+                                self.editor.clone(),
+                                self.caret.clone(),
+                                hsla(t.accent_primary),
+                            ))
+                            .child(run_lens_layer(
+                                self.editor.clone(),
+                                self.lenses.clone(),
+                                cx.entity().downgrade(),
+                                hsla(t.accent_primary),
+                                cx.global::<gpui_kit::component::Theme>()
+                                    .font_family
+                                    .clone(),
+                            ))
+                            .when_some(self.command_palette().cloned(), |el, palette| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .right_0()
+                                        .flex()
+                                        .justify_center()
+                                        .child(palette),
+                                )
+                            }),
                     )
-                    .child(bracket_guide_layer(
+                    // ED-09, on the right as in Monaco.
+                    .child(super::minimap::minimap(
                         self.editor.clone(),
-                        self.brackets.clone(),
-                    ))
-                    // `editorCursor.foreground` is the accent.
-                    .child(super::caret::caret_layer(
-                        self.editor.clone(),
-                        self.caret.clone(),
-                        hsla(t.accent_primary),
-                    ))
-                    .child(run_lens_layer(
-                        self.editor.clone(),
-                        self.lenses.clone(),
-                        cx.entity().downgrade(),
-                        hsla(t.accent_primary),
-                        cx.global::<gpui_kit::component::Theme>()
-                            .font_family
-                            .clone(),
-                    ))
-                    .when_some(self.command_palette().cloned(), |el, palette| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .flex()
-                                .justify_center()
-                                .child(palette),
-                        )
-                    }),
+                        self.minimap_blocks.clone(),
+                        minimap_colors(&t, cx),
+                    )),
             )
             .child(status)
             .child(panel)

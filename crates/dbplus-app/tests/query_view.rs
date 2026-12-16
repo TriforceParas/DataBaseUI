@@ -748,3 +748,52 @@ async fn carets_glide_and_a_wheel_step_scrolls_smoothly(cx: &mut TestAppContext)
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn the_minimap_sits_right_of_the_text_and_scrolls_the_editor(cx: &mut TestAppContext) {
+    use gpui::{point, px, Modifiers, MouseButton};
+    let (session, dir) = setup(cx, "minimap");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let text: String = (0..400).map(|i| format!("select {i};\n")).collect();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| QueryView::new(session, text.clone(), None, window, cx));
+    cx.run_until_parked();
+    let bounds = view.read_with(cx, |v, cx| v.editor().read(cx).input_bounds());
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.editor().read(cx).scroll_y_f64()),
+        0.0
+    );
+
+    // 80 px to the right of the editor; a click far down the minimap jumps there.
+    let x = bounds.right() + px(40.0);
+    cx.simulate_click(point(x, bounds.top() + px(600.0)), Modifiers::none());
+    cx.run_until_parked();
+    let jumped = view.read_with(cx, |v, cx| v.editor().read(cx).scroll_y_f64());
+    assert!(
+        jumped < -1000.0,
+        "scrolled down to the clicked line: {jumped}"
+    );
+
+    // Dragging the slider down scrolls further.
+    let slider = bounds.top() + px(600.0);
+    cx.simulate_mouse_down(point(x, slider), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(x, slider + px(50.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(x, slider + px(50.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    let dragged = view.read_with(cx, |v, cx| v.editor().read(cx).scroll_y_f64());
+    assert!(dragged < jumped, "dragged further: {jumped} -> {dragged}");
+    let _ = std::fs::remove_dir_all(dir);
+}

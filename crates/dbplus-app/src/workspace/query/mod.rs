@@ -4,6 +4,7 @@ pub mod brackets;
 pub mod caret;
 pub mod completion;
 pub mod editing;
+pub mod minimap;
 pub mod model;
 pub mod palette;
 pub mod relaxed_dialog;

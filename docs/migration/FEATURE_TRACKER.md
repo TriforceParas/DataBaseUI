@@ -277,7 +277,7 @@ Update the Status cell (and Notes, if useful) in the same commit as the work. A 
 | ED-06 | Code lens "▶ Run" above each statement                                                                     | In progress |
 | ED-07 | Completion: columns, qualified columns, tables, keywords, functions, snippets, ordering, preview           | In progress |
 | ED-08 | Snippet tab-stop navigation                                                                                | In progress |
-| ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | Not started |
+| ED-09 | Minimap (blocks, 80 cols, slider on hover)                                                                 | In progress |
 | ED-10 | Sticky scroll                                                                                              | Deferred    |
 | ED-11 | Bracket pair colourisation, active pair guide, indentation guides                                          | In progress |
 | ED-12 | Folding                                                                                                    | In progress |

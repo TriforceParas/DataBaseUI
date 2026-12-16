@@ -96,6 +96,8 @@ pub struct DatabaseManager {
     clear_confirm: bool,
     clear_create: bool,
     clear_duplicate: bool,
+    /// The database list being loaded; closing the manager cancels it.
+    fetch_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -160,6 +162,7 @@ impl DatabaseManager {
             clear_confirm: false,
             clear_create: false,
             clear_duplicate: false,
+            fetch_task: None,
             _subscriptions: subscriptions,
         };
         manager.fetch(cx);
@@ -245,7 +248,7 @@ impl DatabaseManager {
             let connection = dbplus_core::ops::connection::open_session(&s, id, None).await?;
             dbplus_core::ops::db_ops::get_databases(&s, connection).await
         });
-        cx.spawn(async move |this, cx| {
+        self.fetch_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
@@ -265,8 +268,7 @@ impl DatabaseManager {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// Runs one server operation: logs the start, then success or the error, and refreshes.

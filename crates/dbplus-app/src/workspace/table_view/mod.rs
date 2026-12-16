@@ -89,6 +89,8 @@ pub struct TableView {
     settings_key: String,
     poll: Option<u64>,
     poll_task: Option<Task<()>>,
+    /// The page load in flight; a new load or closing the tab cancels it.
+    load_task: Option<Task<()>>,
     exporting: bool,
     sequence: u64,
     /// The page as loaded and the edits waiting to be applied on top of it.
@@ -217,6 +219,7 @@ impl TableView {
             settings_key,
             poll: None,
             poll_task: None,
+            load_task: None,
             exporting: false,
             sequence: 0,
             loaded_columns: Vec::new(),
@@ -412,7 +415,7 @@ impl TableView {
             })
         });
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.load_task = Some(cx.spawn(async move |this, cx| {
             let result = data.await;
             let schema = match schema {
                 Some(task) => task.await.ok(),
@@ -483,8 +486,7 @@ impl TableView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     // ----- paging and sorting -----

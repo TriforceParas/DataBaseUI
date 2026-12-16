@@ -37,6 +37,8 @@ pub struct LogsView {
     copy_menu: Entity<MenuButton>,
     export_menu: Entity<MenuButton>,
     sequence: u64,
+    /// The reload in flight; a new reload or closing the tab cancels it.
+    refresh_task: Option<Task<()>>,
 }
 
 impl LogsView {
@@ -63,6 +65,7 @@ impl LogsView {
             copy_menu: menu("log-copy", cx),
             export_menu: menu("log-export", cx),
             sequence: 0,
+            refresh_task: None,
         };
         view.sync(cx);
         view.refresh(cx);
@@ -104,7 +107,7 @@ impl LogsView {
             dbplus_core::ops::logging::list_app_events(&s, None).await
         });
         cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.refresh_task = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.sequence != sequence {
@@ -117,8 +120,7 @@ impl LogsView {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub fn set_events(&mut self, events: &[AppEvent], cx: &mut Context<Self>) {

@@ -73,6 +73,9 @@ pub struct TableCreator {
     original: Option<Vec<ColumnDef>>,
     deleted: std::collections::HashSet<String>,
     pending: Vec<SchemaChange>,
+    /// Lookups for the foreign-key pickers; closing the designer cancels them.
+    tables_task: Option<Task<()>>,
+    column_tasks: HashMap<String, Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +110,8 @@ impl TableCreator {
             original: None,
             deleted: Default::default(),
             pending: Vec::new(),
+            tables_task: None,
+            column_tasks: HashMap::new(),
             _subscriptions: vec![subscription],
         };
         creator.fetch_tables(cx);
@@ -316,15 +321,14 @@ impl TableCreator {
             let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::get_tables(&s, c).await
         });
-        cx.spawn(async move |this, cx| {
+        self.tables_task = Some(cx.spawn(async move |this, cx| {
             if let Ok(tables) = task.await {
                 let _ = this.update(cx, |this, cx| {
                     this.tables = tables;
                     cx.notify();
                 });
             }
-        })
-        .detach();
+        }));
     }
 
     fn fetch_columns(&mut self, table: &str, cx: &mut Context<Self>) {
@@ -338,15 +342,16 @@ impl TableCreator {
             let c = dbplus_core::ops::connection::open_session(&s, id, database).await?;
             dbplus_core::ops::db_ops::get_columns(&s, c, name).await
         });
-        cx.spawn(async move |this, cx| {
+        let key = table.clone();
+        let load = cx.spawn(async move |this, cx| {
             if let Ok(columns) = task.await {
                 let _ = this.update(cx, |this, cx| {
                     this.ref_columns.insert(table, columns);
                     cx.notify();
                 });
             }
-        })
-        .detach();
+        });
+        self.column_tasks.insert(key, load);
     }
 
     /// Creates the table from the designer (`handleCreate`, create mode).

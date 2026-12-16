@@ -76,6 +76,12 @@ impl TableView {
     }
 
     /// Queues an empty row and returns its index in the grid.
+    /// Whether a row can be inserted: the table's columns are known (a new row has one blank cell
+    /// per column).
+    pub fn can_insert(&self) -> bool {
+        !self.loaded_columns.is_empty()
+    }
+
     pub fn queue_insert(&mut self, cx: &mut Context<Self>) -> usize {
         let index = self
             .changes

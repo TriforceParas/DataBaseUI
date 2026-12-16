@@ -88,6 +88,9 @@ fn seed(file: &std::path::Path) {
         pool.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)")
             .await
             .unwrap();
+        pool.execute("CREATE TABLE loans (id INTEGER PRIMARY KEY, amount REAL, due TEXT)")
+            .await
+            .unwrap();
         for i in 1..=450 {
             sqlx::query("INSERT INTO users (id, name, email) VALUES (?, ?, ?)")
                 .bind(i)
@@ -172,6 +175,64 @@ async fn a_table_view_pages_sorts_selects_and_copies(cx: &mut TestAppContext) {
     grid.read_with(cx, |g, _| {
         assert_eq!(g.selection_text(), "user450\nuser449");
         assert_eq!(g.checked_rows(), [2]);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// An empty table still shows its columns (so rows can be inserted into it).
+#[gpui::test]
+async fn an_empty_table_shows_its_columns(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "empty");
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let view = window
+        .update(cx, |_, window, cx| {
+            let session = session.clone();
+            cx.new(|cx| TableView::new(session, "loans".into(), window, cx))
+        })
+        .unwrap();
+    let v = view.clone();
+    wait_until(cx, move |cx| v.read_with(cx, |v, _| !v.is_loading())).await;
+    view.read_with(cx, |v, cx| {
+        assert!(v.error().is_none(), "{:?}", v.error());
+        assert_eq!(v.total(), 0);
+        assert_eq!(v.columns(cx), ["id", "amount", "due"]);
+    });
+    // Insert adds a row with one blank cell per column.
+    view.update(cx, |v, cx| {
+        assert!(v.can_insert());
+        v.queue_insert(cx);
+    });
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx).len(), 1));
+    view.read_with(cx, |v, cx| assert_eq!(v.rows(cx)[0].len(), 3));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A table tab drawn before its connection is ready (a remembered tab at startup) loads once the
+/// session is up, instead of staying empty.
+#[gpui::test]
+async fn a_table_opened_while_connecting_loads_when_the_session_is_ready(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "early");
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let view = window
+        .update(cx, |_, window, cx| {
+            let session = session.clone();
+            cx.new(|cx| TableView::new(session, "loans".into(), window, cx))
+        })
+        .unwrap();
+    session.update(cx, |s, cx| s.start(None, cx));
+    let v = view.clone();
+    wait_until(cx, move |cx| {
+        v.read_with(cx, |v, cx| !v.is_loading() && !v.columns(cx).is_empty())
+    })
+    .await;
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.columns(cx), ["id", "amount", "due"])
     });
     let _ = std::fs::remove_dir_all(dir);
 }

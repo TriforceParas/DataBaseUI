@@ -49,6 +49,9 @@ impl WorkspaceWindow {
         let Some(view) = self.table_views.get(tab_id).cloned() else {
             return;
         };
+        if !view.read(cx).can_insert() {
+            return;
+        }
         let index = view.update(cx, |v, cx| v.queue_insert(cx));
         view.update(cx, |v, cx| v.check_row(index, cx));
     }

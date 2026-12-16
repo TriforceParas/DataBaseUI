@@ -12,7 +12,7 @@ use super::changes::{Change, ChangeSet, RowMark};
 use super::column_picker::{ColumnPicker, HiddenColumnsChanged};
 use super::grid::data_text::{self, Format};
 use super::grid::view::{DataGrid, GridEvent, Marks};
-use super::session::WorkspaceSession;
+use super::session::{SessionEvent, WorkspaceSession};
 use super::table_settings::{self, TableSettings, TableSettingsStore, POLL_CHOICES};
 use crate::menu::{action, Align, Entry, ItemSpec, MenuButton};
 use crate::services::Services;
@@ -165,6 +165,16 @@ impl TableView {
                 cx.notify();
             },
         )
+        .detach();
+        // A tab drawn while the connection is still opening (a remembered tab at startup) could
+        // not load yet: load it once the session is usable. A view that already shows data keeps
+        // it (and its pending edits) when the session is replaced.
+        cx.subscribe(&session, |this: &mut Self, _, event: &SessionEvent, cx| {
+            let SessionEvent::Changed = event;
+            if !this.has_columns || this.error.is_some() {
+                this.reload(cx);
+            }
+        })
         .detach();
         let settings_key = {
             let c = session.read(cx).connection();

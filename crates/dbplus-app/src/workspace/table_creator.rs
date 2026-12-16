@@ -18,7 +18,7 @@ use crate::select::{SelectOption, ThemedSelect};
 use crate::services::Services;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::easing;
-use crate::ui::hover_fade::{fade_in, HoverFadeExt as _};
+use crate::ui::hover_fade::{fade_in, lerp, Fade, HoverFadeExt as _};
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 use crate::workspace::schema_diagram::tint;
@@ -614,8 +614,16 @@ impl TableCreator {
 
 type Tokens = crate::theme::Tokens;
 
-fn input_box(t: &Tokens, input: &Entity<InputState>) -> Div {
+/// `.rowInput` / `.mainInput`: the border turns `#3b82f6` while focused, over 0.08 s ease-out
+/// (TR-11).
+fn input_box(t: &Tokens, input: &Entity<InputState>) -> Fade {
+    let (border, focus) = (
+        hsla(t.border_color),
+        hsla(crate::theme::palette::INPUT_FOCUS),
+    );
+    let state = input.clone();
     div()
+        .id(SharedString::from(format!("input-{}", input.entity_id())))
         .flex_1()
         .min_w_0()
         .h(r(34.2))
@@ -624,29 +632,19 @@ fn input_box(t: &Tokens, input: &Entity<InputState>) -> Div {
         .px(r(12.8))
         .rounded(r(6.0))
         .border_1()
-        .border_color(hsla(t.border_color))
         .bg(hsla(t.input_bg))
         .text_size(r(14.4))
         .child(Input::new(input).appearance(false).bordered(false))
+        .focus_fade(
+            move |window, cx| state.read(cx).focus_handle(cx).is_focused(window),
+            std::time::Duration::from_millis(80),
+            easing::ease_out,
+            move |h, d| d.border_color(lerp(border, focus, h)),
+        )
 }
 
 fn check(t: &Tokens, on: bool) -> Div {
-    div()
-        .size(r(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(r(3.0))
-        .border_1()
-        .border_color(if on {
-            hsla(t.accent_primary)
-        } else {
-            hsla(t.border_color)
-        })
-        .when(on, |el| {
-            el.bg(hsla(t.accent_primary))
-                .child(icon(AppIcon::RiCheckLine, 11.0, gpui_kit::white()))
-        })
+    crate::ui::form::native_checkbox(t, crate::ui::form::Check::from(on), 14.0)
 }
 
 fn heading(t: &Tokens, text: &'static str) -> Div {
@@ -959,7 +957,12 @@ impl Render for TableCreator {
             h_flex()
                 .gap(r(12.0))
                 .items_center()
-                .child(input_box(&t, &self.name).h(r(41.0)).text_size(r(15.2)))
+                .child(
+                    input_box(&t, &self.name)
+                        .h(r(41.0))
+                        .rounded(r(8.0))
+                        .text_size(r(15.2)),
+                )
                 .child(create),
         );
         if let Some(e) = self.error.clone() {

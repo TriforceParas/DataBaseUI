@@ -65,7 +65,8 @@ impl Render for DragGhost {
             .border_1()
             .border_color(hsla(t.border_color))
             .bg(hsla(t.bg_tertiary))
-            .shadow_md()
+            // `.sidebarDragOverlay`: `0 5px 15px rgba(0, 0, 0, 0.25)`.
+            .shadow(vec![crate::ui::shadow::drop(5.0, 15.0, 0.0, 0.25)])
             .opacity(0.94)
             .text_size(r(13.76))
             .text_color(hsla(t.text_primary))
@@ -883,7 +884,11 @@ impl Render for Sidebar {
                 .text_size(r(12.0))
                 .text_color(hsla(t.text_primary))
                 .cursor_pointer()
-                .when(active, |el| el.bg(hsla(t.bg_primary)).shadow_sm())
+                .when(active, |el| {
+                    // `.filterBtnActive`: `0 1px 2px rgba(0, 0, 0, 0.1)`.
+                    el.bg(hsla(t.bg_primary))
+                        .shadow(vec![crate::ui::shadow::drop(1.0, 2.0, 0.0, 0.1)])
+                })
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
         };

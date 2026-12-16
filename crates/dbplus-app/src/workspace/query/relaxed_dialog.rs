@@ -102,20 +102,12 @@ impl Render for RelaxedDialog {
                     .text_size(r(13.76))
                     .cursor_pointer()
                     .child(
-                        div()
-                            .mt(px(2.0))
-                            .size(r(14.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(r(3.0))
-                            .border_1()
-                            .border_color(if on { hsla(t.accent_primary) } else { border })
-                            .when(on, |el| {
-                                el.bg(hsla(t.accent_primary))
-                                    .child(icon(AppIcon::RiCheckLine, 11.0, gpui_kit::white()))
-                            }),
+                        crate::ui::form::native_checkbox(
+                            &t,
+                            crate::ui::form::Check::from(on),
+                            14.0,
+                        )
+                        .mt(px(2.0)),
                     )
                     .child("I understand that this query may put additional load on the database and this application.")
                     .on_click(cx.listener(|this, _, _, cx| this.set_acknowledged(!this.acknowledged, cx))),

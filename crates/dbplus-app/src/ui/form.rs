@@ -67,32 +67,63 @@ pub fn button(t: &Tokens, id: impl Into<ElementId>, label: impl IntoElement) -> 
         .child(label)
 }
 
-/// A checkbox box: accent when checked, with a white tick.
-pub fn checkbox_box(t: &Tokens, checked: bool) -> Div {
+/// What a checkbox shows (`<input type="checkbox">`, with `indeterminate` for "some").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Check {
+    Off,
+    On,
+    Mixed,
+}
+
+impl Check {
+    pub fn from(on: bool) -> Self {
+        if on {
+            Check::On
+        } else {
+            Check::Off
+        }
+    }
+}
+
+/// NAT-01: every checkbox in the app (`accent-color: var(--accent-primary)`): a `size` px box
+/// with a 3 px radius; checked or mixed fills with the accent and draws a white tick or dash.
+pub fn native_checkbox(t: &Tokens, state: Check, size: f32) -> Div {
+    let accent = hsla(t.accent_primary);
+    let filled = state != Check::Off;
     div()
-        .size(r(16.0))
+        .size(r(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded(r(3.0))
         .border_1()
-        .border_color(hsla(if checked {
-            t.accent_primary
+        .border_color(if filled {
+            accent
         } else {
-            t.text_secondary
-        }))
-        .bg(hsla(if checked {
-            t.accent_primary
-        } else {
-            t.bg_primary
-        }))
-        .when(checked, |el| {
+            hsla(t.text_secondary.mix(60.0, t.border_color))
+        })
+        .bg(if filled { accent } else { hsla(t.bg_primary) })
+        .when(state == Check::On, |el| {
             el.child(
                 svg()
                     .path("app-art/menu-check.svg")
-                    .size(r(12.0))
+                    .size(r(size * 0.75))
                     .text_color(gpui_kit::white()),
             )
         })
+        .when(state == Check::Mixed, |el| {
+            el.child(
+                div()
+                    .w(r(size * 0.57))
+                    .h(r(2.0))
+                    .rounded(r(1.0))
+                    .bg(gpui_kit::white()),
+            )
+        })
+}
+
+/// The connection editor's 16 px checkbox.
+pub fn checkbox_box(t: &Tokens, checked: bool) -> Div {
+    native_checkbox(t, Check::from(checked), 16.0)
 }

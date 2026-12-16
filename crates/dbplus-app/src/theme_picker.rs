@@ -143,7 +143,11 @@ impl Render for ThemePicker {
                 .text_size(r(13.44))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .when(active, |el| el.bg(hsla(t.bg_secondary)).shadow_sm())
+                .when(active, |el| {
+                    // `.modeActive`: `0 1px 3px rgb(0 0 0 / 0.14)`.
+                    el.bg(hsla(t.bg_secondary))
+                        .shadow(vec![crate::ui::shadow::drop(1.0, 3.0, 0.0, 0.14)])
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.switch_mode(value, cx)))
                 // TR-09: `.modeOption` colour 0.15 s (the icon follows `currentColor`).
                 .hover_fade(Duration::from_millis(150), easing::ease, move |h, d| {

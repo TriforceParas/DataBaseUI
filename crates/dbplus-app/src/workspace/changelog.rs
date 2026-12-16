@@ -154,46 +154,16 @@ impl Changelog {
 fn kind_color(kind: Kind) -> (Color, Color) {
     match kind {
         Kind::Update => (
-            Color {
-                r: 245,
-                g: 158,
-                b: 11,
-                a: 255,
-            },
-            Color {
-                r: 245,
-                g: 158,
-                b: 11,
-                a: 51,
-            },
+            crate::theme::palette::CHANGE_UPDATE,
+            crate::theme::palette::CHANGE_UPDATE_BG,
         ),
         Kind::Insert | Kind::AddColumn => (
-            Color {
-                r: 34,
-                g: 197,
-                b: 94,
-                a: 255,
-            },
-            Color {
-                r: 34,
-                g: 197,
-                b: 94,
-                a: 51,
-            },
+            crate::theme::palette::CHANGE_INSERT,
+            crate::theme::palette::CHANGE_INSERT_BG,
         ),
         Kind::Delete | Kind::DropColumn => (
-            Color {
-                r: 255,
-                g: 77,
-                b: 77,
-                a: 255,
-            },
-            Color {
-                r: 255,
-                g: 77,
-                b: 77,
-                a: 51,
-            },
+            crate::theme::palette::CHANGE_DELETE,
+            crate::theme::palette::CHANGE_DELETE_BG,
         ),
     }
 }
@@ -309,12 +279,7 @@ impl Render for Changelog {
                 .into_any_element()
         };
 
-        let danger = Color {
-            r: 255,
-            g: 77,
-            b: 77,
-            a: 255,
-        };
+        let danger = crate::theme::palette::CHANGE_DELETE;
         let disabled = total == 0 || busy;
         let footer = h_flex()
             .flex_none()
@@ -338,12 +303,7 @@ impl Render for Changelog {
                         .bg(hsla(t.bg_primary))
                         .text_size(r(12.8))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(hsla(Color {
-                            r: 245,
-                            g: 158,
-                            b: 11,
-                            a: 255,
-                        }))
+                        .text_color(hsla(crate::theme::palette::CHANGE_UPDATE))
                         .cursor_pointer()
                         .child("Cancel active operation")
                         .on_click(
@@ -465,18 +425,8 @@ impl Changelog {
                 .child(div().w(r(10.0)).mr(r(8.0)).opacity(0.6).child(sign))
                 .child(div().child(text))
         };
-        let green = Color {
-            r: 52,
-            g: 211,
-            b: 153,
-            a: 255,
-        };
-        let red = Color {
-            r: 255,
-            g: 107,
-            b: 107,
-            a: 255,
-        };
+        let green = crate::theme::palette::VALUE_NEW;
+        let red = crate::theme::palette::VALUE_OLD;
         let detail = match item.kind {
             Kind::Insert => v_flex().child(line("+", green, "New Row".into())),
             Kind::Delete => v_flex().child(line("-", red, "Deleted Row".into())),

@@ -111,12 +111,16 @@ pub fn brightness(color: Hsla, amount: f32) -> Hsla {
 
 type Late = Box<dyn FnOnce(f32, Stateful<Div>) -> Stateful<Div>>;
 
+type FocusCheck = Box<dyn Fn(&Window, &App) -> bool>;
+
 /// See the module docs.
 pub struct Fade {
     div: Stateful<Div>,
     duration: Duration,
     ease: fn(f32) -> f32,
     style: Vec<Late>,
+    /// `None`: driven by hover. `Some`: driven by this focus check (`:focus`, `:focus-within`).
+    focus: Option<FocusCheck>,
 }
 
 pub trait HoverFadeExt {
@@ -124,6 +128,16 @@ pub trait HoverFadeExt {
     /// style (and any children that depend on it) in `style`, not in `.hover(...)`.
     fn hover_fade(
         self,
+        duration: Duration,
+        ease: fn(f32) -> f32,
+        style: impl FnOnce(f32, Stateful<Div>) -> Stateful<Div> + 'static,
+    ) -> Fade;
+
+    /// Like [`HoverFadeExt::hover_fade`], driven by focus instead: `focused` is asked at layout
+    /// (focus changes redraw the window), e.g. whether an input inside has focus.
+    fn focus_fade(
+        self,
+        focused: impl Fn(&Window, &App) -> bool + 'static,
         duration: Duration,
         ease: fn(f32) -> f32,
         style: impl FnOnce(f32, Stateful<Div>) -> Stateful<Div> + 'static,
@@ -142,6 +156,20 @@ impl HoverFadeExt for Stateful<Div> {
             duration,
             ease,
             style: vec![Box::new(style)],
+            focus: None,
+        }
+    }
+
+    fn focus_fade(
+        self,
+        focused: impl Fn(&Window, &App) -> bool + 'static,
+        duration: Duration,
+        ease: fn(f32) -> f32,
+        style: impl FnOnce(f32, Stateful<Div>) -> Stateful<Div> + 'static,
+    ) -> Fade {
+        Fade {
+            focus: Some(Box::new(focused)),
+            ..self.hover_fade(duration, ease, style)
         }
     }
 }
@@ -225,6 +253,16 @@ impl Element for Fade {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state(id, window);
         let now = cx.background_executor().now();
+        if let Some(focused) = &self.focus {
+            let focused = focused(window, cx);
+            let mut state = state.borrow_mut();
+            if state.hovered != focused {
+                state.hovered = focused;
+                state
+                    .transition
+                    .set_target(if focused { 1.0 } else { 0.0 }, now);
+            }
+        }
         let level = {
             let state = state.borrow();
             if cx.reduce_motion() {
@@ -246,7 +284,9 @@ impl Element for Fade {
         }
         // A hitbox is needed to know whether the pointer is over the element; a mouse-move
         // listener makes the div insert one without changing what it does.
-        div.interactivity().on_mouse_move(|_, _, _| {});
+        if self.focus.is_none() {
+            div.interactivity().on_mouse_move(|_, _, _| {});
+        }
         self.div = div;
         let (layout_id, inner) = self.div.request_layout(id, inspector_id, window, cx);
         (layout_id, (inner, state))
@@ -278,6 +318,9 @@ impl Element for Fade {
         let (inner, state) = request_layout;
         self.div
             .paint(id, inspector_id, bounds, inner, prepaint, window, cx);
+        if self.focus.is_some() {
+            return;
+        }
         let Some(hitbox) = prepaint.clone() else {
             return;
         };

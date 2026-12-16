@@ -5,6 +5,7 @@
 //! theme into what the widgets need.
 
 pub mod gpui_theme;
+pub mod palette;
 
 use std::sync::OnceLock;
 

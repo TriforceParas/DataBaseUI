@@ -10,7 +10,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::gpui_theme::{hsla, AppTheme};
-use crate::theme::Color;
 use crate::ui::icon_names::AppIcon;
 use crate::ui::{icon, r};
 
@@ -130,7 +129,7 @@ impl Render for ColumnPicker {
         let t = *cx.global::<AppTheme>().tokens();
         let count = hidden_count(&self.columns, &self.hidden);
         let bounds = self.trigger_bounds.clone();
-        let red = hsla(Color::parse("#ef4444").expect("colour"));
+        let red = hsla(crate::theme::palette::DANGER);
         let border = if self.open {
             hsla(t.accent_primary)
         } else {

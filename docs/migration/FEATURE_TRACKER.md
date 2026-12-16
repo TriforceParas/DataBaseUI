@@ -487,14 +487,14 @@ One row per spec item. These are checked side by side with the React build; a fe
 | ID     | Item                               | Status      |
 | ------ | ---------------------------------- | ----------- |
 | TOK-01 | Theme colours (28 themes, 13 keys) | In progress |
-| TOK-02 | Fixed semantic colours             | Not started |
-| TOK-03 | Change colours                     | Not started |
-| TOK-04 | Tag palette                        | Not started |
-| TOK-05 | Fonts                              | Not started |
-| TOK-06 | Spacing, radii, shadows            | Not started |
+| TOK-02 | Fixed semantic colours             | In progress |
+| TOK-03 | Change colours                     | In progress |
+| TOK-04 | Tag palette                        | In progress |
+| TOK-05 | Fonts                              | In progress |
+| TOK-06 | Spacing, radii, shadows            | In progress |
 | TOK-07 | Interface zoom                     | In progress |
 | TOK-08 | Scrollbars                         | In progress |
-| TOK-09 | Focus ring                         | Not started |
+| TOK-09 | Focus ring                         | In progress |
 
 ### Vc. Animations
 
@@ -578,12 +578,12 @@ One row per spec item. These are checked side by side with the React build; a fe
 
 | ID     | Item                                     | Status      |
 | ------ | ---------------------------------------- | ----------- |
-| NAT-01 | Checkboxes (incl. indeterminate)         | Not started |
-| NAT-02 | Range slider                             | Not started |
-| NAT-03 | Plain select with chevron                | Not started |
-| NAT-04 | Text inputs, textareas, caret, selection | Not started |
-| NAT-05 | Native title bars                        | Not started |
-| NAT-06 | Tooltips                                 | Not started |
+| NAT-01 | Checkboxes (incl. indeterminate)         | In progress |
+| NAT-02 | Range slider                             | In progress |
+| NAT-03 | Plain select with chevron                | In progress |
+| NAT-04 | Text inputs, textareas, caret, selection | In progress |
+| NAT-05 | Native title bars                        | In progress |
+| NAT-06 | Tooltips                                 | In progress |
 
 ### Vg. GPUI gaps to build
 

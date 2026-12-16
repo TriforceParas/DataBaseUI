@@ -776,14 +776,14 @@ impl DataGrid {
                                         el.child(icon(
                                             AppIcon::RiKey2Line,
                                             12.0,
-                                            hsla(Color::parse("#f59e0b").expect("colour")),
+                                            hsla(crate::theme::palette::PK),
                                         ))
                                     })
                                     .when(fks[i], |el| {
                                         el.child(icon(
                                             AppIcon::RiLink,
                                             12.0,
-                                            hsla(Color::parse("#3b82f6").expect("colour")),
+                                            hsla(crate::theme::palette::FK),
                                         ))
                                     }),
                             )
@@ -1117,28 +1117,13 @@ impl DataGrid {
                                 })
                             })
                             .when(row_mark == Some(RowMark::Deleted), |el| {
-                                el.bg(hsla(Color {
-                                    r: 255,
-                                    g: 77,
-                                    b: 77,
-                                    a: 38,
-                                }))
+                                el.bg(hsla(crate::theme::palette::GRID_DELETED))
                             })
                             .when(row_mark == Some(RowMark::Inserted), |el| {
-                                el.bg(hsla(Color {
-                                    r: 255,
-                                    g: 230,
-                                    b: 0,
-                                    a: 38,
-                                }))
+                                el.bg(hsla(crate::theme::palette::GRID_INSERTED))
                             })
                             .when(updated, |el| {
-                                el.bg(hsla(Color {
-                                    r: 255,
-                                    g: 230,
-                                    b: 0,
-                                    a: 51,
-                                }))
+                                el.bg(hsla(crate::theme::palette::GRID_UPDATED))
                             })
                             .when_some(flash, |el, alpha| {
                                 el.bg(hsla(Color {
@@ -1205,26 +1190,13 @@ pub(crate) fn checkbox(
     checked: bool,
     indeterminate: bool,
 ) -> impl IntoElement {
-    let accent = hsla(t.accent_primary);
-    div()
-        .size(r(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(r(3.0))
-        .border_1()
-        .border_color(if checked || indeterminate {
-            accent
-        } else {
-            hsla(t.border_color)
-        })
-        .when(checked || indeterminate, |el| el.bg(accent))
-        .when(checked, |el| {
-            el.child(icon(AppIcon::RiCheckLine, 11.0, gpui_kit::white()))
-        })
-        .when(indeterminate, |el| {
-            el.child(div().w(r(8.0)).h(px(2.0)).bg(gpui_kit::white()))
-        })
+    use crate::ui::form::{native_checkbox, Check};
+    let state = if indeterminate {
+        Check::Mixed
+    } else {
+        Check::from(checked)
+    };
+    native_checkbox(t, state, 14.0)
 }
 
 /// TR-06: the header sort arrows fade in over 0.1 s.

@@ -259,7 +259,7 @@ impl Render for LogsView {
         let total = self.shown();
         let pages = model::total_pages(total, self.page_size);
         let page = self.page;
-        let danger = hsla(crate::theme::Color::parse("#ef4444").expect("colour"));
+        let danger = hsla(crate::theme::palette::DANGER);
         let menu_button =
             |id: &'static str, glyph: AppIcon, label: &'static str, menu: &Entity<MenuButton>| {
                 let m = menu.clone();

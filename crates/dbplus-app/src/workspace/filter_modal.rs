@@ -592,20 +592,5 @@ impl FilterModal {
 }
 
 fn check(t: &crate::theme::Tokens, on: bool) -> impl IntoElement {
-    div()
-        .size(r(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(r(3.0))
-        .border_1()
-        .border_color(if on {
-            hsla(t.accent_primary)
-        } else {
-            hsla(t.border_color)
-        })
-        .when(on, |el| {
-            el.bg(hsla(t.accent_primary))
-                .child(icon(AppIcon::RiCheckLine, 11.0, gpui_kit::white()))
-        })
+    crate::ui::form::native_checkbox(t, crate::ui::form::Check::from(on), 14.0)
 }

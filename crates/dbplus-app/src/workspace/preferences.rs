@@ -691,6 +691,8 @@ impl Render for Preferences {
                     .border_1()
                     .border_color(hsla(t.border_color))
                     .bg(hsla(t.bg_secondary))
+                    // `boxShadow: var(--shadow-xl)`.
+                    .shadow(crate::ui::shadow::xl())
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(
                         h_flex()

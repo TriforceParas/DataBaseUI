@@ -447,7 +447,7 @@ impl Render for Navbar {
                         .flex_none()
                         .text_size(r(10.4))
                         .font_weight(FontWeight(750.0))
-                        .text_color(hsla(crate::theme::Color::parse("#b45309").expect("colour")))
+                        .text_color(hsla(crate::theme::palette::READ_ONLY))
                         .child("READ ONLY"),
                 )
             })

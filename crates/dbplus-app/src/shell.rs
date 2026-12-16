@@ -17,26 +17,31 @@ use crate::welcome::{WelcomeEvent, WelcomeScreen};
 use crate::windows::WindowKind;
 
 /// A window's content with the shared hosts layered on top.
+/// The root of every app window: its content plus the window's overlay layer (context menus,
+/// dialogs, toasts and the blocking loader, drawn in that order above the content). Code that
+/// holds a `&Window` reaches a host through `ui::per_window` (`dialogs::confirm`, `toasts::show`,
+/// `loader::set`, `menu::show_context_menu`), since `gpui_kit` wraps this view in its own root.
 pub struct WindowRoot {
     content: AnyView,
-    hosts: (
-        Entity<DialogHost>,
-        Entity<ToastHost>,
-        Entity<LoaderHost>,
-        Entity<ContextMenuHost>,
-    ),
+    context_menus: Entity<ContextMenuHost>,
+    dialogs: Entity<DialogHost>,
+    toasts: Entity<ToastHost>,
+    loader: Entity<LoaderHost>,
 }
 
 impl WindowRoot {
     pub fn new(content: impl Into<AnyView>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Created in the same order as before (each registers itself for this window).
+        let dialogs = cx.new(|cx| DialogHost::new(window, cx));
+        let toasts = cx.new(|cx| ToastHost::new(window, cx));
+        let loader = cx.new(|cx| LoaderHost::new(window, cx));
+        let context_menus = cx.new(|cx| ContextMenuHost::new(window, cx));
         Self {
             content: content.into(),
-            hosts: (
-                cx.new(|cx| DialogHost::new(window, cx)),
-                cx.new(|cx| ToastHost::new(window, cx)),
-                cx.new(|cx| LoaderHost::new(window, cx)),
-                cx.new(|cx| ContextMenuHost::new(window, cx)),
-            ),
+            context_menus,
+            dialogs,
+            toasts,
+            loader,
         }
     }
 }
@@ -53,10 +58,10 @@ impl Render for WindowRoot {
             .size_full()
             .relative()
             .child(self.content.clone())
-            .child(self.hosts.3.clone())
-            .child(self.hosts.0.clone())
-            .child(self.hosts.1.clone())
-            .child(self.hosts.2.clone())
+            .child(self.context_menus.clone())
+            .child(self.dialogs.clone())
+            .child(self.toasts.clone())
+            .child(self.loader.clone())
     }
 }
 

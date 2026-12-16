@@ -5,6 +5,9 @@
 > `git worktree add ../DataBaseUI-tauri tauri-final`, then follow that folder's `CLAUDE.md`
 > (`bun install --frozen-lockfile`, `bun run "tauri dev"`). Remove it with
 > `git worktree remove ../DataBaseUI-tauri`.
+>
+> The demo examples (`cargo run --example …_demo`) were removed as well: test with the real app
+> (`cargo run --release`) and your own connections. They are in `tauri-final` and earlier commits.
 
 Phase 9 deletes `src/`, `src-tauri/` and the Tauri config. Once that happens you can no longer run the old app beside the new one. This guide shows how to prove the GPUI build matches the old one first.
 

@@ -35,7 +35,7 @@ impl BackendHandle {
     }
 
     /// Runs `future` to completion on the backend runtime, blocking the caller. For start-up work
-    /// and demos only: never call this from a UI callback.
+    /// and tests only: never call this from a UI callback.
     pub fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
         self.runtime.block_on(future)
     }

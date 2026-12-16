@@ -1,0 +1,160 @@
+# Refactor plan: an idiomatic GPUI codebase
+
+The GPUI app was written as a 1:1 port of the Tauri + React client, so its structure still follows
+the old one: a string-and-JSON backend API shaped for IPC, click handlers instead of actions,
+shared state refreshed by hand across windows, React "hosts" in every window, and comments that
+point at deleted `.tsx` files. With Tauri gone (tag `tauri-final`), this plan moves the code to the
+conventions GPUI applications use (Zed being the reference), in small steps that keep the app
+working and looking the same.
+
+## Principles
+
+- **Entities own state; views render it.** Shared state is an `Entity` or a `Global` that views
+  `observe`, never copied into each window and refreshed by hand.
+- **Actions, key contexts, one keymap.** Every command is an action (`actions!(area, [...])`).
+  Buttons, menus, shortcuts and the command palette dispatch the same action; keys are bound in one
+  place per platform, scoped by `key_context`.
+- **Events up, observation across.** Child views emit typed events (`EventEmitter`); parents
+  subscribe. Siblings and windows share entities rather than calling each other.
+- **Tasks are owned.** Async work runs in `cx.spawn` / the background executor and its `Task` is
+  stored on the entity, so closing a view cancels its work.
+- **Typed core API.** `dbplus-core` speaks in Rust types (`Engine`, `SessionId`, `CoreError`), not
+  strings shaped for a webview.
+- **Components are `RenderOnce` builders**: `Button::new(id, label).icon(..).on_click(..)`, as in
+  Zed's `ui` crate, instead of free functions taking many arguments.
+
+## Non-goals
+
+- No visible change to layout, colours, animations or behaviour unless a step says so and the owner
+  agreed. The look approved in the migration is the spec.
+- The tokio bridge (`backend.rs`) stays: sqlx and Tiberius need tokio, GPUI has its own executor.
+- `dbplus-core` and `dbplus-app` stay separate crates (the core builds and tests without GPUI and the
+  compiler keeps UI out of the database layer).
+
+## Where the code is now
+
+| Area | Today | Target |
+| --- | --- | --- |
+| Core API | 116 `Result<_, String>`, 14 `db_type: &str`, `"session:<uuid>"` strings | `CoreError`, `Engine`, `SessionId` |
+| Dependencies | duplicated in both `Cargo.toml`s; sqlx 0.8 / tiberius 0.12 with open RustSec findings | `[workspace.dependencies]`; sqlx 0.9 / tiberius 0.13 |
+| Commands | 2 `actions!`, 16 `on_action`, 172 `on_click`, 31 raw keystroke matches, 17 `KeyBinding::new` in views | actions per area, `keymap.rs`, key contexts |
+| Preferences | `Services` global mutated in 14 places, saved by hand in 13 | `Settings` global: `update_settings(cx, \|s\| ..)` saves and notifies observers |
+| Connections / vault | `shell.rs` `Open` registry and `refresh_*` calls between windows | `ConnectionStore` / `VaultStore` entities with change events |
+| Overlays | dialog, toast, loader and menu hosts built per window root | one overlay layer per window with a small API (`open_modal::<V>`, `toast(..)`) |
+| Big views | `query/view.rs` 2086 lines, welcome 1406, connection editor 1360, table view 1279, workspace view 1257, grid 1203 | child entities and `RenderOnce` parts, each under ~600 lines |
+| Comments | 66 "port of `X.tsx`", 37 CSS references | describe what the code does |
+
+## Phases
+
+Each step is its own commit (or a few), with `cargo fmt --all --check`, Clippy (`-D warnings`)
+and `cargo test --workspace --locked --release` green, and the live MySQL / Postgres suites for
+anything touching `dbplus-core`.
+
+### R0. Hygiene (no behaviour change)
+
+1. `[workspace.package]` (version, edition, rust-version, license) and `[workspace.dependencies]`
+   for the shared crates; both members inherit. One version bump per release.
+2. Remove public API that only the removed demos used (narrow `pub` to `pub(crate)` and let the
+   compiler's dead-code warnings list it; keep what integration tests use on purpose).
+3. Rewrite module docs and comments that cite deleted React/CSS files to describe behaviour.
+   Keep `UI_PARITY_SPEC.md` references where a value (timing, size) needs a source.
+
+### R1. Core API and dependency upgrades
+
+1. `CoreError` (`thiserror`): `Connection`, `Auth`, `ReadOnly`, `Policy { .. }`, `Cancelled`,
+   `Timeout`, `NotSupported { engine, feature }`, `Store`, `Keyring`, `Io`, `Sql { code, message }`.
+   `Display` keeps today's user-facing messages, so toasts read the same.
+   The app's `error_summary.rs` matches variants instead of message text.
+2. `Engine` instead of `db_type: &str` through `ops/` and `services/`; `Connection.db_type` parses
+   once at the edge (`Engine::from_id`), unknown engines fail there.
+3. `SessionId` newtype (keeps the random UUID and opaque `Display`).
+4. Upgrade `sqlx` 0.8 → 0.9 (fixes GSEC-07, makes `rsa` optional) and `tiberius` 0.12 → 0.13
+   with rustls 0.23 (fixes GSEC-06). Re-run `cargo audit`; update `ideas/SECURITY_AUDIT.md`.
+5. The app stops using `sqlx` directly (`main.rs`, `backend.rs`, `startup.rs`): anything it needs
+   becomes a core function.
+6. Split the largest core modules by responsibility (`ops/db_ops.rs` 1875 lines: query execution,
+   table operations, database operations; `ops/connection.rs` 1508: connect/test, profiles,
+   import/export).
+
+### R2. App-wide state
+
+1. `Settings` global wrapping `Prefs` with `Settings::get(cx)` and
+   `update_settings(cx, |prefs| ..)`, which saves atomically and notifies; theme, zoom and fonts
+   apply from one `observe_global::<Settings>` in `app.rs`. Replaces `global_mut` + `save_prefs`.
+2. `ConnectionStore` entity (list, ranking, last-opened) emitting `Added / Updated / Removed`;
+   welcome, connection editor, workspace switcher and vault observe it. Replaces `refresh_welcome`
+   and the `refresh_vault` calls that `shell.rs` makes into open editors.
+3. `TableSettingsStore` and remembered tabs move behind the same pattern.
+4. `Services` shrinks to the backend handle; window bookkeeping (`Open`) stays only for "focus the
+   existing window".
+
+### R3. Actions and keymap
+
+1. One `actions.rs` per area (`workspace`, `grid`, `editor`, `sidebar`, `tabs`, `welcome`,
+   `dialog`) with `actions!` (and `#[action]` structs where a payload is needed).
+2. `keymap.rs` with the default bindings per platform (Ctrl on Linux/Windows, Cmd on macOS), bound
+   once at startup with key contexts (`Workspace`, `Grid`, `Editor`, `Sidebar`, `Welcome`, `Modal`).
+   Removes the 17 `KeyBinding::new` calls in views and the 31 raw keystroke matches.
+3. Buttons and menu items dispatch actions (`window.dispatch_action(..)` / `.on_click` sending the
+   action), so a command has one handler.
+4. The F1 palette lists every action available in the focused context, with its binding.
+5. Tests drive commands with `cx.dispatch_action` as well as keystrokes.
+
+### R4. Views and components
+
+1. Split the big views into child entities with their own `Render` and events:
+   - `query/view.rs`: editor pane, results pane, toolbar, run controller.
+   - `workspace/view.rs`: tab host, navbar, changelog panel controller.
+   - `welcome/view.rs`, `connection_editor/view.rs`, `table_view.rs`, `grid/view.rs`.
+2. `ui/` becomes a component kit of `RenderOnce` builders (`Button`, `IconButton`, `Checkbox`,
+   `Badge`, `Kbd`, `Modal`, `Spinner`, `EmptyState`) used everywhere instead of ad-hoc `div()`
+   chains and free functions.
+3. Animations use one small helper over GPUI's `with_animation` plus `Fade` for hovers; drop CSS
+   emulation that GPUI now covers.
+
+### R5. Overlays and windows
+
+1. One overlay layer per window: modals (`open_modal::<V>(window, cx, |..| V::new(..))`, dismissed
+   by a `DismissEvent`), toasts and the blocking loader, replacing the four separate hosts.
+2. **Owner decision D1:** keep the error, credential-prompt and update windows as separate OS
+   windows (as today), or show them as modals in the window that triggered them.
+
+### R6. Async hygiene
+
+1. Every long-running operation stores its `Task` on the entity (cancel on drop or on a new run);
+   no detached work that outlives its view except deliberate fire-and-forget (logging).
+2. Blocking file and process work (exports, PNG encoding, installers) runs on the background
+   executor; `Rc<RefCell<..>>` shared state becomes entities where it crosses views.
+
+### R7. Docs and tooling
+
+`CLAUDE.md`, `README.md` and the skills follow each phase (actions/keymap and settings sections in
+`CLAUDE.md` after R2/R3). Add a short `docs/ARCHITECTURE.md` with the entity map and event flow.
+
+## Order
+
+R0 → R1 → R2 → R3 → R4 → R5 → R6, with R7 alongside. R1 goes first among the big steps because the
+upgrades and typed errors touch the same core code; R2 before R3 because actions read and write the
+shared state; R4 is easier once commands are actions. The owner checks the app after R2, R3 and R5.
+
+## Owner decisions
+
+| ID | Question | Default if not answered |
+| --- | --- | --- |
+| D1 | Error / credential prompt / update: separate windows or in-window modals? | Keep windows |
+| D2 | User-editable keymap file (`keymap.json` in the data folder)? | Not now; the keymap is designed so it can be added |
+| D3 | Split `dbplus-app` further (`dbplus-ui` component kit, `dbplus-editor`) if build times grow? | Only if incremental release builds get slow |
+| D4 | Rename crates (for example `db_plus_core`, `db_plus`)? | Keep names |
+
+## Progress
+
+| Step | Status |
+| --- | --- |
+| R0 Hygiene | Not started |
+| R1 Core API and upgrades | Not started |
+| R2 App-wide state | Not started |
+| R3 Actions and keymap | Not started |
+| R4 Views and components | Not started |
+| R5 Overlays and windows | Not started |
+| R6 Async hygiene | Not started |
+| R7 Docs and tooling | Ongoing |

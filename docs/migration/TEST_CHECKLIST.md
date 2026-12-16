@@ -5,6 +5,9 @@
 > `git worktree add ../DataBaseUI-tauri tauri-final`, then follow that folder's `CLAUDE.md`
 > (`bun install --frozen-lockfile`, `bun run "tauri dev"`). Remove it with
 > `git worktree remove ../DataBaseUI-tauri`.
+>
+> The demo examples (`cargo run --example …_demo`) were removed as well: test with the real app
+> (`cargo run --release`) and your own connections. They are in `tauri-final` and earlier commits.
 
 Everything below is built and covered by headless tests, but **nothing has been looked at on screen yet**. Work through it with the React build open beside it. When a row matches the React behaviour and looks the same, tell me and I flip its tracker row to `Done`. When it does not, send me the item ID and what differs.
 

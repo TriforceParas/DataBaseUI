@@ -1,6 +1,6 @@
 # DB+ SQL Manager
 
-A modern, high-performance desktop SQL client built with Tauri, React, and Rust. Designed for safety, speed, and intuitive organization, featuring a unique "Changelog" system for pending edits and a powerful visual tagging system.
+A modern, high-performance native desktop SQL client written in Rust with [GPUI](https://www.gpui.rs/). Designed for safety, speed, and intuitive organization, featuring a unique "Changelog" system for pending edits and a powerful visual tagging system.
 
 ## ✨ Key Features
 
@@ -45,24 +45,17 @@ Never accidentally break production data again.
 ### 🛠️ Developer Tools
 
 - **System Logs**: A dedicated log tab tracks every action, query execution, and error, with status filtering (e.g., "Hide Success") for easy debugging.
-- **Schema Diagram & Management**: visual schema exploration (in progress) and table structure management.
-- **SQL Editor**: Full-featured editor for running raw SQL commands.
+- **Schema Diagram & Management**: an interactive diagram of tables and relationships (pan, zoom, focus, minimap, save as PNG) and a table designer.
+- **SQL Editor**: syntax colours, completion with snippets, a ▶ Run lens above each statement, bracket colouring, multi-cursor editing with Monaco's keys, a command palette (F1), a minimap, and dialect-aware statement splitting.
 
 ---
 
 ## 💻 Tech Stack
 
-- **Frontend**:
-    - **Framework**: React 19 + TypeScript
-    - **Build Tool**: Vite
-    - **Styling**: CSS Modules (scoped & performant)
-    - **UI Components**: Custom-built with `react-icons` and `@dnd-kit` for drag-and-drop interactions.
-
-- **Backend (Desktop)**:
-    - **Core**: Tauri (Rust)
-- **Database Driver**: `sqlx` (Async, type-safe SQL)
-- **Additional Drivers**: Tiberius for SQL Server and rust-oracle/OCI for Oracle
-    - **Local Store**: SQLite (for app configuration, tags, and saved changes).
+- **UI**: [GPUI](https://www.gpui.rs/) with `gpui-kit` components (native windows, GPU-rendered, no webview).
+- **Backend**: `dbplus-core`, a plain Rust library: `sqlx` for PostgreSQL, MySQL and SQLite, Tiberius for SQL Server, rust-oracle/OCI for Oracle.
+- **Local store**: SQLite (`app_data.db`) for connection metadata, tags, saved queries, filters and logs; secrets live in the operating system's keyring.
+- **Packaging**: `cargo-packager` (NSIS, `.app`/DMG, `.deb`, AppImage) and `cargo-generate-rpm`; updates use the same signed `latest.json` format as the earlier Tauri builds.
 
 ---
 
@@ -70,91 +63,49 @@ Never accidentally break production data again.
 
 ### Prerequisites
 
-- Bun 1.3.14
 - Rust (latest stable)
-- Tauri's platform prerequisites for your operating system
+- Linux: `libxkbcommon`, `libxkbcommon-x11`, Wayland, Vulkan, fontconfig, FreeType and D-Bus development packages (see `.github/workflows/ci.yml` for the Ubuntu list; on Fedora: `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel dbus-devel`)
 - Oracle Instant Client 11.2 or newer when using Oracle connections (not required for the other engines)
-- VS Code (Recommended) with Tauri + rust-analyzer extensions.
 
-### Installation
+### Build and run
 
-1. Clone the repository:
+```bash
+git clone https://github.com/TriforceParas/DataBaseUI.git
+cd DataBaseUI
+cargo run --release
+```
 
-    ```bash
-    git clone https://github.com/TriforceParas/DataBaseUI.git
-    cd DataBaseUI
-    ```
-
-2. Install frontend dependencies:
-
-    ```bash
-    bun install --frozen-lockfile
-    ```
-
-3. Run the desktop app in development:
-
-    ```bash
-    bun run tauri:dev:windows   # Windows and macOS
-    bun run "tauri dev"         # Linux
-    ```
-
-    Both build the frontend first, because `tauri.conf.json` does not start Vite on its own (plain `bun tauri dev` would load a stale `dist/`). The Linux script also puts the frontend and Cargo output in `/tmp`, which avoids build failures when the repository is on a mounted drive.
-
-4. Build for production:
-
-    ```bash
-    bun tauri build
-    ```
+Use release builds for day-to-day work: debug GPUI builds are large and render slowly.
 
 ### Quality checks
 
 ```bash
-bun run verify
-cd src-tauri
-cargo fmt --check
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
+cargo fmt --all --check
+cargo clippy --workspace --locked --release --all-targets -- -D warnings
+cargo test --workspace --locked --release
 ```
 
-The frontend command checks Prettier, ESLint, TypeScript, Vitest, and the production bundle. The same checks run for pull requests and pushes to `main`.
+CI runs the same checks on Linux, Windows and macOS. Optional live suites run against real servers: see `docs/migration/TESTING_GUIDE.md`.
 
 ## Architecture
 
-- `src/api/` is the typed renderer-to-Tauri boundary. Direct `invoke` calls are restricted to its low-level client.
-- `src/features/` owns domain models and scoped workspace providers.
-- `src/hooks/` coordinates application workflows without embedding IPC command strings in components.
-- Heavy Monaco, schema-diagram, table-creator, and auxiliary-window code is route/feature lazy-loaded.
-- `src-tauri/src/commands/` keeps stable Tauri command contracts; `src-tauri/src/services/` owns testable query, filter, and schema policies.
+- `crates/dbplus-core`: everything that is not UI. Engine pools and sessions, the catalog, SQL generation and query policy (`services/`), the app store and its migrations, the keyring vault, SSH tunnels, preferences and the updater manifest. No GPUI dependency.
+- `crates/dbplus-app`: the GPUI app. `shell.rs` opens the windows; `welcome/`, `connection_editor/`, `vault/` and `aux_windows/` are the separate windows; `workspace/` is the connection window (sidebar, tabs, data grid, query editor, changelog, schema diagram, table designer); `theme/` and `ui/` hold tokens, fonts, icons and shared widgets.
+- `docs/migration/` records how the app was moved from Tauri + React to GPUI, with the parity spec and tracker.
 
 ## 📄 License
 
-[MIT](LICENSE)
+MIT
 
 ## Signed software updates
 
-DB+ updates itself from GitHub Releases, at no cost: Actions minutes and Release downloads are free for public repositories.
+DB+ updates itself from GitHub Releases.
 
-- On launch, DB+ checks `latest.json` on the newest (non-pre-release) GitHub Release. Offline or failed checks are silent and never block startup.
+- On launch, an installed copy checks `latest.json` on the newest (non-pre-release) GitHub Release. Offline or failed checks are silent and never block startup.
 - If a newer version exists, an update window shows the release notes with **Update and restart**, **Later**, or **Skip this version**. "Check for updates" on the start screen checks on demand.
-- Every download is verified against the public key embedded in `src-tauri/tauri.conf.json` before it is installed. Windows installs the NSIS package silently in the background, macOS replaces the app bundle, and Linux updates the AppImage or, for `.deb`/`.rpm` installs, the package (your system asks for your password).
-
-### Windows install
-
-Windows users download the NSIS installer (`*_x64-setup.exe`) or the MSI from the release. Auto-updates use the NSIS package, so Add/Remove Programs and the uninstaller behave as usual.
+- Every download is verified against the public key built into the app before it is installed. Windows runs the NSIS installer passively, macOS replaces the app bundle, and Linux replaces the AppImage or, for `.deb`/`.rpm` installs, the package (your system asks for your password).
+- Installs of the earlier Tauri builds use the same key and manifest, so they update to these builds, and settings, connections and saved passwords carry over.
 
 ### Publishing a release
 
-1. One-time setup: add `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`) to the repository's Actions secrets. They must match the public key in `tauri.conf.json`. Keep the private key safe: if it is lost, installed copies can no longer be updated.
-2. Commit your changes on `main`, then bump the version, tag, and push:
-
-    ```bash
-    bun run version:sync 0.2.0   # package.json, tauri.conf.json, Cargo.toml, Cargo.lock
-    git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-    git commit -m "Release v0.2.0"
-    git tag v0.2.0
-    git push origin main v0.2.0
-    ```
-
-3. The tag starts **Signed desktop release** in GitHub Actions (it can also be started by hand from the Actions tab). It runs the quality gate, then builds, signs, and publishes Windows (NSIS and MSI), macOS (universal DMG), and Linux (AppImage, DEB, RPM) together with the `latest.json` the updater reads. Each platform uploads to the release on its own, so if one platform's build fails, check the run before announcing the release.
-
-Versions with a suffix (`0.3.0-beta.1`) are published as pre-releases, which installed apps ignore. Builds are not code-signed by Apple or Microsoft (that costs money), so the first install shows a Gatekeeper or SmartScreen warning; updates afterwards install normally.
+See [docs/RELEASING.md](docs/RELEASING.md). In short: one-time, add `TAURI_SIGNING_PRIVATE_KEY` (and its password) to the repository's Actions secrets; then bump the version in `crates/dbplus-app/Cargo.toml`, commit, and push a `v<version>` tag. Versions with a suffix (`1.0.0-Snapshot-1`) are published as pre-releases, which installed apps ignore. Builds are not code-signed by Apple or Microsoft, so the first install shows a Gatekeeper or SmartScreen warning.

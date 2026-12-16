@@ -1,5 +1,11 @@
 # GPUI Migration: Owner Test Checklist
 
+> **Tauri has been removed (Phase 9).** The React app is no longer in the tree. To run it as a
+> reference, check out the last commit that has it into a separate folder:
+> `git worktree add ../DataBaseUI-tauri tauri-final`, then follow that folder's `CLAUDE.md`
+> (`bun install --frozen-lockfile`, `bun run "tauri dev"`). Remove it with
+> `git worktree remove ../DataBaseUI-tauri`.
+
 Everything below is built and covered by headless tests, but **nothing has been looked at on screen yet**. Work through it with the React build open beside it. When a row matches the React behaviour and looks the same, tell me and I flip its tracker row to `Done`. When it does not, send me the item ID and what differs.
 
 IDs refer to [`FEATURE_TRACKER.md`](./FEATURE_TRACKER.md); visual targets are in [`UI_PARITY_SPEC.md`](./UI_PARITY_SPEC.md).
@@ -99,7 +105,7 @@ IDs refer to [`FEATURE_TRACKER.md`](./FEATURE_TRACKER.md); visual targets are in
 
 - [ ] Welcome footer: "Check for updates" spins, then says "Up to date", "Update available" or "Couldn’t check for updates" (expected until a full release has a `latest.json`).
 - [ ] Installed copies check once at launch (quietly; a skipped version stays quiet); `cargo run` builds do not.
-- [ ] End to end on Linux, see `RELEASING.md` "Trying an update locally": the update window shows the notes, Update downloads with progress, the AppImage is replaced and relaunches as the new version.
+- [ ] End to end on Linux, see `docs/RELEASING.md` "Trying an update locally": the update window shows the notes, Update downloads with progress, the AppImage is replaced and relaunches as the new version.
 - [ ] Installers from a `GPUI release` run (draft): AppImage, .deb and .rpm install and start; the Windows setup installs per user and the app starts; the macOS .dmg opens (unsigned: right-click, then Open).
 
 ## 10. What to send back

@@ -650,9 +650,9 @@ Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The 
 | D-11 | Oracle Instant Client runtime note retained                                                                       | In progress |
 | D-12 | Manual parity pass (port `ideas/test.md` checklist)                                                               | Not started |
 | D-13 | Security re-audit; update `ideas/SECURITY_AUDIT.md`                                                               | In progress |
-| D-14 | Delete `src/`, `src-tauri/`, `index.html`, `public/`, JS toolchain files                                          | Not started |
-| D-15 | Rewrite README.md and CLAUDE.md                                                                                   | Not started |
-| D-16 | Rewrite `.claude/skills/*` (add-tauri-command → obsolete; verify, engine-support, app-db-migration updated)       | Not started |
+| D-14 | Delete `src/`, `src-tauri/`, `index.html`, `public/`, JS toolchain files                                          | In progress |
+| D-15 | Rewrite README.md and CLAUDE.md                                                                                   | In progress |
+| D-16 | Rewrite `.claude/skills/*` (add-tauri-command → obsolete; verify, engine-support, app-db-migration updated)       | In progress |
 | D-17 | Existing users' `app_data.db`, keyring entries and settings carry over (localStorage prefs migration best-effort) | In progress |
 | D-18 | Merge `gpui-migration` → `main` in one go (owner decision); release `1.0.0-Snapshot-1`                            | Not started |
 

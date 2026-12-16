@@ -11,9 +11,6 @@ publish = false
 [package.metadata.generate-rpm]
 assets = []
 
-# Standalone until Phase 9 (see dbplus-core/Cargo.toml). The lockfiles merge once src-tauri is removed.
-[workspace]
-
 [dependencies]
 dbplus-core = { path = "../dbplus-core" }
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages", "x11"] }

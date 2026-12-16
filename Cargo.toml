@@ -1,0 +1,5 @@
+# DB+ SQL Manager: the backend library (`dbplus-core`) and the GPUI desktop app (`dbplus-app`).
+[workspace]
+resolver = "2"
+members = ["crates/dbplus-core", "crates/dbplus-app"]
+default-members = ["crates/dbplus-app"]

@@ -1,6 +1,0 @@
-{
-  "build": {
-    "frontendDist": "/tmp/databaseui-dist",
-    "beforeDevCommand": null
-  }
-}

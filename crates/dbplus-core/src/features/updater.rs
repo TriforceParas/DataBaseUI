@@ -4,14 +4,15 @@
 //! The manifest is Tauri v2's `latest.json` (published by `tauri-action`):
 //! `{ "version", "notes", "pub_date", "platforms": { "<os>-<arch>[-<installer>]": { "signature",
 //! "url" } } }`. `signature` is the base64 of a minisign signature file; the public key is the
-//! base64 of a minisign public key file (`plugins.updater.pubkey` in `tauri.conf.json`).
+//! base64 of a minisign public key file (the Tauri app's `plugins.updater.pubkey`).
 
 use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use serde::Deserialize;
 
-/// The update endpoint and key of `src-tauri/tauri.conf.json` (`plugins.updater`).
+/// The update endpoint and public key, unchanged from the Tauri app's updater config (so its
+/// installs and these builds update from the same releases).
 pub const ENDPOINT: &str =
     "https://github.com/TriforceParas/DataBaseUI/releases/latest/download/latest.json";
 pub const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFERjg4QTMyNzQwNEUxNjQKUldSazRRUjBNb3I0SFVpREFYUlp5cXEvVTJOaGVja2FCRkRETnlOK0xkUlZTeGIxcjZMclgxaXIK";

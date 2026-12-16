@@ -2,75 +2,60 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-DB+ SQL Manager: a Tauri 2 desktop SQL client. React 19 + TypeScript (Vite) renderer in `src/`, Rust backend in `src-tauri/`. Package manager is **Bun** (`bun@1.3.14`).
+DB+ SQL Manager: a native desktop SQL client written in Rust with GPUI (via `gpui-kit` 0.13). It is a Cargo workspace with two crates: `crates/dbplus-core` (everything that is not UI) and `crates/dbplus-app` (the GPUI app, binary `dbplus-app`). It replaced a Tauri 2 + React app; the last commit with that app is tagged `tauri-final`, and `docs/migration/` records the port.
 
 ## Commands
 
-Frontend (run from repo root):
+Run from the repo root. Always build and test in **release**: debug GPUI builds are huge and render and test very slowly. The repo usually sits on a mounted NTFS drive, so keep build output off it:
 
 ```bash
-bun install --frozen-lockfile
-bun run dev                  # Vite only, port 1420 (strictPort)
-bun run typecheck            # tsc --noEmit
-bun run lint                 # eslint src scripts vite.config.ts vitest.setup.ts
-bun run format:check         # prettier (bun run format to write)
-bun run test --run           # vitest once (bare `bun run test` watches)
-bun run test --run src/api/api.contract.test.ts   # single file
-bun run test --run -t "pattern"                   # single test by name
-bun run build                # tsc + vite build + scripts/check-bundle-size.mjs (fails on bundle budget)
-bun run verify               # format:check + lint + typecheck + tests + build (what CI runs)
+export CARGO_TARGET_DIR=$HOME/.cache/databaseui-spike-target
+cargo run --release                                                    # the app
+cargo fmt --all --check
+cargo clippy --workspace --locked --release --all-targets -- -D warnings
+cargo test --workspace --locked --release
+cargo test -p dbplus-core --release <name_filter>                     # one crate / filter
+cargo test -p dbplus-app --release --test query_view                  # one integration test file
 ```
 
-Backend (run from `src-tauri/`), also enforced in CI:
+CI (`.github/workflows/ci.yml`) runs fmt, Clippy and tests on Ubuntu 22.04, Windows and macOS. The `verify` skill mirrors it. Opt-in live suites run against real servers (`DBPLUS_TEST_MYSQL`, `DBPLUS_TEST_POSTGRES`; see `docs/migration/TESTING_GUIDE.md`); they create and drop their own `dbplus_test_…` databases.
 
-```bash
-cargo fmt --check
-cargo test --locked                      # tests are inline #[cfg(test)] modules
-cargo test --locked <name_filter>        # single test
-cargo clippy --locked --all-targets -- -D warnings
-```
-
-Desktop app:
-
-- `tauri.conf.json` has `beforeDevCommand: null` and no `devUrl`, so `bun tauri dev` loads the already-built `frontendDist` (`../dist`) and does **not** start Vite. Use a script that builds first: `bun run tauri:dev:windows` (Windows/macOS: `build:dev` then `tauri dev`) or the Linux script below.
-- `bun run "tauri dev"` (script name contains a space) builds the frontend to `/tmp/databaseui-dist` and runs Tauri with `CARGO_TARGET_DIR=/tmp/databaseui-tauri-target` using `src-tauri/tauri.linux-dev.conf.json`. This exists because the repo lives on a mounted drive.
-- `bun run version:sync` syncs the version across package.json, Cargo.toml and tauri.conf.json (used by the release workflow).
-- Oracle connections need Oracle Instant Client at runtime; other engines don't.
+Linux builds need the xkbcommon (incl. x11), Wayland, Vulkan, fontconfig, FreeType and D-Bus development packages. Oracle connections need Oracle Instant Client at run time; other engines need nothing extra.
 
 ## Architecture
 
-### Renderer → backend boundary
+### `dbplus-core` (no GPUI dependency)
 
-- All IPC goes through `src/api/client.ts` (`invokeCommand`). ESLint forbids importing `invoke` from `@tauri-apps/api/core` anywhere else. Add new commands as typed functions in the matching feature client in `src/api/*.ts` (re-exported from `src/api/index.ts` / `commands.ts`), never as raw `invoke` calls in components or hooks.
-- `src/api/api.contract.test.ts` pins command names and argument payloads for every client function. When you add or change a command, update this test.
-- On the Rust side, each command must be listed in **three** places: the `COMMANDS` array in `src-tauri/build.rs` (which generates its `allow-<name>` permission), `tauri::generate_handler![...]` in `src-tauri/src/lib.rs`, and the `capabilities/*.json` of each window that calls it. Capabilities are least-privilege per window. Tauri converts camelCase JS argument keys to snake_case Rust parameters. The `add-tauri-command` skill has the full checklist.
+- `db/`: `pool.rs` `PoolWrapper` is an enum over the engine connections (sqlx pools for MySQL, Postgres, SQLite; a mutex-wrapped Tiberius client for SQL Server; a mutex-wrapped `oracle::Connection`). Engine-specific behaviour is a `match` on it, so engine support touches every arm. For the sqlx engines use `pool.execute(sql, &args)` / `pool.execute_all(&statements)`. `session.rs` holds `session:<uuid>` handles, `get_connection` / `get_write_connection` and the per-session policy; `state.rs` the shared `AppState`; `app_store.rs` `init_db` creates and migrates the app's own SQLite store (see the `app-db-migration` skill).
+- `ops/`: the operations the UI calls (connections, credentials/vault, CRUD, DDL, filters, saved queries, tags, logging, SSH, TLS). `services/`: pure, unit-tested SQL generation and policy (`filter_sql`, `schema_sql`, `ddl_sql`, `query_policy`, `cell_format`, `cloud_postgres`, `sql_split`, `sql_format`). Put dialect-specific SQL in `services/`, not in `ops/`.
+- `catalog.rs` is the single source for listing tables and databases (system objects hidden, names sorted).
+- `features/`: domain models shared with the UI. `engines.rs` is the per-engine capability table (`grid_write`, `schema_write`, `ssh_tunnel`, …); gate features on `Engine::supports`, never on ad-hoc `db_type` checks. SQL Server and Oracle have write workflows disabled. `completion*.rs` is the SQL completion model, `updater.rs` the release manifest and signature check.
+- `prefs.rs`: `settings.json` (theme, zoom, fonts, change-log switch, remembered tabs), fail-open; `prefs_import.rs` imports the Tauri app's webview preferences on the first launch.
+- Transaction-mode poolers (Supabase port 6543, Neon `-pooler` hosts) get `statement_cache_capacity(0)` and cannot be used for read-only profiles. Detection uses the profile's real host/port (`cloud_postgres::is_transaction_pooler`), since through an SSH tunnel the pool only sees `127.0.0.1`.
 
-### Frontend layout
+### `dbplus-app` (GPUI)
 
-- `src/App.tsx` routes on the URL query string: `?window=connection|vault|error|credential-prompt|update-notification` renders that auxiliary window, `?mode=loading` renders the screenshot progress window, and anything else renders `src/app/MainApplication.tsx`. Each Tauri window is the same bundle with a different query string. Heavy modules (Monaco, schema diagram, table creator, aux windows) are lazy-loaded to stay within the bundle-size budget.
-- `src/hooks/` holds workflow hooks (tabs, session, table data, change manager, schema ops, and so on). `src/features/` holds domain models and providers:
-    - `features/workspace/WorkspaceContext.tsx` splits the `MainLayout` prop surface into scoped contexts (shell, connection, …) so components don't prop-drill.
-    - `features/connections/engineCapabilities.ts` is the per-engine capability matrix (`gridWrite`, `schemaWrite`, `sshTunnel`, …). The UI gates features on it; SQL Server and Oracle currently have write workflows disabled. Check capabilities here instead of branching on `dbType` ad hoc.
-- Dropdown menus use `components/common/MenuButton` (owns its open state, closes on outside click/Escape). Don't hand-roll menus or thread open-menu state through props.
-- Styling is CSS Modules (`src/styles/*.module.css`) with theme variables. Themes are JSON files in `src/themes/`, applied by `utils/themeUtils.ts`.
-- Linux renders with WebKitGTK, which is far more sensitive than WebView2 to compositing hacks. Don't add `translateZ(0)`, `preserve-3d`, `will-change`, or `backdrop-filter`, and don't apply transforms to large containers when they would be no-ops (e.g. `scale(1)`). Removing these took grid scrolling in WebKitGTK from ~35 to 60 fps.
-- Edits to grid data are not applied immediately. They are queued as pending changes (`useChangeManager`) and previewed and applied in a batch through `preview_batch_changes` / `apply_batch_changes`.
-- **Never use `window.alert` / `confirm` / `prompt`** (ESLint enforces this). `tauri-plugin-dialog` replaces `window.confirm` with an async function, so `if (!confirm(...))` never cancels, and macOS WebKit does not implement `prompt`. Use `alertDialog`, `confirmDialog`, or `typedConfirmDialog` from `components/common/dialogService.ts`; `<DialogHost />` in `App.tsx` renders them in every window.
+- `main.rs` first acts as an OpenSSH askpass helper when `DBPLUS_SSH_ASKPASS_KEY_ID` is set (answers and exits without opening a window). `app.rs` boots (`startup::boot`: app store, preferences, tokio runtime; fails closed), applies the theme and fonts, binds global keys and opens the main window.
+- `shell.rs` opens and tracks the separate OS windows (`windows.rs` `WindowKind`: main/welcome, workspace per connection, connection editor, vault, credential prompt, error, update). Every window root hosts dialogs, toasts, loaders and context menus.
+- `backend.rs` bridges to the tokio runtime: `services.backend.call(|state| async { … })` returns a future to await in `cx.spawn`. Never block the UI thread on `block_on`.
+- `workspace/`: the connection window (sidebar, tab bar, data grid, query editor in `query/`, changelog and pending changes, filter modal, schema diagram, table designer, database manager, logs, preferences).
+- `theme/` (tokens from the JSON themes in `assets/themes/`, embedded by `build.rs`), `ui/` (fonts, icons, easing/motion, hover transitions, loaders, buttons). Sizes go through `ui::r(px)` so the whole UI follows the zoom setting.
+- `updater.rs`: launch and on-demand update checks, download, verify, install, relaunch. `packaging/`: installer config and scripts (see `docs/RELEASING.md`).
 
-### Rust backend (`src-tauri/src/`)
+### Conventions
 
-- `commands/` holds the Tauri command handlers and their stable contracts. `services/` holds pure, unit-tested SQL-generation and policy code (`filter_sql`, `schema_sql`, `ddl_sql` for table/database DDL, `query_policy`, `cell_format` for grid display text, `cloud_postgres` for Supabase/Neon endpoint rules). Put dialect-specific SQL building in `services/` rather than in command handlers.
-- `db/` (everything re-exported from `db/mod.rs`, so callers use `crate::db::…`):
-    - `pool.rs`: `PoolWrapper` is an enum over the engine connections: sqlx pools for MySQL, Postgres and SQLite, a mutex-wrapped Tiberius client for MSSQL, and a mutex-wrapped `oracle::Connection`. Engine-specific behavior is a `match` on this enum, so adding engine support means touching each match arm. For the three sqlx engines, run statements with `pool.execute(sql, &args)` / `pool.execute_all(&statements)` (transactional on Postgres/SQLite) instead of writing a bind-and-execute block per engine.
-    - `session.rs`: opaque `session:<uuid>` handles, `get_connection` / `get_write_connection`, and the per-session policy. `state.rs`: the Tauri-managed `AppState`.
-    - `app_store.rs`: `init_db` creates and migrates the app's own local SQLite store (`app_data.db` in the app data dir, permissions 0700/0600). It holds connection metadata, tags, saved queries and functions, filters, and logs. Migrations are inline SQL in `init_db`, not migration files. Startup fails closed if it errors, so multi-step migrations run in a transaction and add-column steps ignore only "duplicate column" errors (`add_column_if_missing`).
-- `catalog.rs` is the single source for listing tables and databases (system objects hidden, names sorted); the sidebar and `get_tables`/`get_databases` both use it.
-- Transaction-mode poolers (Supabase port 6543, Neon `-pooler` hosts) get `statement_cache_capacity(0)` and cannot be used for read-only profiles, because session `SET`s do not survive between transactions. Detection uses the profile's real host/port (`cloud_postgres::is_transaction_pooler`), since through an SSH tunnel the pool only sees `127.0.0.1`.
-- Secrets (DB passwords, SSH passphrases) live in the OS keyring (`keyring` crate) and are referenced by credential, SSH-key and TLS IDs. They are never stored in SQLite or exported in connection profiles. Use `Zeroizing` for secret strings.
-- `main.rs` also serves as an OpenSSH askpass helper (`run_ssh_askpass`) when `DBPLUS_SSH_ASKPASS_KEY_ID` is set. In that case it answers the passphrase request and exits without starting Tauri.
+- Grid edits are queued as pending changes (`workspace/changes.rs`) and previewed and applied in a batch through the changelog, unless the change log is switched off.
+- Confirmations and prompts go through `dialogs::alert` / `confirm` / `typed_confirm`; notices through `toasts::show`; dropdowns through `menu::MenuButton` and the themed `select`. Don't hand-roll overlays.
+- Animations check `cx.reduce_motion()` (`ui/motion.rs` sets it from the OS) and use `cx.background_executor().now()`, not `Instant::now()`, so tests can drive the clock. Hover transitions use `ui::hover_fade::Fade`.
+- Icons are SVGs in `assets/app-icons/` named by the `AppIcon` enum (`ui/icon_names.rs`); add a glyph by adding both.
+- GPUI gotchas: `use gpui_kit::*` inside a test module shadows `#[test]` (import names explicitly); absolute overlay layers need `.top_0().left_0()`; no items after a `#[cfg(test)]` module (Clippy); integration tests need `dbplus_app::app::bind_global_keys` for key bindings and `window.activate_window()` before focus-dependent assertions.
+
+### Security rules
+
+- Secrets (database passwords, SSH passphrases and keys, TLS key material) live only in the OS keyring (`keyring` crate), referenced by IDs. Never store them in SQLite, `settings.json`, logs or exported profiles. Use `Zeroizing` for secret strings.
+- Tests must never touch the real keyring (use `keyring::mock`) or the real app data folder (use temp dirs; `startup::boot_in(dir, None)`).
+- `ideas/SECURITY_AUDIT.md` (local, gitignored) holds the audit and open findings.
 
 ## Releases
 
-Release steps are in the README: `bun run version:sync <version>`, commit, tag `v<version>`, push. The tag (or a manual `workflow_dispatch` with a version) triggers `.github/workflows/release.yml`: a verify job (same gates as CI), then one `tauri-action` job per OS (Windows x64 NSIS+MSI, macOS universal, Linux AppImage/DEB/RPM) that syncs the version from the tag, refuses to run without `TAURI_SIGNING_PRIVATE_KEY` (must match the pubkey in `tauri.conf.json`), and publishes straight to the GitHub release with `updaterJsonPreferNsis`. Versions with a `-suffix` publish as pre-releases. The Windows updater uses Tauri's default `installMode` (passive: progress bar, no prompts). In the app, `utils/updateManager.ts` checks at launch (main window only) and on demand, honours "skip this version", and opens the `update-notification` window, which downloads, verifies, installs, and relaunches.
-
-The custom Windows installer (`setup/`, "DB+ Setup") and `scripts/release.mjs` / `scripts/verify-updater-manifest.mjs` were lost to disk corruption in Nov 2026 and removed from the build config. Recovered fragments of `setup/` (Rust crate, `index.html`, `vite.config.ts`, `main.tsx`; not `SetupApp.tsx`, `api.ts`, `global.css`) are in `~/Backups/DataBaseUI-2026-12-02/recovered-setup/`.
+`docs/RELEASING.md`. In short: bump `version` in `crates/dbplus-app/Cargo.toml`, `cargo update -w`, commit, push a `v<version>` tag. `.github/workflows/release.yml` runs CI, builds NSIS (Windows), universal `.app`/DMG (macOS, unsigned), `.deb`/`.rpm`/AppImage (Linux), signs the updater files with `TAURI_SIGNING_PRIVATE_KEY` (the Tauri app's key, so its installs update to these builds) and writes `latest.json`. Versions with a `-suffix` are pre-releases, which the updater ignores. A manual run from the Actions tab creates a draft.

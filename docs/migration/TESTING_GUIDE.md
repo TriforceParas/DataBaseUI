@@ -1,5 +1,11 @@
 # GPUI Migration: How to Test Everything Before Phase 9
 
+> **Tauri has been removed (Phase 9).** The React app is no longer in the tree. To run it as a
+> reference, check out the last commit that has it into a separate folder:
+> `git worktree add ../DataBaseUI-tauri tauri-final`, then follow that folder's `CLAUDE.md`
+> (`bun install --frozen-lockfile`, `bun run "tauri dev"`). Remove it with
+> `git worktree remove ../DataBaseUI-tauri`.
+
 Phase 9 deletes `src/`, `src-tauri/` and the Tauri config. Once that happens you can no longer run the old app beside the new one. This guide shows how to prove the GPUI build matches the old one first.
 
 - **What to test:** [`TEST_CHECKLIST.md`](./TEST_CHECKLIST.md) lists the items and [`FEATURE_TRACKER.md`](./FEATURE_TRACKER.md) holds the IDs.

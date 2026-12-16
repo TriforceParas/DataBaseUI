@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-/// Bundle identifier of the shipped app (`tauri.conf.json`); also the data folder name.
+/// Bundle identifier of the shipped app (unchanged from the Tauri builds); also the data folder name.
 pub const APP_IDENTIFIER: &str = "com.dbplus.sqlmanager";
 
 /// The app data directory: Linux `~/.local/share/<id>`, macOS `~/Library/Application Support/<id>`,
@@ -26,12 +26,5 @@ mod tests {
             dir.file_name().and_then(|n| n.to_str()),
             Some(APP_IDENTIFIER)
         );
-    }
-
-    /// Guards against the identifier drifting from the Tauri config.
-    #[test]
-    fn identifier_matches_tauri_config() {
-        let config = include_str!("../../../src-tauri/tauri.conf.json");
-        assert!(config.contains(&format!("\"identifier\": \"{APP_IDENTIFIER}\"")));
     }
 }

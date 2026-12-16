@@ -97,7 +97,7 @@ CI runs the same checks on Linux, Windows and macOS. Optional live suites run ag
 
 ## 📄 License
 
-MIT
+MIT: see [LICENSE](LICENSE).
 
 ## Signed software updates
 

@@ -41,6 +41,12 @@ pub fn run() {
                     crate::ui::fonts::apply(cx);
                     bind_global_keys(cx);
                     crate::shell::open_main_window(cx);
+                    // D-05: like the Tauri app, check once at launch from the main window, but only
+                    // for an installed copy (a build run from its target directory has nothing to
+                    // replace and would prompt on every start).
+                    if crate::updater::installer().is_some() {
+                        crate::shell::check_for_updates(false, cx);
+                    }
                 }
             }
             cx.activate(true);

@@ -93,8 +93,33 @@ fn on_welcome(event: &WelcomeEvent, _window: &mut Window, cx: &mut App) {
         WelcomeEvent::OpenVault => open_vault(cx),
         WelcomeEvent::PromptCredential { id, name } => open_prompt(*id, name.clone(), cx),
         WelcomeEvent::Connect(connection) => open_workspace((**connection).clone(), None, cx),
-        WelcomeEvent::CheckForUpdates => {}
+        WelcomeEvent::CheckForUpdates => check_for_updates(true, cx),
     }
+}
+
+/// D-05: a quiet check at launch (main window only) or one from the welcome footer; the result
+/// shows in the footer.
+pub fn check_for_updates(manual: bool, cx: &mut App) {
+    let welcome = cx.try_global::<Open>().and_then(|o| o.welcome.clone());
+    if let Some((_, weak)) = &welcome {
+        if manual {
+            let _ = weak.update(cx, |w, cx| w.set_checking_update(true, cx));
+        }
+    }
+    crate::updater::check_and_prompt(
+        manual,
+        move |result, cx| {
+            let Some((_, weak)) = welcome else {
+                return;
+            };
+            // A quiet launch check only speaks up when there is something to install.
+            let label = crate::updater::footer_label(result);
+            if manual || label.1 {
+                let _ = weak.update(cx, |w, cx| w.set_update_result(Some(label), cx));
+            }
+        },
+        cx,
+    );
 }
 
 fn refresh_welcome(cx: &mut App) {
@@ -220,11 +245,17 @@ pub fn open_prompt(id: i64, name: String, cx: &mut App) {
 }
 
 /// The update window; the updater (Phase 9) drives the returned view.
-pub fn open_update_window(current: String, new: String, cx: &mut App) {
+pub fn open_update_window(
+    current: String,
+    new: String,
+    setup: impl FnOnce(&Entity<crate::aux_windows::UpdateWindow>, &mut App) + 'static,
+    cx: &mut App,
+) {
     let options = WindowKind::UpdateNotification.options(None, cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::app::apply_zoom(window, cx);
         let view = cx.new(|_| crate::aux_windows::UpdateWindow::new(current, new));
+        setup(&view, cx);
         cx.new(|cx| WindowRoot::new(view, window, cx))
     })
     .detach_and_log_err(cx);

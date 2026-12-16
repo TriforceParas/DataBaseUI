@@ -13,3 +13,4 @@ pub mod relative_time;
 pub mod row_identifier;
 pub mod sensitive;
 pub mod table_creator;
+pub mod updater;

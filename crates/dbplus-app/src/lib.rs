@@ -17,6 +17,7 @@ pub mod theme;
 pub mod theme_picker;
 pub mod toasts;
 pub mod ui;
+pub mod updater;
 pub mod vault;
 pub mod welcome;
 pub mod windows;

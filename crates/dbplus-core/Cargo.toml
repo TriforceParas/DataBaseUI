@@ -27,6 +27,9 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 uuid = { version = "1", features = ["v4"] }
 zeroize = "1"
 base64 = "0.22"
+# D-05/06: the Tauri updater's manifest and minisign signatures (minisign-verify has no dependencies).
+minisign-verify = "0.2"
+semver = "1"
 urlencoding = "2"
 dirs = "6"
 regex = "1"

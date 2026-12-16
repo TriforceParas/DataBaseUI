@@ -641,8 +641,8 @@ Found by the live suites (`tests/live_mysql.rs`, `tests/live_postgres.rs`). The 
 | D-02 | macOS universal build, signing and notarization                                                                   | Not started |
 | D-03 | Linux AppImage, DEB, RPM                                                                                          | Not started |
 | D-04 | App icons and metadata (identifier, version sync script in Rust/shell)                                            | Not started |
-| D-05 | Updater: check at launch and on demand, skip version, release notes, download/verify/install/relaunch             | Not started |
-| D-06 | Same signing key as Tauri (`TAURI_SIGNING_PRIVATE_KEY` pubkey); manifest compatible or migrated                   | Not started |
+| D-05 | Updater: check at launch and on demand, skip version, release notes, download/verify/install/relaunch             | In progress |
+| D-06 | Same signing key as Tauri (`TAURI_SIGNING_PRIVATE_KEY` pubkey); manifest compatible or migrated                   | In progress |
 | D-07 | Upgrade path tested: last Tauri release → GPUI release                                                            | Not started |
 | D-08 | Pre-release versions for `-suffix` tags                                                                           | Not started |
 | D-09 | New `ci.yml`: fmt, clippy, tests on Linux/Windows/macOS                                                           | In progress |

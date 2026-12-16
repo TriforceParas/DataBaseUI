@@ -331,10 +331,9 @@ impl Render for FilterModal {
                 spread_radius: px(0.0),
                 inset: false,
             }])
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(FilterModalEvent::Cancel);
-                }
+            .key_context(crate::keymap::context::MODAL)
+            .on_action(cx.listener(|_, _: &crate::actions::popup::Cancel, _, cx| {
+                cx.emit(FilterModalEvent::Cancel)
             }))
             .child(
                 h_flex()

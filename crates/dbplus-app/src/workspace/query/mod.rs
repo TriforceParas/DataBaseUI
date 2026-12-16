@@ -12,4 +12,4 @@ pub mod save_dialog;
 pub mod snippet;
 pub mod view;
 
-pub use view::{bind_keys, QueryView, QueryViewEvent};
+pub use view::{QueryView, QueryViewEvent};

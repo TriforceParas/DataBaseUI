@@ -335,12 +335,10 @@ impl Render for ColumnPicker {
                         this.close(cx);
                     }
                 }))
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        this.close(cx);
-                    }
-                }));
+                .key_context(crate::keymap::context::POPUP)
+                .on_action(
+                    cx.listener(|this, _: &crate::actions::popup::Cancel, _, cx| this.close(cx)),
+                );
             deferred(panel).with_priority(100)
         });
 

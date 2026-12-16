@@ -40,6 +40,30 @@ async fn ctrl_plus_minus_zero_change_and_persist_the_zoom(cx: &mut TestAppContex
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[gpui::test]
+async fn the_zoom_actions_change_the_zoom(cx: &mut TestAppContext) {
+    use dbplus_app::actions::app::{ZoomIn, ZoomReset};
+    cx.executor().allow_parking();
+    let dir = std::env::temp_dir().join(format!("dbplus-zoom-actions-{}", std::process::id()));
+    let booted = boot_in(&dir, None).expect("boot");
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        dbplus_app::app::install_globals(booted, cx);
+        bind_global_keys(cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        apply_zoom(window, cx);
+        Blank
+    });
+    let rem =
+        |cx: &mut gpui::VisualTestContext| cx.update(|window, _| f32::from(window.rem_size()));
+    cx.dispatch_action(ZoomIn);
+    assert!((rem(cx) - 17.6).abs() < 0.01, "got {}", rem(cx));
+    cx.dispatch_action(ZoomReset);
+    assert_eq!(rem(cx), 16.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 struct Probe(std::rc::Rc<std::cell::Cell<f32>>);
 impl Render for Probe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {

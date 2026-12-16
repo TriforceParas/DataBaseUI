@@ -6,6 +6,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::actions::popup;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::r;
 
@@ -280,7 +281,7 @@ impl Render for CommandPalette {
         };
         v_flex()
             .id("command-palette")
-            .key_context("CommandPalette")
+            .key_context(crate::keymap::context::COMMAND_PALETTE)
             .w(r(WIDTH))
             .max_w(relative(0.9))
             .p(r(6.0))
@@ -291,20 +292,16 @@ impl Render for CommandPalette {
             .bg(hsla(t.bg_secondary))
             .shadow(crate::ui::shadow::lg())
             .text_size(r(13.0))
-            // Up/Down/Escape reach the palette before the field would handle them.
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                let k = &event.keystroke;
-                if k.modifiers.modified() {
-                    return;
-                }
-                match k.key.as_str() {
-                    "up" => this.move_selection(false, cx),
-                    "down" => this.move_selection(true, cx),
-                    "escape" => cx.emit(PaletteEvent::Dismiss),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }))
+            // Bound as `CommandPalette > Input`, so these win over the filter field's own keys.
+            .on_action(
+                cx.listener(|this, _: &popup::SelectPrevious, _, cx| {
+                    this.move_selection(false, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &popup::SelectNext, _, cx| this.move_selection(true, cx)),
+            )
+            .on_action(cx.listener(|_, _: &popup::Cancel, _, cx| cx.emit(PaletteEvent::Dismiss)))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Dismiss)))
             .child(
                 div()

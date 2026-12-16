@@ -9,8 +9,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::model::{
-    displayed, key_action, menu_placement, move_active, KeyAction, Rect, SelectOption,
+    displayed, key_action, menu_placement, move_active, KeyAction, Rect, SelectKey, SelectOption,
 };
+use crate::actions::popup;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::transition::Transition;
 use crate::ui::{easing, r};
@@ -134,6 +135,32 @@ impl ThemedSelect {
     }
 }
 
+impl ThemedSelect {
+    fn on_key(&mut self, key: SelectKey, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            cx.propagate();
+            return;
+        }
+        let has_active = self.options.get(self.active).is_some();
+        match key_action(key, self.open, has_active) {
+            KeyAction::Open => self.open(cx),
+            KeyAction::Close => {
+                // Escape and Tab only close: the key goes on (Tab still moves focus).
+                self.set_open(false, cx);
+                cx.propagate();
+            }
+            KeyAction::Move(direction) => {
+                self.active = move_active(&self.options, self.active, direction);
+                cx.notify();
+            }
+            KeyAction::Choose => {
+                let active = self.active;
+                self.choose(active, window, cx);
+            }
+        }
+    }
+}
+
 impl Render for ThemedSelect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
@@ -212,32 +239,21 @@ impl Render for ThemedSelect {
                         .border_color(hsla(t.accent_primary.with_alpha(0.45))),
                 )
             })
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.disabled {
-                    return;
-                }
-                let has_active = this.options.get(this.active).is_some();
-                match key_action(event.keystroke.key.as_str(), this.open, has_active) {
-                    KeyAction::None => {}
-                    KeyAction::Open => {
-                        cx.stop_propagation();
-                        this.open(cx);
-                    }
-                    KeyAction::Close => {
-                        // Escape and Tab only close; Tab still moves focus on.
-                        this.set_open(false, cx);
-                    }
-                    KeyAction::Move(direction) => {
-                        cx.stop_propagation();
-                        this.active = move_active(&this.options, this.active, direction);
-                        cx.notify();
-                    }
-                    KeyAction::Choose => {
-                        cx.stop_propagation();
-                        let active = this.active;
-                        this.choose(active, window, cx);
-                    }
-                }
+            .key_context(crate::keymap::context::PICKER)
+            .on_action(cx.listener(|this, _: &popup::SelectNext, window, cx| {
+                this.on_key(SelectKey::Next, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::SelectPrevious, window, cx| {
+                this.on_key(SelectKey::Previous, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::Confirm, window, cx| {
+                this.on_key(SelectKey::Confirm, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::Cancel, window, cx| {
+                this.on_key(SelectKey::Close, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::Dismiss, window, cx| {
+                this.on_key(SelectKey::Close, window, cx)
             }))
             .child(
                 div()

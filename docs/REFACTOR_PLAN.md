@@ -153,7 +153,7 @@ shared state; R4 is easier once commands are actions. The owner checks the app a
 | R0 Hygiene | Done |
 | R1 Core API and upgrades | Done (`CoreError` is a kind plus message rather than one variant per case; the UI decides on `kind()`) |
 | R2 App-wide state | Done (stores notify observers with `cx.notify()` rather than Added/Updated/Removed events; owner check pending) |
-| R3 Actions and keymap | Not started |
+| R3 Actions and keymap | Done, except: buttons still call the same view method as the action rather than dispatching it (dispatching from a click needs focus inside the view); the F1 palette still lists the editor commands only, since listing every action is a visible change for the owner to decide. Owner check pending |
 | R4 Views and components | Not started |
 | R5 Overlays and windows | Not started |
 | R6 Async hygiene | Not started |

@@ -907,10 +907,9 @@ impl Render for DatabaseManager {
             .border_color(border)
             .bg(hsla(t.bg_primary))
             .text_color(hsla(t.text_primary))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(ManagerEvent::Close);
-                }
+            .key_context(crate::keymap::context::MODAL)
+            .on_action(cx.listener(|_, _: &crate::actions::popup::Cancel, _, cx| {
+                cx.emit(ManagerEvent::Close)
             }))
             .child(self.header(&t, cx))
             .child(self.tab_bar(&t, cx))

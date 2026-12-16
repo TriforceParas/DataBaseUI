@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::queue::{DialogKind, DialogOptions, DialogQueue, InitialFocus};
+use crate::actions::popup;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::theme::Color;
 use crate::ui::{easing, r};
@@ -381,30 +382,29 @@ impl Render for DialogHost {
                 inset: false,
             }])
             .text_color(hsla(tokens.text_primary))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" => {
-                        cx.stop_propagation();
-                        this.settle(id, false, window, cx);
-                    }
-                    "tab" => {
-                        cx.stop_propagation();
-                        this.cycle_focus(event.keystroke.modifiers.shift, window, cx);
-                    }
-                    "enter" | "space" => {
-                        // The focused button acts; the typed input handles its own Enter.
-                        if this.cancel_focus.is_focused(window) {
-                            this.settle(id, false, window, cx);
-                        } else if this.confirm_focus.is_focused(window)
-                            && this
-                                .queue
-                                .front()
-                                .is_some_and(|req| req.can_confirm(&this.typed_text))
-                        {
-                            this.settle(id, true, window, cx);
-                        }
-                    }
-                    _ => {}
+            .key_context(crate::keymap::context::DIALOG)
+            .on_action(cx.listener(move |this, _: &popup::Cancel, window, cx| {
+                this.settle(id, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::FocusNext, window, cx| {
+                this.cycle_focus(false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &popup::FocusPrevious, window, cx| {
+                this.cycle_focus(true, window, cx)
+            }))
+            .on_action(cx.listener(move |this, _: &popup::Confirm, window, cx| {
+                // The focused button acts; the typed input handles its own Enter.
+                if this.cancel_focus.is_focused(window) {
+                    this.settle(id, false, window, cx);
+                } else if this.confirm_focus.is_focused(window)
+                    && this
+                        .queue
+                        .front()
+                        .is_some_and(|req| req.can_confirm(&this.typed_text))
+                {
+                    this.settle(id, true, window, cx);
+                } else {
+                    cx.propagate();
                 }
             }))
             .child(

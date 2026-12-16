@@ -29,62 +29,8 @@ const COLLAPSED_HEIGHT: f32 = 34.0;
 const MIN_HEIGHT: f32 = 120.0;
 const RELAX_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
 
-actions!(
-    query_editor,
-    [
-        RunStatement,
-        RunAll,
-        SaveQuery,
-        FormatSql,
-        AddNextOccurrence,
-        SelectAllOccurrences,
-        ToggleLineComment,
-        MoveLinesUp,
-        MoveLinesDown,
-        CopyLinesUp,
-        CopyLinesDown,
-        DeleteLines,
-        ShowCommandPalette,
-    ]
-);
-
-const CONTEXT: &str = "QueryEditor";
-
-/// Keybindings of the query editor: Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+S and Shift+Alt+F.
-/// Ctrl/Cmd+Enter arrives as the editor's own `PressEnter { secondary }` event.
-pub fn bind_keys(cx: &mut App) {
-    #[cfg(target_os = "macos")]
-    let (run_all, save) = ("cmd-shift-enter", "cmd-s");
-    #[cfg(not(target_os = "macos"))]
-    let (run_all, save) = ("ctrl-shift-enter", "ctrl-s");
-    cx.bind_keys([
-        KeyBinding::new(run_all, RunAll, Some(CONTEXT)),
-        KeyBinding::new(save, SaveQuery, Some(CONTEXT)),
-        KeyBinding::new("shift-alt-f", FormatSql, Some(CONTEXT)),
-    ]);
-    // ED-16: Monaco's default editing keys the editor component lacks.
-    #[cfg(target_os = "macos")]
-    let (next, all, comment, delete) = ("cmd-d", "cmd-shift-l", "cmd-/", "cmd-shift-k");
-    #[cfg(not(target_os = "macos"))]
-    let (next, all, comment, delete) = ("ctrl-d", "ctrl-shift-l", "ctrl-/", "ctrl-shift-k");
-    // Shift+Alt+arrows add cursors on Linux (as in Monaco there), so copying lines moves to
-    // Ctrl+Shift+Alt+arrows on Linux only.
-    #[cfg(target_os = "linux")]
-    let (copy_up, copy_down) = ("ctrl-shift-alt-up", "ctrl-shift-alt-down");
-    #[cfg(not(target_os = "linux"))]
-    let (copy_up, copy_down) = ("shift-alt-up", "shift-alt-down");
-    cx.bind_keys([
-        KeyBinding::new(next, AddNextOccurrence, Some(CONTEXT)),
-        KeyBinding::new(all, SelectAllOccurrences, Some(CONTEXT)),
-        KeyBinding::new(comment, ToggleLineComment, Some(CONTEXT)),
-        KeyBinding::new(delete, DeleteLines, Some(CONTEXT)),
-        KeyBinding::new("f1", ShowCommandPalette, Some(CONTEXT)),
-        KeyBinding::new("alt-up", MoveLinesUp, Some(CONTEXT)),
-        KeyBinding::new("alt-down", MoveLinesDown, Some(CONTEXT)),
-        KeyBinding::new(copy_up, CopyLinesUp, Some(CONTEXT)),
-        KeyBinding::new(copy_down, CopyLinesDown, Some(CONTEXT)),
-    ]);
-}
+use crate::actions::query_editor::*;
+use crate::keymap::context::QUERY_EDITOR as CONTEXT;
 
 /// Tints the rows of the statement Run would execute (`.db-current-statement`).
 struct StatementBand {

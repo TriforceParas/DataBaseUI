@@ -28,6 +28,7 @@ fn open<'a>(
 ) -> (Entity<ThemedSelect>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let changes = changes.clone();

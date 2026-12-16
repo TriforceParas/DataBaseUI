@@ -24,6 +24,7 @@ impl Render for Root {
 fn open(cx: &mut TestAppContext) -> &mut VisualTestContext {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let (_, cx) = cx.add_window_view(|window, cx| Root {
@@ -50,6 +51,18 @@ async fn escape_cancels_a_confirm(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(poll(&mut result), None, "still waiting for an answer");
     cx.simulate_keystrokes("escape");
+    assert_eq!(poll(&mut result), Some(false));
+}
+
+#[gpui::test]
+async fn the_cancel_action_cancels_a_confirm(cx: &mut TestAppContext) {
+    let cx = open(cx);
+    let mut result =
+        Box::pin(cx.update(|window, cx| {
+            dialogs::confirm(window, cx, DialogOptions::new("Continue?", ""))
+        }));
+    cx.run_until_parked();
+    cx.dispatch_action(dbplus_app::actions::popup::Cancel);
     assert_eq!(poll(&mut result), Some(false));
 }
 

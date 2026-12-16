@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use super::data_text::{self, Format};
 use super::model::{self, Cell, CellSelection, Move, RowSelection};
+use crate::actions::{grid, popup};
 use crate::dialogs::{self, DialogOptions};
 use crate::menu::{action, show_context_menu, Entry, ItemSpec};
 use crate::theme::gpui_theme::{hsla, AppTheme};
@@ -614,49 +615,47 @@ impl DataGrid {
         .detach();
     }
 
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// Escape: cancels the cell edit, or clears the cell selection.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor.is_some() {
-            if event.keystroke.key == "escape" {
-                self.finish_edit(false, window, cx);
-                cx.stop_propagation();
-            }
+            self.finish_edit(false, window, cx);
+        } else {
+            self.cells.clear();
+            cx.notify();
+        }
+    }
+
+    /// The other grid keys belong to the cell editor while it is open.
+    fn editing(&self, cx: &mut Context<Self>) -> bool {
+        if self.editor.is_some() {
+            cx.propagate();
+        }
+        self.editor.is_some()
+    }
+
+    fn edit_selected_cell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.cells.last() {
+            Some(cell) if self.editable && !self.editing(cx) => self.start_edit(cell, window, cx),
+            _ => cx.propagate(),
+        }
+    }
+
+    /// Arrow keys; with Ctrl/Cmd (`jump`) to the first or last row or column.
+    fn step(&mut self, direction: Move, jump: bool, cx: &mut Context<Self>) {
+        if self.editing(cx) {
             return;
         }
-        let key = event.keystroke.key.as_str();
-        let ctrl = event.keystroke.modifiers.control || event.keystroke.modifiers.platform;
-        match (key, ctrl) {
-            ("c", true) => self.copy_selection(window, cx),
-            ("v", true) => self.paste(cx),
-            ("enter", false) => match self.cells.last() {
-                Some(cell) if self.editable => self.start_edit(cell, window, cx),
-                _ => return,
-            },
-            ("escape", _) => {
-                self.cells.clear();
-                cx.notify();
+        let (rows, cols) = (self.rows.len(), self.columns.len());
+        let hidden = self.hidden.clone();
+        if self
+            .cells
+            .step_visible(direction, jump, rows, cols, |c| !hidden.contains(&c))
+        {
+            if let Some(last) = self.cells.last() {
+                self.list.scroll_to_item(last.row, ScrollStrategy::Nearest);
             }
-            ("up" | "down" | "left" | "right", _) => {
-                let direction = match key {
-                    "up" => Move::Up,
-                    "down" => Move::Down,
-                    "left" => Move::Left,
-                    _ => Move::Right,
-                };
-                let (rows, cols) = (self.rows.len(), self.columns.len());
-                let hidden = self.hidden.clone();
-                if self
-                    .cells
-                    .step_visible(direction, ctrl, rows, cols, |c| !hidden.contains(&c))
-                {
-                    if let Some(last) = self.cells.last() {
-                        self.list.scroll_to_item(last.row, ScrollStrategy::Nearest);
-                    }
-                    cx.notify();
-                }
-            }
-            _ => return,
+            cx.notify();
         }
-        cx.stop_propagation();
     }
 }
 
@@ -849,7 +848,41 @@ impl DataGrid {
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .on_key_down(cx.listener(|this, event, window, cx| this.on_key(event, window, cx)))
+            .key_context(crate::keymap::context::GRID)
+            .on_action(cx.listener(|this, _: &popup::Cancel, window, cx| this.cancel(window, cx)))
+            .on_action(cx.listener(|this, _: &grid::CopySelection, window, cx| {
+                if !this.editing(cx) {
+                    this.copy_selection(window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &grid::Paste, _, cx| {
+                if !this.editing(cx) {
+                    this.paste(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &grid::EditCell, window, cx| {
+                this.edit_selected_cell(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &grid::MoveUp, _, cx| this.step(Move::Up, false, cx)))
+            .on_action(
+                cx.listener(|this, _: &grid::MoveDown, _, cx| this.step(Move::Down, false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &grid::MoveLeft, _, cx| this.step(Move::Left, false, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &grid::MoveRight, _, cx| this.step(Move::Right, false, cx)),
+            )
+            .on_action(cx.listener(|this, _: &grid::JumpUp, _, cx| this.step(Move::Up, true, cx)))
+            .on_action(
+                cx.listener(|this, _: &grid::JumpDown, _, cx| this.step(Move::Down, true, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &grid::JumpLeft, _, cx| this.step(Move::Left, true, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &grid::JumpRight, _, cx| this.step(Move::Right, true, cx)),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.dragging = false),

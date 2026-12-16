@@ -92,6 +92,7 @@ fn open_with(cx: &mut TestAppContext, edit: Option<i64>, seed: bool) -> Fixture<
     }
     cx.update(|cx| {
         gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
         dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });

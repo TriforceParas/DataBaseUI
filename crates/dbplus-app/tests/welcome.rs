@@ -87,6 +87,7 @@ fn open<'a>(
     seed(&booted, environment, read_only);
     cx.update(|cx| {
         gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
         dbplus_app::app::install_globals(booted, cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });

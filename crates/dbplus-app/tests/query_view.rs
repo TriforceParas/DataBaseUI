@@ -726,7 +726,9 @@ async fn carets_glide_and_a_wheel_step_scrolls_smoothly(cx: &mut TestAppContext)
         touch_phase: TouchPhase::Moved,
         source: Default::default(),
     });
+    // Headless windows draw only when asked, so ask for each frame of the ease.
     for _ in 0..100 {
+        cx.update(|window, _| window.refresh());
         cx.run_until_parked();
         if !view.read_with(cx, |v, _| v.caret().scrolling().0) {
             break;

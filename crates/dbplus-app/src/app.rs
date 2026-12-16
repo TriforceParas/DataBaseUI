@@ -8,8 +8,6 @@ use crate::startup;
 use crate::theme::gpui_theme::{self};
 use crate::theme::resolve;
 
-actions!(dbplus, [ZoomIn, ZoomOut, ZoomReset, Quit]);
-
 const BASE_REM: f32 = 16.0;
 
 pub fn run() {
@@ -97,19 +95,10 @@ fn follow_settings(cx: &mut App) {
     .detach();
 }
 
+/// Binds the default keymap and the app-wide action handlers (tests call this too).
 pub fn bind_global_keys(cx: &mut App) {
-    // Ctrl on Windows/Linux, Cmd on macOS.
-    #[cfg(target_os = "macos")]
-    let keys = ["cmd-=", "cmd-+", "cmd--", "cmd-0"];
-    #[cfg(not(target_os = "macos"))]
-    let keys = ["ctrl-=", "ctrl-+", "ctrl--", "ctrl-0"];
-    cx.bind_keys([
-        KeyBinding::new(keys[0], ZoomIn, None),
-        KeyBinding::new(keys[1], ZoomIn, None),
-        KeyBinding::new(keys[2], ZoomOut, None),
-        KeyBinding::new(keys[3], ZoomReset, None),
-    ]);
-    crate::workspace::query::bind_keys(cx);
+    use crate::actions::app::{ZoomIn, ZoomOut, ZoomReset};
+    crate::keymap::bind(cx);
     cx.on_action(|_: &ZoomIn, cx| {
         change_zoom(cx, |prefs| prefs.zoom_by(dbplus_core::prefs::ZOOM_STEP))
     });

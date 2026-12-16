@@ -128,25 +128,27 @@ pub enum KeyOutcome {
     Pick(usize),
 }
 
-/// Maps a GPUI key name to what the menu does. Enter and Space choose the highlighted item.
-pub fn key_outcome<A>(entries: &[Entry<A>], active: Option<usize>, key: &str) -> KeyOutcome {
-    let nav = match key {
-        "escape" => return KeyOutcome::Close,
-        "enter" | "space" => {
-            return match active {
-                Some(i) if matches!(entries.get(i), Some(Entry::Item(item)) if !item.disabled) => {
-                    KeyOutcome::Pick(i)
-                }
-                _ => KeyOutcome::Ignored,
-            };
-        }
-        "down" => NavKey::Down,
-        "up" => NavKey::Up,
-        "home" => NavKey::Home,
-        "end" => NavKey::End,
-        _ => return KeyOutcome::Ignored,
-    };
-    KeyOutcome::Highlight(navigate(entries, active, nav))
+/// A menu key, as the popup actions deliver it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuKey {
+    Cancel,
+    /// Enter or Space: choose the highlighted item.
+    Confirm,
+    Nav(NavKey),
+}
+
+/// What a menu key does with these entries.
+pub fn key_outcome<A>(entries: &[Entry<A>], active: Option<usize>, key: MenuKey) -> KeyOutcome {
+    match key {
+        MenuKey::Cancel => KeyOutcome::Close,
+        MenuKey::Confirm => match active {
+            Some(i) if matches!(entries.get(i), Some(Entry::Item(item)) if !item.disabled) => {
+                KeyOutcome::Pick(i)
+            }
+            _ => KeyOutcome::Ignored,
+        },
+        MenuKey::Nav(nav) => KeyOutcome::Highlight(navigate(entries, active, nav)),
+    }
 }
 
 #[cfg(test)]
@@ -220,19 +222,20 @@ mod tests {
     #[test]
     fn keys_map_to_menu_outcomes() {
         let m = menu();
-        assert_eq!(key_outcome(&m, Some(0), "escape"), KeyOutcome::Close);
+        assert_eq!(key_outcome(&m, Some(0), MenuKey::Cancel), KeyOutcome::Close);
         assert_eq!(
-            key_outcome(&m, Some(0), "down"),
+            key_outcome(&m, Some(0), MenuKey::Nav(NavKey::Down)),
             KeyOutcome::Highlight(Some(3))
         );
-        assert_eq!(key_outcome(&m, Some(3), "enter"), KeyOutcome::Pick(3));
-        assert_eq!(key_outcome(&m, Some(3), "space"), KeyOutcome::Pick(3));
         assert_eq!(
-            key_outcome(&m, Some(1), "enter"),
+            key_outcome(&m, Some(3), MenuKey::Confirm),
+            KeyOutcome::Pick(3)
+        );
+        assert_eq!(
+            key_outcome(&m, Some(1), MenuKey::Confirm),
             KeyOutcome::Ignored,
             "disabled items cannot be chosen"
         );
-        assert_eq!(key_outcome(&m, None, "enter"), KeyOutcome::Ignored);
-        assert_eq!(key_outcome(&m, Some(0), "a"), KeyOutcome::Ignored);
+        assert_eq!(key_outcome(&m, None, MenuKey::Confirm), KeyOutcome::Ignored);
     }
 }

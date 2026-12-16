@@ -42,6 +42,7 @@ fn entries(log: &Log) -> Vec<Entry<dbplus_app::menu::Action>> {
 fn open<'a>(cx: &'a mut TestAppContext, log: &Log) -> (Entity<Root>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        dbplus_app::app::bind_global_keys(cx);
         gpui_theme::apply(resolve("midnight-blue"), cx);
     });
     let log = log.clone();

@@ -7,7 +7,8 @@ use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::model::{key_outcome, Entry, KeyOutcome};
+use super::model::{key_outcome, Entry, KeyOutcome, MenuKey, NavKey};
+use crate::actions::popup;
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::ui::{icon, r};
 
@@ -358,32 +359,31 @@ impl Render for MenuButton {
             })
             .when(self.align == Align::Left, |el| el.left_0())
             .when(self.align == Align::Right, |el| el.right_0())
-            .on_mouse_down_out(
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            .on_mouse_down_out(cx.listener(
+                move |this, event: &MouseDownEvent, window, cx| {
                     if !trigger_bounds.get().contains(&event.position) {
                         this.closed_by_press = Some(std::time::Instant::now());
                         this.close(false, window, cx);
                     }
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                match key_outcome(&this.entries, this.active, event.keystroke.key.as_str()) {
-                    KeyOutcome::Ignored => {}
-                    KeyOutcome::Close => {
-                        cx.stop_propagation();
-                        this.close(true, window, cx);
-                    }
+                },
+            ));
+            let panel = on_menu_keys(
+                panel,
+                cx,
+                |this: &mut Self, key, window, cx| match key_outcome(
+                    &this.entries,
+                    this.active,
+                    key,
+                ) {
+                    KeyOutcome::Ignored => cx.propagate(),
+                    KeyOutcome::Close => this.close(true, window, cx),
                     KeyOutcome::Highlight(next) => {
-                        cx.stop_propagation();
                         this.active = next;
                         cx.notify();
                     }
-                    KeyOutcome::Pick(i) => {
-                        cx.stop_propagation();
-                        this.pick(i, window, cx);
-                    }
-                }
-            }));
+                    KeyOutcome::Pick(i) => this.pick(i, window, cx),
+                },
+            );
             deferred(panel).with_priority(100)
         });
         div().relative().flex().child(trigger).children(menu)
@@ -480,28 +480,22 @@ impl Render for ContextMenuHost {
         )
         .id("context-menu")
         .track_focus(&self.focus)
-        .occlude()
-        .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+        .occlude();
+        let menu = on_menu_keys(menu, cx, |this: &mut Self, key, window, cx| {
             let Some(state) = this.state.as_mut() else {
+                cx.propagate();
                 return;
             };
-            match key_outcome(&state.entries, state.active, event.keystroke.key.as_str()) {
-                KeyOutcome::Ignored => {}
-                KeyOutcome::Close => {
-                    cx.stop_propagation();
-                    this.close(window, cx);
-                }
+            match key_outcome(&state.entries, state.active, key) {
+                KeyOutcome::Ignored => cx.propagate(),
+                KeyOutcome::Close => this.close(window, cx),
                 KeyOutcome::Highlight(next) => {
-                    cx.stop_propagation();
                     state.active = next;
                     cx.notify();
                 }
-                KeyOutcome::Pick(i) => {
-                    cx.stop_propagation();
-                    this.pick(i, window, cx);
-                }
+                KeyOutcome::Pick(i) => this.pick(i, window, cx),
             }
-        }));
+        });
         // The backdrop swallows clicks so the first outside click only closes the menu.
         div()
             .id("context-menu-backdrop")
@@ -540,4 +534,32 @@ where
             down.update(cx, |m, _| m.press())
         })
         .on_click(move |_, window, cx| click.update(cx, |m, cx| m.clicked(window, cx)))
+}
+
+/// Puts the menu key context on a menu panel and routes the popup actions to `handle`.
+fn on_menu_keys<E: InteractiveElement, T: 'static>(
+    panel: E,
+    cx: &mut Context<T>,
+    handle: fn(&mut T, MenuKey, &mut Window, &mut Context<T>),
+) -> E {
+    let key = |key: MenuKey| {
+        move |this: &mut T, window: &mut Window, cx: &mut Context<T>| handle(this, key, window, cx)
+    };
+    let (cancel, confirm) = (key(MenuKey::Cancel), key(MenuKey::Confirm));
+    let (next, previous) = (
+        key(MenuKey::Nav(NavKey::Down)),
+        key(MenuKey::Nav(NavKey::Up)),
+    );
+    let (first, last) = (
+        key(MenuKey::Nav(NavKey::Home)),
+        key(MenuKey::Nav(NavKey::End)),
+    );
+    panel
+        .key_context(crate::keymap::context::POPUP)
+        .on_action(cx.listener(move |this, _: &popup::Cancel, w, cx| cancel(this, w, cx)))
+        .on_action(cx.listener(move |this, _: &popup::Confirm, w, cx| confirm(this, w, cx)))
+        .on_action(cx.listener(move |this, _: &popup::SelectNext, w, cx| next(this, w, cx)))
+        .on_action(cx.listener(move |this, _: &popup::SelectPrevious, w, cx| previous(this, w, cx)))
+        .on_action(cx.listener(move |this, _: &popup::SelectFirst, w, cx| first(this, w, cx)))
+        .on_action(cx.listener(move |this, _: &popup::SelectLast, w, cx| last(this, w, cx)))
 }

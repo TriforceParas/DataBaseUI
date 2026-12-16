@@ -47,6 +47,7 @@ Linux builds need the xkbcommon (incl. x11), Wayland, Vulkan, fontconfig, FreeTy
 ### Conventions
 
 - Grid edits are queued as pending changes (`workspace/changes.rs`) and previewed and applied in a batch through the changelog, unless the change log is switched off.
+- Keys: actions are declared in `actions.rs` (by area), default bindings in `keymap.rs` (scoped by key context, Ctrl vs Cmd per platform). A view sets `.key_context(keymap::context::…)` and handles actions with `.on_action`; don't match raw keystrokes in `on_key_down`. A handler that leaves the key to an outer view calls `cx.propagate()`.
 - Confirmations and prompts go through `dialogs::alert` / `confirm` / `typed_confirm`; notices through `toasts::show`; dropdowns through `menu::MenuButton` and the themed `select`. Don't hand-roll overlays.
 - Animations check `cx.reduce_motion()` (`ui/motion.rs` sets it from the OS) and use `cx.background_executor().now()`, not `Instant::now()`, so tests can drive the clock. Hover transitions use `ui::hover_fade::Fade`.
 - Icons are SVGs in `assets/app-icons/` named by the `AppIcon` enum (`ui/icon_names.rs`); add a glyph by adding both.

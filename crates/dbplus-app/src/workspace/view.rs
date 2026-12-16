@@ -1110,23 +1110,22 @@ impl Render for WorkspaceWindow {
         v_flex()
             .size_full()
             .relative()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                // Escape closes the changelog panel, unless something on top is handling it.
-                if event.keystroke.key == "escape"
-                    && this.changelog.read(cx).is_open()
-                    && this.preferences.is_none()
-                    && this.error_summary.is_none()
-                {
-                    this.set_changelog_open(false, cx);
-                }
-                if event.keystroke.key == "escape"
-                    && this.edit_pane.read(cx).is_open()
-                    && this.preferences.is_none()
-                    && this.error_summary.is_none()
-                {
-                    this.set_edit_pane_open(false, cx);
-                }
-            }))
+            .key_context(crate::keymap::context::WORKSPACE)
+            .on_action(
+                cx.listener(|this, _: &crate::actions::popup::Cancel, _, cx| {
+                    // Escape closes the side panels, unless something on top is handling it.
+                    cx.propagate();
+                    if this.preferences.is_some() || this.error_summary.is_some() {
+                        return;
+                    }
+                    if this.changelog.read(cx).is_open() {
+                        this.set_changelog_open(false, cx);
+                    }
+                    if this.edit_pane.read(cx).is_open() {
+                        this.set_edit_pane_open(false, cx);
+                    }
+                }),
+            )
             .bg(hsla(t.bg_primary))
             .text_color(hsla(t.text_primary))
             .child(self.navbar.clone())

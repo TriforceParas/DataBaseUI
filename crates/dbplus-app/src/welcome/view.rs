@@ -1294,7 +1294,6 @@ impl Render for WelcomeScreen {
             )
             .child(self.header_menu.clone());
 
-        let enter_target = hero.clone().map(|h| h.connection);
         div()
             .id("welcome-root")
             .track_focus(&self.focus)
@@ -1304,19 +1303,19 @@ impl Render for WelcomeScreen {
             .bg(hsla(t.bg_primary))
             .text_color(hsla(t.text_primary))
             .text_size(r(14.0))
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                // Enter continues when nothing else has focus.
-                if event.keystroke.key == "enter"
-                    && !event.is_held
-                    && !this.connecting
-                    && this.focus.is_focused(window)
-                {
-                    if let Some(connection) = enter_target.clone() {
-                        cx.stop_propagation();
-                        this.continue_with(connection, window, cx);
+            .key_context(crate::keymap::context::WELCOME)
+            .on_action(
+                cx.listener(|this, _: &crate::actions::popup::Confirm, window, cx| {
+                    // Enter continues when nothing else has focus.
+                    let hero = model::hero(&this.ranked).map(|h| h.connection.clone());
+                    match hero {
+                        Some(connection) if !this.connecting && this.focus.is_focused(window) => {
+                            this.continue_with(connection, window, cx)
+                        }
+                        _ => cx.propagate(),
                     }
-                }
-            }))
+                }),
+            )
             .child(header)
             .child(
                 div()

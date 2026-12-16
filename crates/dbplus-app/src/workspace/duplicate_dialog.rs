@@ -162,10 +162,9 @@ impl Render for DuplicateDialog {
             .border_color(border)
             .bg(hsla(t.bg_secondary))
             .text_color(hsla(t.text_primary))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(DuplicateEvent::Cancel);
-                }
+            .key_context(crate::keymap::context::MODAL)
+            .on_action(cx.listener(|_, _: &crate::actions::popup::Cancel, _, cx| {
+                cx.emit(DuplicateEvent::Cancel)
             }))
             .child(
                 h_flex()

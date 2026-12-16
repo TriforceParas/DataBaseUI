@@ -48,32 +48,32 @@ pub fn move_active(options: &[SelectOption], active: usize, direction: i32) -> u
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAction {
-    None,
     Open,
     Close,
     Move(i32),
     Choose,
 }
 
-/// What a key pressed on the trigger does (`onKeyDown` of the trigger button).
-pub fn key_action(key: &str, open: bool, has_active: bool) -> KeyAction {
+/// A select key, as the popup actions deliver it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectKey {
+    Next,
+    Previous,
+    /// Enter or Space.
+    Confirm,
+    /// Escape or Tab.
+    Close,
+}
+
+/// What a key pressed on the trigger does.
+pub fn key_action(key: SelectKey, open: bool, has_active: bool) -> KeyAction {
     match key {
-        "down" | "up" => {
-            if open {
-                KeyAction::Move(if key == "down" { 1 } else { -1 })
-            } else {
-                KeyAction::Open
-            }
-        }
-        "enter" | "space" => {
-            if open && has_active {
-                KeyAction::Choose
-            } else {
-                KeyAction::Open
-            }
-        }
-        "escape" | "tab" => KeyAction::Close,
-        _ => KeyAction::None,
+        SelectKey::Next | SelectKey::Previous if !open => KeyAction::Open,
+        SelectKey::Next => KeyAction::Move(1),
+        SelectKey::Previous => KeyAction::Move(-1),
+        SelectKey::Confirm if open && has_active => KeyAction::Choose,
+        SelectKey::Confirm => KeyAction::Open,
+        SelectKey::Close => KeyAction::Close,
     }
 }
 
@@ -162,15 +162,19 @@ mod tests {
 
     #[test]
     fn trigger_keys() {
-        assert_eq!(key_action("down", false, true), KeyAction::Open);
-        assert_eq!(key_action("down", true, true), KeyAction::Move(1));
-        assert_eq!(key_action("up", true, true), KeyAction::Move(-1));
-        assert_eq!(key_action("enter", false, true), KeyAction::Open);
-        assert_eq!(key_action("space", true, true), KeyAction::Choose);
-        assert_eq!(key_action("enter", true, false), KeyAction::Open);
-        assert_eq!(key_action("escape", true, true), KeyAction::Close);
-        assert_eq!(key_action("tab", true, true), KeyAction::Close);
-        assert_eq!(key_action("x", true, true), KeyAction::None);
+        assert_eq!(key_action(SelectKey::Next, false, true), KeyAction::Open);
+        assert_eq!(key_action(SelectKey::Next, true, true), KeyAction::Move(1));
+        assert_eq!(
+            key_action(SelectKey::Previous, true, true),
+            KeyAction::Move(-1)
+        );
+        assert_eq!(key_action(SelectKey::Confirm, false, true), KeyAction::Open);
+        assert_eq!(
+            key_action(SelectKey::Confirm, true, true),
+            KeyAction::Choose
+        );
+        assert_eq!(key_action(SelectKey::Confirm, true, false), KeyAction::Open);
+        assert_eq!(key_action(SelectKey::Close, true, true), KeyAction::Close);
     }
 
     #[test]

@@ -25,6 +25,8 @@ pub struct ThemedSelect {
     on_change: OnChange,
     disabled: bool,
     compact: bool,
+    /// Long labels lose their start ("…/folder/file.db") and show in full on hover.
+    truncate_start: bool,
     open: bool,
     active: usize,
     focus: FocusHandle,
@@ -50,6 +52,7 @@ impl ThemedSelect {
             on_change: Rc::new(on_change),
             disabled: false,
             compact: false,
+            truncate_start: false,
             open: false,
             active: 0,
             focus: cx.focus_handle(),
@@ -62,6 +65,13 @@ impl ThemedSelect {
 
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    /// For values whose end matters most, such as file paths: a label that does not fit is cut at
+    /// the start, and hovering the select shows it whole.
+    pub fn truncate_start(mut self) -> Self {
+        self.truncate_start = true;
         self
     }
 
@@ -256,11 +266,29 @@ impl Render for ThemedSelect {
             .on_action(cx.listener(|this, _: &popup::Dismiss, window, cx| {
                 this.on_key(SelectKey::Close, window, cx)
             }))
+            .when(
+                self.truncate_start && self.options.iter().any(|o| o.value == self.value),
+                {
+                    let full = label.clone();
+                    move |el| {
+                        el.tooltip(move |window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(full.clone())
+                                .build(window, cx)
+                        })
+                    }
+                },
+            )
             .child(
                 div()
                     .overflow_hidden()
-                    .text_ellipsis()
                     .whitespace_nowrap()
+                    .map(|el| {
+                        if self.truncate_start {
+                            el.text_ellipsis_start()
+                        } else {
+                            el.text_ellipsis()
+                        }
+                    })
                     .child(label),
             )
             .child(
@@ -306,6 +334,7 @@ impl Render for ThemedSelect {
             } else {
                 (9.6, 11.2)
             };
+            let truncate_start = self.truncate_start;
             let options = self.options.iter().enumerate().map(|(i, option)| {
                 let selected = option.value == self.value;
                 let active = i == self.active && !option.disabled;
@@ -348,8 +377,14 @@ impl Render for ThemedSelect {
                         div()
                             .min_w_0()
                             .overflow_hidden()
-                            .text_ellipsis()
                             .whitespace_nowrap()
+                            .map(|el| {
+                                if truncate_start {
+                                    el.text_ellipsis_start()
+                                } else {
+                                    el.text_ellipsis()
+                                }
+                            })
                             .child(option.label.clone()),
                     )
                     .when(selected, |el| el.child(div().flex_none().child("✓")))

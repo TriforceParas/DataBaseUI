@@ -127,6 +127,8 @@ impl DatabaseManager {
                     },
                     cx,
                 )
+                // SQLite databases are file paths: keep the file name in view.
+                .truncate_start()
             })
         };
         let duplicate_source = select(cx, "dbm-source", false);
@@ -681,8 +683,17 @@ impl DatabaseManager {
         let pair = h_flex()
             .gap(r(8.0))
             .items_center()
-            .child(div().flex_1().child(self.duplicate_source.clone()))
-            .child(icon(AppIcon::RiArrowRightSLine, 16.0, hsla(t.text_muted)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.duplicate_source.clone()),
+            )
+            .child(div().flex_none().child(icon(
+                AppIcon::RiArrowRightSLine,
+                16.0,
+                hsla(t.text_muted),
+            )))
             .child(field(t, &self.duplicate_name, false));
         section(
             t,
@@ -706,12 +717,16 @@ impl DatabaseManager {
         let mut column = v_flex().gap(r(12.0)).child(self.delete_target.clone());
         if !target.is_empty() {
             let prompt = h_flex()
+                .flex_wrap()
                 .gap(r(4.0))
                 .text_size(r(13.6))
                 .text_color(hsla(t.text_secondary))
                 .child("Type")
                 .child(
+                    // Shown whole (it is what has to be typed); a long path wraps.
                     div()
+                        .min_w_0()
+                        .max_w_full()
                         .font_weight(FontWeight::BOLD)
                         .text_color(danger())
                         .child(target.clone()),

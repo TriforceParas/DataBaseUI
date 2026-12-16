@@ -1,4 +1,4 @@
-//! Transient notifications (`useToast` + `Toast.tsx`).
+//! Transient notifications.
 
 mod host;
 pub mod model;

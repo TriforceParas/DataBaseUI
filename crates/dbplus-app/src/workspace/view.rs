@@ -799,7 +799,7 @@ impl WorkspaceWindow {
                     this.on_edit_cell(&tab, *row, column.clone(), value.clone(), window, cx)
                 }
                 TableViewEvent::RestoreRow(row) => view.update(cx, |v, cx| v.restore_row(*row, cx)),
-                // Interacting with a preview tab keeps it (React `pinActiveTab`), so a later
+                // Interacting with a preview tab keeps it, so a later
                 // sidebar click cannot replace it and drop its selection or pending edits.
                 TableViewEvent::ChangesChanged => {
                     if !view.read(cx).changes().is_empty() {

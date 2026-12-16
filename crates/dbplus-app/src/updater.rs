@@ -1,5 +1,4 @@
-//! D-05: the updater (port of `updateManager.ts` and the install half of
-//! `UpdateNotificationWindow.tsx`, which used `tauri-plugin-updater`).
+//! D-05: the updater.
 //!
 //! It reads the same `latest.json` with the same key as the Tauri updater
 //! (`dbplus_core::features::updater`), so either app can update to a release built by the other.
@@ -334,8 +333,7 @@ pub fn check_and_prompt(
     .detach();
 }
 
-/// The welcome footer's label for a check (`updateManager.ts` `UPDATE_LABELS`), and whether an
-/// update is ready.
+/// The welcome footer's label for a check, and whether an update is ready.
 pub fn footer_label(result: Result<&Check, &str>) -> (String, bool) {
     match result {
         Ok(Check::Available(_)) => ("Update available".into(), true),

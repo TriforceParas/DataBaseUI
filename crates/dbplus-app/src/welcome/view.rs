@@ -1,6 +1,5 @@
-//! The welcome screen (port of `WelcomeScreen.tsx` + `Welcome.module.css`): "Continue" card for the
-//! last opened connection, the other connections by recency, profile import/export and the
-//! connect flow.
+//! The welcome screen: "Continue" card for the last opened connection, the other connections by
+//! recency, profile import/export and the connect flow.
 
 use std::collections::HashMap;
 

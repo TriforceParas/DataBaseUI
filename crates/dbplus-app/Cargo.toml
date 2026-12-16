@@ -1,35 +1,34 @@
 [package]
 name = "dbplus-app"
-version = "1.0.0-Snapshot-1"
 description = "DB+ SQL Manager (GPUI)"
-edition = "2021"
-rust-version = "1.85"
-license = ""
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
 
-# The RPM's settings are in packaging/rpm.toml.in (cargo-generate-rpm needs this table to exist).
 [package.metadata.generate-rpm]
 assets = []
 
 [dependencies]
-dbplus-core = { path = "../dbplus-core" }
+dbplus-core.workspace = true
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages", "x11"] }
 # The editor engine under gpui-kit (already in the lock): its caret style type (ED-17).
 gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
-sqlx = { version = "0.8.6", features = ["any", "sqlite"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+sqlx = { workspace = true, features = ["any", "sqlite"] }
+serde.workspace = true
+serde_json.workspace = true
 anyhow = "1"
-log = "0.4"
-regex = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-zeroize = "1"
-uuid = { version = "1", features = ["v4"] }
+log.workspace = true
+regex.workspace = true
+chrono.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
 rust-embed = "8"
 lsp-types = "=0.97.0"
-dirs = "6"
+dirs.workspace = true
 resvg = { version = "0.45", default-features = false, features = ["text"] }
 futures = "0.3"
 
@@ -44,6 +43,6 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"] }
 
 [dev-dependencies]
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+keyring.workspace = true
 # Headless GPUI windows with simulated keystrokes (`#[gpui::test]`).
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

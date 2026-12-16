@@ -108,4 +108,4 @@ DB+ updates itself from GitHub Releases.
 
 ### Publishing a release
 
-See [docs/RELEASING.md](docs/RELEASING.md). In short: one-time, add `TAURI_SIGNING_PRIVATE_KEY` (and its password) to the repository's Actions secrets; then bump the version in `crates/dbplus-app/Cargo.toml`, commit, and push a `v<version>` tag. Versions with a suffix (`1.0.0-Snapshot-1`) are published as pre-releases, which installed apps ignore. Builds are not code-signed by Apple or Microsoft, so the first install shows a Gatekeeper or SmartScreen warning.
+See [docs/RELEASING.md](docs/RELEASING.md). In short: one-time, add `TAURI_SIGNING_PRIVATE_KEY` (and its password) to the repository's Actions secrets; then bump `version` under `[workspace.package]` in the root `Cargo.toml`, commit, and push a `v<version>` tag. Versions with a suffix (`1.0.0-Snapshot-1`) are published as pre-releases, which installed apps ignore. Builds are not code-signed by Apple or Microsoft, so the first install shows a Gatekeeper or SmartScreen warning.

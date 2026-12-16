@@ -15,7 +15,7 @@ on:
     workflow_dispatch:
         inputs:
             version:
-                description: 'Version to release, without v (must equal crates/dbplus-app/Cargo.toml), e.g. 1.0.0-Snapshot-1'
+                description: 'Version to release, without v (must equal [workspace.package] version in Cargo.toml), e.g. 1.0.0-Snapshot-1'
                 required: true
                 type: string
             draft:
@@ -64,9 +64,9 @@ jobs:
               run: |
                   VERSION="${RAW_VERSION#v}"
                   echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-                  crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/dbplus-app/Cargo.toml | head -n1)"
+                  crate="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)"
                   if [ "$crate" != "$VERSION" ]; then
-                    echo "crates/dbplus-app/Cargo.toml has $crate, not $VERSION. Bump it, commit, and run again." >&2
+                    echo "Cargo.toml ([workspace.package]) has $crate, not $VERSION. Bump it, commit, and run again." >&2
                     exit 1
                   fi
             - name: Require the updater signing key

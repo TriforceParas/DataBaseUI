@@ -1,6 +1,5 @@
-//! The tag dialog (port of `TagManager.tsx`): name, 11 preset colours, a custom colour, and
-//! Create / Save. The browser's native colour picker has no GPUI counterpart, so the custom
-//! swatch opens a hex field instead.
+//! The tag dialog: name, 11 preset colours, a custom colour, and Create / Save. The browser's
+//! native colour picker has no GPUI counterpart, so the custom swatch opens a hex field instead.
 
 use dbplus_core::models::{Connection, Tag};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -101,11 +100,6 @@ impl TagDialog {
         self.color = color.to_string();
         self.custom = false;
         cx.notify();
-    }
-
-    pub fn set_name_for_test(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.name
-            .update(cx, |s, cx| s.set_value(value.to_string(), window, cx));
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

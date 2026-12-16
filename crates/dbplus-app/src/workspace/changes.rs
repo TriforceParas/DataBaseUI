@@ -1,5 +1,4 @@
-//! Pending edits of one table tab (port of `useTableActions.ts` and the batch building of
-//! `useChangeManager.ts`), free of GPUI.
+//! Pending edits of one table tab, free of GPUI.
 //!
 //! Edits are queued, shown in the grid, previewed and applied in one batch. Rows are addressed by
 //! their index on the loaded page; inserted rows sit after the loaded rows (`index >= loaded`).
@@ -347,7 +346,8 @@ impl ChangeSet {
     }
 }
 
-/// A MySQL string literal: backslashes, quotes and NUL are escaped, so no value can end the literal.
+/// A MySQL string literal: backslashes, quotes and NUL are escaped, so no value can end the
+/// literal.
 pub fn mysql_literal(value: Option<&str>) -> String {
     match value {
         None => "NULL".into(),

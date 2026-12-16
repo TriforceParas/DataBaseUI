@@ -1,6 +1,6 @@
-//! Editor completion (port of `registerSqlProviders` in `sqlLanguage.ts`): the suggestion logic
-//! lives in `dbplus_core::features::completion`; this adapts it to the editor's provider and loads
-//! the columns of the tables a statement mentions on demand.
+//! Editor completion: the suggestion logic lives in `dbplus_core::features::completion`; this
+//! adapts it to the editor's provider and loads the columns of the tables a statement mentions on
+//! demand.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

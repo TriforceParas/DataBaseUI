@@ -1,5 +1,5 @@
 //! Per-table view settings that outlive the tab: hidden columns and the auto-refresh interval.
-//! GPUI-only (the Tauri build never reads them), kept in `table_view_settings.json` next to
+//! kept in `table_view_settings.json` next to
 //! `settings.json` so the shared app store is not touched.
 
 use std::collections::BTreeMap;

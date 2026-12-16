@@ -1,5 +1,5 @@
-//! The table designer tab (port of `editors/TableCreator.tsx`, create mode): columns with their
-//! constraints, foreign keys, and the Create Table action.
+//! The table designer tab: columns with their constraints, foreign keys, and the Create Table
+//! action.
 
 use std::collections::HashMap;
 

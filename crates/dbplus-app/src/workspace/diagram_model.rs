@@ -1,6 +1,6 @@
-//! The schema diagram's graph (port of `calculateNodesAndEdges` in `SchemaVisualizer.tsx`): which
-//! tables relate, which rows each card shows, the left-to-right layered layout that stands in for
-//! dagre, and the PCB-style route of every relationship line. No UI.
+//! The schema diagram's graph: which tables relate, which rows each card shows, the left-to-right
+//! layered layout that stands in for dagre, and the PCB-style route of every relationship line. No
+//! UI.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 

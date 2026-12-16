@@ -64,7 +64,7 @@ pub async fn check_session_health(
 }
 
 /// Opens a session. `credential_handoff_key` names a manual-credential entry stored with
-/// `AppState::store_manual_credentials` (the Tauri app used the window label for this).
+/// `AppState::store_manual_credentials`.
 pub async fn create_session(
     state: &AppState,
     credential_handoff_key: Option<&str>,

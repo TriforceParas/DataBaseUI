@@ -1,4 +1,4 @@
-//! The sidebar view (port of `Sidebar.tsx` and `SidebarItems.tsx`).
+//! The sidebar view.
 
 use std::time::Duration;
 

@@ -1,4 +1,4 @@
-//! What the changelog panel lists (port of `ChangelogSidebar.tsx`'s data handling), free of GPUI.
+//! What the changelog panel lists, free of GPUI.
 
 use std::collections::BTreeSet;
 
@@ -73,7 +73,7 @@ pub fn items(table: &str, set: &ChangeSet, loaded: usize) -> Vec<Item> {
                 column: Some(column.clone()),
                 old: Some(old.clone()),
                 new: Some(new.clone().unwrap_or_else(|| NULL.to_string())),
-                // The React panel shows this approximation, not the SQL that will run.
+                // The panel shows this approximation, not the SQL that will run.
                 sql: format!(
                     "UPDATE {table} SET {column} = {} ...",
                     new.as_deref().unwrap_or("null")

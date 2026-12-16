@@ -1,5 +1,4 @@
-//! CSV / JSON text of selected rows (port of `utils/dataHandlers.ts`), and SQL `INSERT`s for
-//! table exports (GPUI only).
+//! CSV / JSON text of selected rows, and SQL `INSERT`s for table exports (GPUI only).
 
 use std::fmt::Write as _;
 

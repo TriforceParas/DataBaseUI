@@ -1,4 +1,4 @@
-//! The table designer's state and rules (port of the logic in `editors/TableCreator.tsx`).
+//! The table designer's state and rules.
 
 use super::defaults::{
     default_value_options, is_generated_column_type, supports_auto_increment_default,

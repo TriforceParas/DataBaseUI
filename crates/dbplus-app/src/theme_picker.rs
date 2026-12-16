@@ -1,6 +1,6 @@
-//! The theme picker (port of `ThemePicker.tsx`): Light/Dark switch and a grid of theme cards,
-//! each with a miniature workspace painted from the theme's real tokens. Picking a theme applies
-//! it everywhere and saves it to preferences.
+//! The theme picker: Light/Dark switch and a grid of theme cards, each with a miniature workspace
+//! painted from the theme's real tokens. Picking a theme applies it everywhere and saves it to
+//! preferences.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

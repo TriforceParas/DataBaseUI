@@ -1,5 +1,5 @@
-//! The themed select (port of `ThemedSelect.tsx` + `ThemedSelect.module.css`): a button that opens
-//! a list of options anchored to it, with keyboard control on the button itself.
+//! The themed select: a button that opens a list of options anchored to it, with keyboard control
+//! on the button itself.
 
 use std::cell::Cell;
 use std::f32::consts::PI;

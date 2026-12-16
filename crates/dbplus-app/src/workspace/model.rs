@@ -1,4 +1,4 @@
-//! Session policy shared with the React `useSession` hook (no UI, no I/O).
+//! Session policy of a workspace (no UI, no I/O).
 
 use dbplus_core::models::Connection;
 use dbplus_core::ops::session::SessionHealth;
@@ -78,8 +78,7 @@ pub enum Write {
     Schema,
 }
 
-/// `None` when the write may go ahead; otherwise the toast (title, message) explaining why not
-/// (`guardWrite` in `MainInterface.tsx`).
+/// `None` when the write may go ahead; otherwise the toast (title, message) explaining why not.
 pub fn write_guard(connection: &Connection, write: Write) -> Option<(&'static str, &'static str)> {
     use dbplus_core::features::engines::{Capability, Engine};
     let capability = match write {

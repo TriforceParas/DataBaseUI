@@ -2,7 +2,8 @@
 //!
 //! GPUI's `.hover(|s| ...)` switches styles instantly. [`Fade`] wraps a `Stateful<Div>` and eases
 //! a hover level from 0 to 1 (and back) over the given duration; a style closure receives that
-//! level at layout time and sets whatever it blends (background, border, colour, opacity, children).
+//! level at layout time and sets whatever it blends (background, border, colour, opacity,
+//! children).
 //!
 //! The wrapper is transparent: it has the inner div's id, layout and hitbox, and it passes
 //! through `Styled`, `InteractiveElement` and `ParentElement`, so builder chains such as
@@ -81,14 +82,6 @@ pub fn bg_towards(mut div: Stateful<Div>, to: Hsla, t: f32) -> Stateful<Div> {
 pub fn border_towards(mut div: Stateful<Div>, to: Hsla, t: f32) -> Stateful<Div> {
     let from = div.style().border_color.unwrap_or_else(transparent_black);
     div.border_color(lerp(from, to, t))
-}
-
-/// Blends the text colour set so far towards `to`.
-pub fn text_towards(mut div: Stateful<Div>, to: Hsla, t: f32) -> Stateful<Div> {
-    let Some(from) = div.style().text.color else {
-        return if t >= 0.5 { div.text_color(to) } else { div };
-    };
-    div.text_color(lerp(from, to, t))
 }
 
 /// `filter: brightness(x)` on hover (§0 rule 5), applied to the background set so far.

@@ -1,6 +1,6 @@
-//! Spin state of the refresh icon (port of `RefreshIcon.tsx`). One turn is 0.75 s with
-//! `cubic-bezier(0.45, 0, 0.25, 1)`, anticlockwise. It always finishes the turn it is on, so a fast
-//! refresh still shows a full rotation and never stops at an odd angle.
+//! Spin state of the refresh icon. One turn is 0.75 s with `cubic-bezier(0.45, 0, 0.25, 1)`,
+//! anticlockwise. It always finishes the turn it is on, so a fast refresh still shows a full
+//! rotation and never stops at an odd angle.
 
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};

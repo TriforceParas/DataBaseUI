@@ -1,5 +1,5 @@
-//! Tab state (port of `useTabs.ts` and the tab handlers of `MainInterface.tsx`): preview versus
-//! pinned tabs, reuse of already-open tables, reordering and close-neighbour selection. No UI.
+//! Tab state: preview versus pinned tabs, reuse of already-open tables, reordering and
+//! close-neighbour selection. No UI.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -22,13 +22,13 @@ use gpui_kit::{rems, svg, Hsla, IntoElement, ParentElement as _, Rems, Styled as
 
 use icon_names::AppIcon;
 
-/// CSS pixels as rems. The React app is laid out in px against a 16 px root, and the window
+/// Design pixels as rems. Layouts are specified in px against a 16 px root, and the window
 /// rem size is `16 * zoom`, so sizing in `r(px)` makes every view scale with Ctrl +/-.
 pub fn r(px: f32) -> Rems {
     rems(px / 16.0)
 }
 
-/// A glyph drawn at `size` CSS px in `color` (the React icons take their colour from `currentColor`).
+/// A glyph drawn at `size` px in `color` (the SVGs use `currentColor`).
 pub fn icon(icon: AppIcon, size: f32, color: Hsla) -> impl IntoElement {
     svg()
         .path(icon.path())
@@ -37,7 +37,7 @@ pub fn icon(icon: AppIcon, size: f32, color: Hsla) -> impl IntoElement {
         .text_color(color)
 }
 
-/// The custom (non react-icons) glyphs of `assets/icons.tsx`, in `currentColor` form.
+/// The app's own (non Remix Icon) glyphs, in `currentColor` form.
 pub const SCHEMA_GLYPH: &str = "app-art/schema.svg";
 
 /// The schema-diagram glyph (`Icons.Schema`, 24 px viewBox, stroke 2.5).
@@ -49,8 +49,7 @@ pub fn schema_icon(size: f32, color: Hsla) -> impl IntoElement {
         .text_color(color)
 }
 
-/// The welcome-screen brand mark: an accent rounded tile with the white database-plus glyph
-/// (`WelcomeScreen.tsx`, 48 px viewBox, 12 px corner radius).
+/// The welcome-screen brand mark: an accent rounded tile with the white database-plus glyph.
 pub fn brand_mark(size: f32, accent: Hsla) -> impl IntoElement {
     gpui_kit::div()
         .size(r(size))

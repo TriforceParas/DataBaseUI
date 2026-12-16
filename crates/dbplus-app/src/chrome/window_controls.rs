@@ -1,6 +1,5 @@
-//! Minimize / maximize / close for the custom title bar (port of `WindowControls.tsx` and
-//! `WindowControls.module.css`): three 46 px wide buttons filling the bar's height, 80 ms
-//! hover fade, the close button turning red.
+//! Minimize / maximize / close for the custom title bar: three 46 px wide buttons filling the bar's
+//! height, 80 ms hover fade, the close button turning red.
 
 use std::time::Instant;
 

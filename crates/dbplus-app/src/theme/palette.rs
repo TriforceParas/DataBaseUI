@@ -44,12 +44,13 @@ pub const DIAG_WARNING: Color = rgb(0xf59e0b);
 pub const CLOSE_HOVER: Color = rgb(0xef4444);
 /// Danger text and borders (`#ef4444`: logs filter, column picker, destructive actions).
 pub const DANGER: Color = rgb(0xef4444);
-/// Table creator focus border and new-row green (`TableCreator.module.css`).
+/// Table creator focus border and new-row green.
 pub const INPUT_FOCUS: Color = rgb(0x3b82f6);
 pub const NEW_ROW: Color = rgb(0x22c55e);
 
 // TOK-03: pending-change colours.
-/// Grid: updated cell `rgba(255,230,0,0.2)`, inserted row `0.15`, deleted row `rgba(255,77,77,0.15)`.
+/// Grid: updated cell `rgba(255,230,0,0.2)`, inserted row `0.15`, deleted row
+/// `rgba(255,77,77,0.15)`.
 pub const GRID_UPDATED: Color = rgba(0xffe600, alpha(20));
 pub const GRID_INSERTED: Color = rgba(0xffe600, alpha(15));
 pub const GRID_DELETED: Color = rgba(0xff4d4d, alpha(15));

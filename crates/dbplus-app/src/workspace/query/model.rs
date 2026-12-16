@@ -3,7 +3,7 @@
 
 use dbplus_core::models::{Connection, QueryResult};
 
-/// What the last run of a tab produced (`TabResult` in the React app).
+/// What the last run of a tab produced.
 #[derive(Clone, Debug, Default)]
 pub struct Output {
     pub loading: bool,
@@ -56,7 +56,7 @@ pub fn group(n: i64) -> String {
     out
 }
 
-/// The Messages tab: one line per statement, the error, and the duration (`QueryResults.tsx`).
+/// The Messages tab: one line per statement, the error, and the duration.
 pub fn messages(output: &Output) -> Vec<Message> {
     let mut lines = Vec::new();
     if !output.has_run() {
@@ -185,8 +185,8 @@ pub fn dialect_label(db_type: &str) -> &'static str {
     }
 }
 
-/// What Ctrl+Enter runs: the selection when there is one, otherwise the statement under the caret
-/// (`runCurrent` in `QueryEditor.tsx`). `None` when there is nothing but whitespace.
+/// What Ctrl+Enter runs: the selection when there is one, otherwise the statement under the caret.
+/// `None` when there is nothing but whitespace.
 pub fn statement_to_run(
     text: &str,
     caret: usize,
@@ -203,9 +203,9 @@ pub fn statement_to_run(
     statement_at(&statements, caret).map(|s| s.text.clone())
 }
 
-/// The statement Run would execute, for the editor tint and gutter bar (`highlightCurrentStatement`):
-/// only when the text holds several statements and nothing is selected. Returns the statement's
-/// byte range and the zero-based rows it covers.
+/// The statement Run would execute, for the editor tint and gutter bar
+/// (`highlightCurrentStatement`): only when the text holds several statements and nothing is
+/// selected. Returns the statement's byte range and the zero-based rows it covers.
 pub fn current_statement(
     text: &str,
     caret: usize,
@@ -226,7 +226,7 @@ pub fn current_statement(
     Some((statement.start..statement.end, first..last + 1))
 }
 
-/// One "▶ Run" code lens per statement (`registerCodeLensProvider` in `sqlLanguage.ts`): the
+/// One "▶ Run" code lens per statement: the
 /// zero-based line of the statement's first character, its byte offset and its text.
 pub fn run_lenses(text: &str, engine: &str) -> Vec<RunLens> {
     use dbplus_core::services::sql_split::{split_statements, SplitOptions};

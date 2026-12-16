@@ -1,5 +1,5 @@
-//! "Run with relaxed limits?" (port of `RelaxedLimitsModal.tsx`): the one-run budget increase must
-//! be acknowledged before it can be confirmed.
+//! "Run with relaxed limits?": the one-run budget increase must be acknowledged before it can be
+//! confirmed.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

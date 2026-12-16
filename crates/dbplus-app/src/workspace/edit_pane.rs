@@ -1,5 +1,5 @@
-//! The edit pane (port of `layout/EditPaneSidebar.tsx`): the checked rows of the active table as
-//! forms or JSON. Form edits are queued live; "Update" applies the JSON differences.
+//! The edit pane: the checked rows of the active table as forms or JSON. Form edits are queued
+//! live; "Update" applies the JSON differences.
 
 use std::time::{Duration, Instant};
 

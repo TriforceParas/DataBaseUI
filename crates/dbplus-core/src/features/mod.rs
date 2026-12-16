@@ -1,4 +1,4 @@
-//! Pure product logic that used to live in the React renderer (`src/features`, `src/utils`).
+//! Pure product logic shared with the UI: completion, engines, filters, URLs, the updater manifest.
 //! No UI toolkit, no I/O: everything here is unit tested.
 
 pub mod completion;

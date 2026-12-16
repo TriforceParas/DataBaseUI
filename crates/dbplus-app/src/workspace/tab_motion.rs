@@ -1,4 +1,4 @@
-//! Tab drag motion (AN-24, port of dnd-kit's sortable tabs in `TabBar.tsx`): the dragged tab
+//! Tab drag motion (AN-24): the dragged tab
 //! follows the pointer along the strip at 0.82 opacity, the tabs it passes slide aside over
 //! 250 ms (ease), and on release it settles into its new slot.
 

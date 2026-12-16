@@ -1,5 +1,4 @@
-//! Option handling, keyboard rules and menu placement of the themed select (port of the logic in
-//! `ThemedSelect.tsx`), free of GPUI.
+//! Option handling, keyboard rules and menu placement of the themed select, free of GPUI.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectOption {

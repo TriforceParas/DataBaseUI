@@ -1,4 +1,4 @@
-//! The on-screen part of the dialog service (port of `Dialogs.tsx` + `Dialogs.module.css`).
+//! The on-screen part of the dialog service.
 //!
 //! Every window mounts one [`DialogHost`] as the last child of its root, then any code with
 //! access to that window can `await` [`alert`], [`confirm`] or [`typed_confirm`].
@@ -542,7 +542,8 @@ pub fn confirm(
     enqueue(window, cx, DialogKind::Confirm, options)
 }
 
-/// A confirmation that requires typing `expected` exactly (for example a production connection name).
+/// A confirmation that requires typing `expected` exactly (for example a production connection
+/// name).
 pub fn typed_confirm(
     window: &Window,
     cx: &mut App,

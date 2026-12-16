@@ -1,4 +1,4 @@
-//! Data handling of the edit pane (port of `EditPaneSidebar.tsx` / `useDataMutation.ts`), free of GPUI.
+//! Data handling of the edit pane, free of GPUI.
 
 use std::collections::BTreeMap;
 

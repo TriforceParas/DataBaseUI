@@ -1,4 +1,4 @@
-//! The "Close Window?" modal of the workspace window (port of the modal in `WindowControls.tsx`).
+//! The "Close Window?" modal of the workspace window.
 //!
 //! It is its own component with its own look, not the shared dialog service: a 300 px minimum
 //! card, red confirm button, click on the backdrop cancels.

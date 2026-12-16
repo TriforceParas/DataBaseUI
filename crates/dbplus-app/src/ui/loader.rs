@@ -1,8 +1,7 @@
-//! Blocking loader (port of `FullscreenLoader.tsx`, `LoadingBadge.tsx` and their CSS): a dimmed
-//! backdrop with a card holding a spinner ring around a tinted tile, a database cylinder whose
-//! bands light up top to bottom, a message and an optional detail line. The diagram variant (two
-//! tables whose link draws itself) replaces the Tauri app's separate processing window (G-08,
-//! `ScreenshotProgress.tsx`).
+//! Blocking loader: a dimmed backdrop with a card holding a spinner ring around a tinted tile, a
+//! database cylinder whose bands light up top to bottom, a message and an optional detail line. The
+//! diagram variant (two tables whose link draws itself) is shown while a diagram image is
+//! rendered (G-08).
 
 use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;

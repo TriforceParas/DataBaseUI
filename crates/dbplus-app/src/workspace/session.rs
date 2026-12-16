@@ -1,6 +1,6 @@
-//! The workspace's database session (port of `useSession.ts`): creates it, pings it every 30 s,
-//! and re-creates it with bounded backoff when the check fails and the app can authenticate
-//! silently. The session is closed when the window goes away.
+//! The workspace's database session: creates it, pings it every 30 s, and re-creates it with
+//! bounded backoff when the check fails and the app can authenticate silently. The session is
+//! closed when the window goes away.
 
 use std::time::Duration;
 

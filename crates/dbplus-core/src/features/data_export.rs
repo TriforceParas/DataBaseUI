@@ -1,4 +1,4 @@
-//! CSV / JSON text for copy and export (port of `utils/dataHandlers.ts`), byte-compatible with it.
+//! CSV / JSON text for copy and export, byte-compatible with it.
 
 use crate::models::QueryResult;
 

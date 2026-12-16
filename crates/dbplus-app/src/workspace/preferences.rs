@@ -1,6 +1,5 @@
-//! The Preferences modal (port of `PreferencesModal.tsx` and `DisplaySettings.tsx`): Theme,
-//! Display (interface scale), Fonts (GPUI-only, G-07), Directories (default save location) and
-//! Settings (change log).
+//! The Preferences modal: Theme, Display (interface scale), Fonts (GPUI-only, G-07), Directories
+//! (default save location) and Settings (change log).
 
 use dbplus_core::prefs::{clamp_zoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP};
 use gpui_kit::component::{h_flex, v_flex};
@@ -426,7 +425,8 @@ impl Render for Preferences {
                             .child(h_flex().flex_wrap().gap(r(6.0)).children(
                                 PRESETS.into_iter().map(|preset| {
                                     let active = (zoom - preset).abs() < 0.001;
-                                    // `.preset` / `.presetActive`; colour, border, background 0.15 s.
+                                    // Preset buttons fade colour, border and background
+                                    // over 0.15 s.
                                     div()
                                         .id(SharedString::from(format!("preset-{preset}")))
                                         .px(r(11.0))
@@ -507,7 +507,8 @@ impl Render for Preferences {
                                         if (f32::from(before) - f32::from(bounds.size.width)).abs()
                                             > 0.5
                                         {
-                                            // A notify while the frame is being drawn is dropped; send it once the frame is done.
+                                            // A notify while the frame is being drawn is dropped;
+                                            // send it once the frame is done.
                                             cx.defer(move |cx| cx.notify(me));
                                         }
                                     },

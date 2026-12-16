@@ -1,5 +1,4 @@
-//! Table operations from the sidebar menu: duplicate, truncate and drop
-//! (port of `useTableOperations.ts`).
+//! Table operations from the sidebar menu: duplicate, truncate and drop.
 
 use super::*;
 use crate::dialogs::{self, DialogOptions};
@@ -39,7 +38,7 @@ impl WorkspaceWindow {
             let c = dbplus_core::ops::connection::get_connection_string(&s, id, db).await?;
             let mut schemas = std::collections::HashMap::new();
             for table in list {
-                // A table that cannot be read is left out, as in the React loop.
+                // A table that cannot be read is left out.
                 if let Ok(schema) =
                     dbplus_core::ops::db_ops::get_table_schema(&s, c.clone(), table.clone()).await
                 {
@@ -96,7 +95,7 @@ impl WorkspaceWindow {
             "schema-diagram-{}.png",
             chrono::Local::now().format("%Y-%m-%d_%H-%M-%S")
         );
-        // In-app progress (G-08) instead of the Tauri app's separate processing window.
+        // In-app progress (G-08).
         crate::ui::loader::set(
             window,
             cx,

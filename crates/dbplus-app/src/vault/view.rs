@@ -1,5 +1,4 @@
-//! The vault window (port of `VaultWindow.tsx`). The React window uses fixed dark colours rather
-//! than the theme, so the same constants are used here.
+//! The vault window. It uses fixed dark colours rather than the theme.
 
 use dbplus_core::models::{Credential, SshKey, TlsCertificate};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};

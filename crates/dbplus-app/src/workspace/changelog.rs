@@ -1,5 +1,5 @@
-//! The changelog side panel (port of `layout/ChangelogSidebar.tsx`): pending changes grouped by
-//! table in a Visual or SQL view, with per-entry select and undo, and Confirm / Discard.
+//! The changelog side panel: pending changes grouped by table in a Visual or SQL view, with
+//! per-entry select and undo, and Confirm / Discard.
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -95,7 +95,7 @@ impl Changelog {
         cx.notify();
     }
 
-    /// New pending changes; the selection is cleared, as in React.
+    /// New pending changes; the selection is cleared.
     pub fn set_groups(&mut self, groups: Vec<Group>, cx: &mut Context<Self>) {
         self.groups = groups;
         self.selected.clear();
@@ -110,10 +110,6 @@ impl Changelog {
 
     pub fn total(&self) -> usize {
         self.groups.iter().map(|g| g.items.len()).sum()
-    }
-
-    pub fn selected_count(&self) -> usize {
-        self.selected.len()
     }
 
     pub fn toggle(&mut self, tab: &str, index: usize, cx: &mut Context<Self>) {

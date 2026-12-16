@@ -1,4 +1,5 @@
-//! DB+ core: everything below the UI. Shared by the Tauri app (until it is removed) and the GPUI app.
+//! DB+ core: everything below the UI (connections, sessions, SQL generation, policy, the app
+//! store). No UI toolkit dependency.
 
 pub mod catalog;
 pub mod db;

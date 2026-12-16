@@ -1,4 +1,4 @@
-//! Tauri-managed application state: app store pool, sessions, and short-lived window data.
+//! Shared application state: app store pool, sessions, and short-lived window data.
 
 use sqlx::{Pool, Sqlite};
 

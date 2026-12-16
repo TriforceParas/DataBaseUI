@@ -1,5 +1,4 @@
-//! Relative "last opened" labels (port of `utils/relativeTime.ts`). Weekday and month names are
-//! English (`en-US`), as in the React app.
+//! Relative "last opened" labels. Weekday and month names are English (`en-US`).
 
 use chrono::{DateTime, Datelike, NaiveDateTime, TimeZone};
 

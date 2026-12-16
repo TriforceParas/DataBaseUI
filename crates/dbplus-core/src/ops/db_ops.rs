@@ -629,8 +629,8 @@ pub async fn get_columns(
                 .fetch_all(&p)
                 .await
                 .map_err(|e| format!("Failed to fetch columns: {}", e))?;
-            // PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk at indices 0,1,2,3,4,5
-            // name is index 1
+            // PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk at indices
+            // 0,1,2,3,4,5 name is index 1
             let columns: Vec<String> = rows
                 .iter()
                 .map(|row| row.try_get(1).unwrap_or_default())
@@ -1350,8 +1350,8 @@ pub async fn get_table_data(
     }
 }
 
-/// Decides whether the app may read or write a filesystem path. The Tauri app answers from its
-/// fs scope (paths approved through the system picker); the GPUI app from the picked folder.
+/// Decides whether the app may read or write a filesystem path; the app answers from the folder
+/// the user picked.
 pub type PathAuthorizer = dyn Fn(&std::path::Path) -> bool + Send + Sync;
 
 pub async fn export_schema(

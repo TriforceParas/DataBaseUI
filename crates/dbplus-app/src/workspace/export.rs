@@ -1,5 +1,5 @@
-//! Writing exports to disk (port of `saveExportFile` in `screenshotHelper.ts`): the default
-//! directory is the configured one, else `Documents/SQL-UI`; names carry a UTC timestamp.
+//! Writing exports to disk: the default directory is the configured one, else `Documents/SQL-UI`;
+//! names carry a UTC timestamp.
 
 use std::path::{Path, PathBuf};
 
@@ -46,7 +46,8 @@ pub fn export_directory(configured: &str) -> Result<PathBuf, String> {
 }
 
 /// Creates `directory` if needed and writes `content` to `directory/name`. Refuses to replace a
-/// file that already exists (timestamps make that rare), and never follows `name` out of `directory`.
+/// file that already exists (timestamps make that rare), and never follows `name` out of
+/// `directory`.
 pub fn save(directory: &Path, name: &str, content: &str) -> Result<PathBuf, String> {
     if Path::new(name).components().count() != 1 {
         return Err("Invalid file name".into());

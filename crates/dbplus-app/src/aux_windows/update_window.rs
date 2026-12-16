@@ -1,7 +1,6 @@
-//! The update-available window (port of `UpdateNotificationWindow.tsx`). The window owns the
-//! presentation and its state machine; the updater itself (check, download, verify, install)
-//! drives it through `set_ready`, `set_progress`, `set_installing`, `set_restarting` and
-//! `set_error` in Phase 9, and listens for `UpdateEvent`.
+//! The update-available window. The window owns the presentation and its state machine; the updater
+//! itself (check, download, verify, install) drives it through `set_ready`, `set_progress`,
+//! `set_installing`, `set_restarting` and `set_error` in Phase 9, and listens for `UpdateEvent`.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

@@ -20,7 +20,8 @@ mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 formats="${3:-}"
 
-version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$crate/Cargo.toml" | head -n1)"
+# The app's version is the workspace's ([workspace.package] in the root Cargo.toml).
+version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$crate/../../Cargo.toml" | head -n1)"
 case "$(uname -s)" in
     Linux) name="db-sql-manager"; exe="" ;;
     Darwin) name="DB+ SQL Manager"; exe="" ;;

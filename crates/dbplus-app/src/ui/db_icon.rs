@@ -1,4 +1,4 @@
-//! Engine logos in their brand colours (port of `DatabaseIcon.tsx`).
+//! Engine logos in their brand colours.
 
 use dbplus_core::features::engines::Engine;
 use gpui_kit::{Hsla, IntoElement};

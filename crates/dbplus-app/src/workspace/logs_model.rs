@@ -1,4 +1,4 @@
-//! The Logs tab's rows, filter and paging (port of `useSystemLogs.ts` and `LogTabView.tsx`).
+//! The Logs tab's rows, filter and paging.
 
 use dbplus_core::ops::logging::AppEvent;
 

@@ -1,4 +1,4 @@
-//! Filter helpers shown in the toolbar (port of `features/filters/filterModel.ts`).
+//! Filter helpers shown in the toolbar.
 
 use crate::filter::{FilterGroup, FilterNode};
 

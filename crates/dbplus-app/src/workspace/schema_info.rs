@@ -1,4 +1,4 @@
-//! The "View schema" tab's rows (port of `handleGetTableSchema`).
+//! The "View schema" tab's rows.
 
 use dbplus_core::models::ColumnSchema;
 

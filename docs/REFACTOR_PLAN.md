@@ -116,8 +116,8 @@ anything touching `dbplus-core`.
 
 1. One overlay layer per window: modals (`open_modal::<V>(window, cx, |..| V::new(..))`, dismissed
    by a `DismissEvent`), toasts and the blocking loader, replacing the four separate hosts.
-2. **Owner decision D1:** keep the error, credential-prompt and update windows as separate OS
-   windows (as today), or show them as modals in the window that triggered them.
+2. The error, credential-prompt and update windows stay separate OS windows (D1); each gets the
+   same overlay layer for its own dialogs and toasts.
 
 ### R6. Async hygiene
 
@@ -137,20 +137,20 @@ R0 → R1 → R2 → R3 → R4 → R5 → R6, with R7 alongside. R1 goes first a
 upgrades and typed errors touch the same core code; R2 before R3 because actions read and write the
 shared state; R4 is easier once commands are actions. The owner checks the app after R2, R3 and R5.
 
-## Owner decisions
+## Owner decisions (answered 2026-12-16)
 
-| ID | Question | Default if not answered |
+| ID | Question | Decision |
 | --- | --- | --- |
-| D1 | Error / credential prompt / update: separate windows or in-window modals? | Keep windows |
-| D2 | User-editable keymap file (`keymap.json` in the data folder)? | Not now; the keymap is designed so it can be added |
-| D3 | Split `dbplus-app` further (`dbplus-ui` component kit, `dbplus-editor`) if build times grow? | Only if incremental release builds get slow |
-| D4 | Rename crates (for example `db_plus_core`, `db_plus`)? | Keep names |
+| D1 | Error / credential prompt / update: separate windows or in-window modals? | Keep separate windows |
+| D2 | User-editable keymap file? | Not now; design the keymap so it can be added |
+| D3 | Split `dbplus-app` further? | No; only if build times grow |
+| D4 | Rename crates? | No |
 
 ## Progress
 
 | Step | Status |
 | --- | --- |
-| R0 Hygiene | Not started |
+| R0 Hygiene | Done |
 | R1 Core API and upgrades | Not started |
 | R2 App-wide state | Not started |
 | R3 Actions and keymap | Not started |

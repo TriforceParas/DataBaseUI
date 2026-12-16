@@ -1,6 +1,5 @@
-//! The data grid shared by table tabs and query results (port of `DataGrid.tsx`, `GridHeader.tsx`,
-//! `GridRow.tsx`, `GridCell.tsx`): sticky header with PK/FK icons and sort arrows, row checkboxes,
-//! cell selection by click, drag and keys, and protected copy.
+//! The data grid shared by table tabs and query results: sticky header with PK/FK icons and sort
+//! arrows, row checkboxes, cell selection by click, drag and keys, and protected copy.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -43,7 +42,8 @@ pub enum GridEvent {
     RestoreRow(usize),
 }
 
-/// Pending-change highlighting (`GridRow` / `GridCell`): updated cells and inserted or deleted rows.
+/// Pending-change highlighting (`GridRow` / `GridCell`): updated cells and inserted or deleted
+/// rows.
 #[derive(Clone, Debug, Default)]
 pub struct Marks {
     pub updated: HashSet<(usize, usize)>,
@@ -53,7 +53,7 @@ pub struct Marks {
 /// How long a flashed row fades (`highlightFade`).
 pub const FLASH: Duration = Duration::from_secs(2);
 
-/// The floating cell editor (`CellEditor.tsx`).
+/// The floating cell editor.
 struct CellEditor {
     row: usize,
     col: usize,
@@ -185,7 +185,7 @@ impl DataGrid {
             window,
             |this, _, event: &InputEvent, window, cx| match event {
                 // Shift+Enter inserts a newline but still reports PressEnter; only a plain or
-                // Ctrl/Cmd Enter saves (React: `Enter && (!shift || ctrl || meta)`).
+                // Enter saves; Shift+Enter is a newline unless Ctrl/Cmd is held.
                 InputEvent::PressEnter { secondary, shift } if *secondary || !*shift => {
                     this.finish_edit(true, window, cx)
                 }
@@ -505,10 +505,6 @@ impl DataGrid {
         }
     }
 
-    pub fn selected_cells(&self) -> &CellSelection {
-        &self.cells
-    }
-
     pub fn selection_text(&self) -> String {
         self.cells.tsv_visible(&self.rows, |c| self.is_visible(c))
     }
@@ -790,7 +786,8 @@ impl DataGrid {
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.emit(GridEvent::Sort(column.clone()))
                             }))
-                            // TR-06: `.sortIcon { transition: opacity 0.1s }`, shown on header hover.
+                            // TR-06: `.sortIcon { transition: opacity 0.1s }`, shown on header
+                            // hover.
                             .hover_fade(SORT_FADE, easing::ease, move |h, d| {
                                 let rest = if sorted.is_some() { 0.9 } else { 0.0 };
                                 d.child(

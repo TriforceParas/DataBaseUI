@@ -1,4 +1,4 @@
-//! The "Save query" modal (port of `SaveQueryModal.tsx`): a name field, Enter saves, Escape closes.
+//! The "Save query" modal: a name field, Enter saves, Escape closes.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};

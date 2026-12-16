@@ -1,7 +1,7 @@
-//! The Display section's live preview (port of `AppPreview.tsx`) and slider maths. The preview is
-//! a static miniature of the workspace: it is laid out at `1/zoom` of a 1280×760 window and scaled
-//! up, so it shows how much of the workspace really fits at the chosen scale. GPUI has no scale
-//! transform, so every size is multiplied by `zoom × fit` instead.
+//! The Display section's live preview and slider maths. The preview is a static miniature of the
+//! workspace: it is laid out at `1/zoom` of a 1280×760 window and scaled up, so it shows how much
+//! of the workspace really fits at the chosen scale. GPUI has no scale transform, so every size is
+//! multiplied by `zoom × fit` instead.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

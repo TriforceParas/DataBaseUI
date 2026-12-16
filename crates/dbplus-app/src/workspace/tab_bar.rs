@@ -1,6 +1,6 @@
-//! The tab strip (port of `layout/TabBar.tsx`): 40 px bar, 32 px tabs with kind icon, title
-//! (italic for previews) and close button; drag to reorder, double click to pin, middle click to
-//! close, mouse wheel scrolls sideways.
+//! The tab strip: 40 px bar, 32 px tabs with kind icon, title (italic for previews) and close
+//! button; drag to reorder, double click to pin, middle click to close, mouse wheel scrolls
+//! sideways.
 
 use gpui_kit::component::h_flex;
 use gpui_kit::prelude::FluentBuilder as _;

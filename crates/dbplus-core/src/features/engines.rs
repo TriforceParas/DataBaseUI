@@ -1,5 +1,5 @@
-//! Per-engine capability matrix (port of `features/connections/engineCapabilities.ts`).
-//! The UI gates features on this instead of branching on the engine name.
+//! Per-engine capability matrix. The UI gates features on this instead of branching on the engine
+//! name.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Engine {

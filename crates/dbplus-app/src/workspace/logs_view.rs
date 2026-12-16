@@ -1,5 +1,5 @@
-//! The Logs tab (port of `LogTabView.tsx` and `useSystemLogs.ts`): the retained application events
-//! in a grid with refresh, hide-success, clear, copy / export and paging.
+//! The Logs tab: the retained application events in a grid with refresh, hide-success, clear, copy
+//! / export and paging.
 
 use dbplus_core::ops::logging::AppEvent;
 use gpui_kit::component::{h_flex, v_flex};

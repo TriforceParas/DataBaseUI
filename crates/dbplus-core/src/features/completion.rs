@@ -1,7 +1,6 @@
-//! SQL completion suggestions (port of `features/sql/completion.ts` and the Monaco provider in
-//! `sqlLanguage.ts`). Pure: the editor adapter turns `Suggestion`s into whatever popup it has.
-//! Snippet inserts use LSP/Monaco syntax (`${1:table}`, `$0`); an editor without snippet support
-//! should flatten them with [`flatten_snippet`].
+//! SQL completion suggestions. Pure: the editor adapter turns `Suggestion`s into whatever popup it
+//! has. Snippet inserts use LSP/Monaco syntax (`${1:table}`, `$0`); an editor without snippet
+//! support should flatten them with [`flatten_snippet`].
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -56,7 +55,8 @@ fn clause_regex() -> &'static Regex {
     })
 }
 
-/// Tables referenced by a statement, keyed by the (lower-cased) name or alias used to qualify columns.
+/// Tables referenced by a statement, keyed by the (lower-cased) name or alias used to qualify
+/// columns.
 pub fn referenced_tables(sql: &str, known: &[String]) -> HashMap<String, String> {
     let known: HashMap<String, &String> = known.iter().map(|t| (t.to_lowercase(), t)).collect();
     let mut refs = HashMap::new();
@@ -136,7 +136,7 @@ pub fn statement_at(text: &str, offset: usize) -> &str {
     &text[start..]
 }
 
-/// All suggestions at `offset`, in the same groups and order as `sqlLanguage.ts`:
+/// All suggestions at `offset`, in these groups and this order:
 /// columns of referenced tables, tables, keywords, functions, snippets.
 pub fn suggest(
     text: &str,

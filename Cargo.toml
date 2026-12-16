@@ -3,3 +3,26 @@
 resolver = "2"
 members = ["crates/dbplus-core", "crates/dbplus-app"]
 default-members = ["crates/dbplus-app"]
+
+# One version for the whole app (bump here for a release; see docs/RELEASING.md).
+[workspace.package]
+version = "1.0.0-Snapshot-1"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+# Dependencies both crates use. Members add their own features on top.
+[workspace.dependencies]
+dbplus-core = { path = "crates/dbplus-core" }
+chrono = "0.4"
+dirs = "6"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+log = "0.4"
+regex = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sqlx = "0.8.6"
+tokio = "1"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"

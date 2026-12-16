@@ -1,5 +1,4 @@
-//! Menu panel and the two ways to open it (port of `Menu.tsx`, `MenuButton.tsx`, `ContextMenu.tsx`
-//! and `Menu.module.css`).
+//! Menu panel and the two ways to open it.
 
 use std::cell::Cell;
 use std::rc::Rc;

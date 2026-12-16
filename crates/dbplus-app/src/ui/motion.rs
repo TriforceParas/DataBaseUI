@@ -1,5 +1,4 @@
-//! Follows the system "reduce motion" preference, as the React app did through
-//! `@media (prefers-reduced-motion: reduce)`. GPUI only keeps a flag
+//! Follows the system "reduce motion" preference. GPUI only keeps a flag
 //! ([`App::reduce_motion`]); nothing sets it from the OS, so this does, at startup and whenever
 //! the preference changes. Every animation in the app already checks that flag.
 //!

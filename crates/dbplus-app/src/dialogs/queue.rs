@@ -1,4 +1,4 @@
-//! The dialog queue (port of `dialogService.ts`), free of GPUI so it is unit-tested.
+//! The dialog queue, free of GPUI so it is unit-tested.
 //!
 //! Dialogs are shown one at a time. Each request owns a reply channel: confirming sends `true`,
 //! cancelling (button, Escape, or closing the window) sends `false`. Alerts reply `false` only

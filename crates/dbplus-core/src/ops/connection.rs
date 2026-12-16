@@ -160,7 +160,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
         && connection
             .database_name
             .as_deref()
-            .map_or(true, |name| name.trim().is_empty())
+            .is_none_or(|name| name.trim().is_empty())
     {
         return Err("Oracle service name is required".to_string());
     }
@@ -409,7 +409,8 @@ pub async fn connect_pool(
             connection.connect_timeout_seconds as u64,
             connection.idle_timeout_seconds as u64,
             connection.read_only,
-            // Detect from the profile's real endpoint; through an SSH tunnel the pool sees 127.0.0.1.
+            // Detect from the profile's real endpoint; through an SSH tunnel the pool sees
+            // 127.0.0.1.
             connection.db_type == "postgres"
                 && cloud_postgres::is_transaction_pooler(&connection.host, connection.port),
         )
@@ -1059,7 +1060,7 @@ pub async fn export_connection_profiles(
         .filter(|connection| {
             selected
                 .as_ref()
-                .map_or(true, |ids| ids.contains(&connection.id))
+                .is_none_or(|ids| ids.contains(&connection.id))
         })
         .collect();
     if let Some(selected) = &selected {

@@ -1,5 +1,4 @@
-//! Welcome-screen logic (port of the pure parts of `WelcomeScreen.tsx`): ranking, the "Continue"
-//! hero, filtering and endpoint text.
+//! Welcome-screen logic: ranking, the "Continue" hero, filtering and endpoint text.
 
 use chrono::{DateTime, Utc};
 use dbplus_core::models::Connection;

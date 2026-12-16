@@ -1,4 +1,4 @@
-//! CSS timing functions, so animations follow the same curves as the React build.
+//! CSS-style timing functions (`cubic-bezier`, `ease`, …) for the app's animations.
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)`: maps time progress `x` (0..1) to value progress.
 pub fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, x: f32) -> f32 {

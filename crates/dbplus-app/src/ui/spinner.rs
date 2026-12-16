@@ -1,6 +1,5 @@
-//! The app's single loading indicator (port of `Spinner.tsx` + `Spinner.module.css`): viewBox 50,
-//! r 20, a faint full ring and an arc that grows to about three quarters, then lets its tail catch
-//! up, while the whole thing turns once per 1.4 s.
+//! The app's single loading indicator: viewBox 50, r 20, a faint full ring and an arc that grows to
+//! about three quarters, then lets its tail catch up, while the whole thing turns once per 1.4 s.
 
 use std::f32::consts::TAU;
 
@@ -71,7 +70,7 @@ fn stroke(width: f32, round: bool) -> PathBuilder {
     }))
 }
 
-/// A spinner `size` CSS px wide drawn in `color` (it follows the text colour in React). `thickness`
+/// A spinner `size` CSS px wide drawn in `color`. `thickness`
 /// is the ring width in CSS px; `None` uses the default proportional weight.
 pub fn spinner(size_px: f32, thickness: Option<f32>, color: Hsla) -> impl IntoElement {
     canvas(

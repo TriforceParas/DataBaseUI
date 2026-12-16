@@ -1,5 +1,4 @@
-//! The connection editor (port of `ConnectionWindow.tsx`, `SupabaseGuide.tsx` and
-//! `ConnectionWindow.module.css`).
+//! The connection editor.
 
 use dbplus_core::features::engines::{Capability, Engine};
 use dbplus_core::models::{Credential, SshKey, TlsCertificate};
@@ -574,10 +573,6 @@ impl ConnectionEditor {
 
     pub fn is_saving(&self) -> bool {
         self.saving
-    }
-
-    pub fn is_testing(&self) -> bool {
-        self.testing.is_some()
     }
 
     pub fn diagnostics(&self) -> &[DiagnosticStage] {

@@ -1,5 +1,5 @@
-//! Saving the schema diagram as a PNG (port of `captureSchemaScreenshot`): the diagram is drawn
-//! as an SVG from its model and rasterised at 2x on the theme's background.
+//! Saving the schema diagram as a PNG: the diagram is drawn as an SVG from its model and rasterised
+//! at 2x on the theme's background.
 
 use std::path::{Path, PathBuf};
 
@@ -184,7 +184,7 @@ pub fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
     pixmap.encode_png().map_err(|e| e.to_string())
 }
 
-/// `Pictures/SQL-UI`, as React saves screenshots.
+/// `Pictures/SQL-UI`, where earlier versions saved screenshots.
 pub fn pictures_directory() -> Result<PathBuf, String> {
     dirs::picture_dir()
         .map(|d| d.join("SQL-UI"))

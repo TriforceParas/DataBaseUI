@@ -1,5 +1,5 @@
-//! The database manager modal (port of `modals/DatabaseManagementModal.tsx`): create, import and
-//! export schemas, duplicate and delete databases, with an operation log.
+//! The database manager modal: create, import and export schemas, duplicate and delete databases,
+//! with an operation log.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -54,7 +54,7 @@ pub fn can_delete(selected: &str, typed: &str) -> bool {
     !selected.is_empty() && typed == selected
 }
 
-/// A log line is coloured by its wording, as in the React modal.
+/// A log line is coloured by its wording.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LogTone {
     Error,

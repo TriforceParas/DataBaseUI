@@ -1,6 +1,5 @@
-//! The error window (port of `ErrorWindow.tsx`): fixed light colours, red header, OK button.
-//! In the Tauri build the message travelled through a store keyed by window label; here the
-//! window is created with its title and message.
+//! The error window: fixed light colours, red header, OK button. The window is created with its
+//! title and message.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::*;
@@ -100,7 +99,7 @@ impl Render for ErrorWindow {
     }
 }
 
-/// Opens an error window (`openErrorWindow`). Always on top, as in the React build.
+/// Opens an error window (`openErrorWindow`). Always on top.
 pub fn open_error_window(
     cx: &mut App,
     title: impl Into<SharedString>,

@@ -1,4 +1,4 @@
-//! Cloud presets of the connection editor (`CLOUD_PRESETS` in `ConnectionWindow.tsx`).
+//! Cloud presets of the connection editor.
 
 use dbplus_core::features::engines::Engine;
 

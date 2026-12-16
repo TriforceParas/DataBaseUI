@@ -1,4 +1,5 @@
-// GENERATED from src/features/sql/completion.ts by the spike; Phase 1 ports this into dbplus-core.
+// Keyword, function and type lists for SQL completion (originally generated from the old
+// TypeScript completion tables; edit by hand).
 pub const SQL_KEYWORDS: &[&str] = &[
     "SELECT",
     "FROM",

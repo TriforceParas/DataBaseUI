@@ -1,5 +1,4 @@
-//! Cell and row selection, clipboard text and column sizing of the data grid (port of the logic
-//! in `DataGrid.tsx` and `sensitiveData.ts`), free of GPUI.
+//! Cell and row selection, clipboard text and column sizing of the data grid, free of GPUI.
 
 use std::collections::BTreeSet;
 

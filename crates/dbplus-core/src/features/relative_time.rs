@@ -1,5 +1,5 @@
-//! Relative "last opened" labels for the welcome screen (port of `utils/relativeTime.ts`).
-//! Times are compared as instants; "days ago" counts local calendar days.
+//! Relative "last opened" labels for the welcome screen. Times are compared as instants; "days ago"
+//! counts local calendar days.
 
 use chrono::{DateTime, Datelike, Local, NaiveDateTime, TimeZone, Utc};
 

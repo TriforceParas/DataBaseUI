@@ -1,5 +1,4 @@
-//! Confirming, discarding and undoing pending changes (port of `useChangeManager.ts` and the
-//! changelog wiring in `MainInterface.tsx`).
+//! Confirming, discarding and undoing pending changes.
 
 use dbplus_core::ops::crud::BatchChange;
 

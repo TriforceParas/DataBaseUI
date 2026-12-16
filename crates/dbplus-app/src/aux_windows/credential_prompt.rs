@@ -1,6 +1,5 @@
-//! The credential prompt window (port of `CredentialPromptWindow.tsx`): asks for a username and
-//! password for a connection that has no stored credential, verifies them, and hands them to the
-//! workspace without saving them.
+//! The credential prompt window: asks for a username and password for a connection that has no
+//! stored credential, verifies them, and hands them to the workspace without saving them.
 
 use dbplus_core::features::engines::Engine;
 use gpui_kit::component::input::{Input, InputState};

@@ -1,6 +1,5 @@
 //! A table tab: toolbar (insert, refresh with auto-refresh, filter, export, delete / copy for
-//! selected rows, column visibility, paging) and the data grid (port of `TableTabView.tsx`, `DataGrid.tsx`, `GridHeader.tsx`,
-//! `GridRow.tsx`, `GridCell.tsx`, `useTableData.ts`).
+//! selected rows, column visibility, paging) and the data grid.
 
 use dbplus_core::models::ColumnSchema;
 use dbplus_core::ops::filter::FilterGroup;

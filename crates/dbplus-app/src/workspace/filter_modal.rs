@@ -1,5 +1,5 @@
-//! The advanced filter builder (port of `modals/FilterModal.tsx`): nested ALL/ANY groups of
-//! conditions with a parameterized predicate preview.
+//! The advanced filter builder: nested ALL/ANY groups of conditions with a parameterized predicate
+//! preview.
 
 use std::collections::{HashMap, HashSet};
 

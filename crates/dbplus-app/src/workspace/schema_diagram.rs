@@ -1,7 +1,6 @@
-//! The schema diagram (port of `editors/SchemaVisualizer.tsx` + `SchemaDiagramView.tsx`): table
-//! cards on a pannable, zoomable canvas joined by colour-coded relationship lines, with a
-//! minimap and zoom controls. Every size is multiplied by the zoom, because GPUI has no scale
-//! transform.
+//! The schema diagram: table cards on a pannable, zoomable canvas joined by colour-coded
+//! relationship lines, with a minimap and zoom controls. Every size is multiplied by the zoom,
+//! because GPUI has no scale transform.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -98,7 +97,7 @@ pub fn zoom_at(view: Viewport, anchor: (f32, f32), factor: f32) -> Viewport {
     }
 }
 
-/// The viewport that shows `content` (x, y, w, h) centred in `size` with the React padding.
+/// The viewport that shows `content` (x, y, w, h) centred in `size` with a margin.
 pub fn fit(content: (f32, f32, f32, f32), size: (f32, f32)) -> Viewport {
     let (cx, cy, cw, ch) = content;
     if cw <= 0.0 || ch <= 0.0 || size.0 <= 0.0 || size.1 <= 0.0 {
@@ -179,10 +178,6 @@ impl SchemaDiagram {
         self.focused.as_deref()
     }
 
-    pub fn relationship_count(&self) -> usize {
-        self.relationships.len()
-    }
-
     pub fn position(&self, table: &str) -> Option<(f32, f32)> {
         self.positions.get(table).copied()
     }
@@ -194,11 +189,6 @@ impl SchemaDiagram {
         } else {
             Some(table.to_string())
         };
-        cx.notify();
-    }
-
-    pub fn clear_focus(&mut self, cx: &mut Context<Self>) {
-        self.focused = None;
         cx.notify();
     }
 
@@ -261,10 +251,12 @@ impl SchemaDiagram {
         Some((x0, y0, x1 - x0, y1 - y0))
     }
 
-    pub fn fit_view(&mut self, cx: &mut Context<Self>) {
-        let size = self.canvas_size();
+    /// Fits the whole diagram into the canvas (the Fit control).
+    pub fn fit_view(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let unit = self.unit(window);
+        let (w, h) = self.canvas_size();
         if let Some(content) = self.content_bounds() {
-            self.view = fit(content, size);
+            self.view = fit(content, (w / unit, h / unit));
         }
         cx.notify();
     }
@@ -754,7 +746,8 @@ impl SchemaDiagram {
                 let before = rect.get().size;
                 rect.set(bounds);
                 if before != bounds.size {
-                    // A notify while the frame is being drawn is dropped; send it once the frame is done.
+                    // A notify while the frame is being drawn is dropped; send it once the frame is
+                    // done.
                     cx.defer(move |cx| cx.notify(me));
                 }
             },
@@ -943,7 +936,7 @@ impl Render for SchemaDiagram {
                 self.view = fit(content, (w / unit, h / unit));
             }
         }
-        // DG-11: only what is on screen (React Flow's onlyRenderVisibleElements).
+        // DG-11: only what is on screen.
         let visible = self.visible_area(window);
         let cards: Vec<AnyElement> = self
             .tables
@@ -1004,16 +997,8 @@ impl Render for SchemaDiagram {
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_by(1.0 / 1.2, cx))),
             )
             .child(
-                control(&t, "fit-view", AppIcon::RiFullscreenLine).on_click(cx.listener(
-                    |this, _, window, cx| {
-                        let unit = this.unit(window);
-                        let (w, h) = this.canvas_size();
-                        if let Some(content) = this.content_bounds() {
-                            this.view = fit(content, (w / unit, h / unit));
-                        }
-                        cx.notify();
-                    },
-                )),
+                control(&t, "fit-view", AppIcon::RiFullscreenLine)
+                    .on_click(cx.listener(|this, _, window, cx| this.fit_view(window, cx))),
             )
             .child(
                 control(&t, "save-image", AppIcon::RiDownloadLine)

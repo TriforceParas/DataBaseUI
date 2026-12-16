@@ -1,5 +1,5 @@
-//! "Change Application Errors" (port of `ErrorSummaryModal.tsx`): what failed and why, split into
-//! foreign-key and general errors, with the MySQL-only retry that disables integrity checks.
+//! "Change Application Errors": what failed and why, split into foreign-key and general errors,
+//! with the MySQL-only retry that disables integrity checks.
 
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;

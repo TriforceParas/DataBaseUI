@@ -1,5 +1,5 @@
-//! SQL formatting for the editor's "Format" action (`sql-formatter` in the React app): keywords in
-//! upper case, two blank lines between statements, indentation of `tab_width` spaces.
+//! SQL formatting for the editor's "Format" action: keywords in upper
+//! case, two blank lines between statements, indentation of `tab_width` spaces.
 
 use sqlformat::{FormatOptions, Indent, QueryParams};
 

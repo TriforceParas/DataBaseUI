@@ -1,5 +1,5 @@
-//! Connection-string parsing for the connection editor (port of `features/connections/connectionUrl.ts`).
-//! Supabase/Neon endpoint rules live in `services::cloud_postgres`.
+//! Connection-string parsing for the connection editor. Supabase/Neon endpoint rules live in
+//! `services::cloud_postgres`.
 
 use crate::features::engines::Engine;
 
@@ -71,7 +71,7 @@ pub fn parse_connection_url(input: &str) -> Result<ParsedConnectionUrl, String> 
         return Err("The connection string has no host.".to_string());
     }
     // `url.port()` is None for an explicit :80 (the neutral scheme's default), exactly like the
-    // browser `URL.port` the React version relied on.
+    // browser `URL.port` behaviour.
     let port = url.port().unwrap_or(default_port);
     if port == 0 {
         return Err("The port is not valid.".to_string());
@@ -174,7 +174,7 @@ mod tests {
             parse_connection_url("redis://h").unwrap_err(),
             "Unsupported connection string scheme “redis”."
         );
-        // `new URL("http://")` throws in the browser too, so the React app reports a parse error.
+        // `new URL("http://")` throws in browsers too, so this is a parse error.
         assert_eq!(
             parse_connection_url("postgres://").unwrap_err(),
             "The connection string could not be parsed."

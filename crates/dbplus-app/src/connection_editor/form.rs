@@ -1,5 +1,4 @@
-//! State and rules of the connection editor form (port of the logic in `ConnectionWindow.tsx`),
-//! free of GPUI so every rule can be tested.
+//! State and rules of the connection editor form, free of GPUI so every rule can be tested.
 
 use dbplus_core::features::connection_url::parse_connection_url;
 use dbplus_core::features::engines::{Capability, Engine};
@@ -72,7 +71,7 @@ pub struct UrlNotice {
     pub text: String,
 }
 
-/// Everything the editor sends to the backend (the `payload()` object of the React window).
+/// Everything the editor sends to the backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Payload {
     pub db_type: String,

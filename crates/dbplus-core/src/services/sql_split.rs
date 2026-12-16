@@ -1,6 +1,6 @@
-//! Lexer-aware SQL statement splitting for the editor (port of `features/sql/statements.ts`).
-//! Semicolons inside string literals, quoted identifiers, comments and Postgres dollar-quoted
-//! bodies do not end a statement. Offsets are byte offsets into the input.
+//! Lexer-aware SQL statement splitting for the editor. Semicolons inside string literals, quoted
+//! identifiers, comments and Postgres dollar-quoted bodies do not end a statement. Offsets are byte
+//! offsets into the input.
 //!
 //! The editor, execution and the read-only / risky-query checks all use this splitter
 //! (`utils::split_sql_statements` delegates here), so the checks see the statements that run.

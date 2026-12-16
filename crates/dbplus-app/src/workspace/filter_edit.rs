@@ -1,4 +1,4 @@
-//! Editing a filter tree (the state handling of `FilterModal.tsx`), free of GPUI.
+//! Editing a filter tree, free of GPUI.
 
 use dbplus_core::features::filter_model::empty_filter_group;
 use dbplus_core::ops::filter::{FilterCondition, FilterGroup, FilterNode};

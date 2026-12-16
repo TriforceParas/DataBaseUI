@@ -1,5 +1,5 @@
-//! Row editing in a table tab (port of `useTableActions.ts`): edits, inserts and deletes are queued
-//! as pending changes, or applied at once when the change log is off.
+//! Row editing in a table tab: edits, inserts and deletes are queued as pending changes, or applied
+//! at once when the change log is off.
 
 use dbplus_core::ops::crud::{BatchChange, CellUpdate};
 

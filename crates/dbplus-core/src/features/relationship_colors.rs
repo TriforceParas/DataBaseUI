@@ -1,6 +1,5 @@
-//! Stable colours for foreign-key relationships in the schema diagram
-//! (port of `features/schema/relationshipColors.ts`). All foreign keys that reference the same
-//! `table.column` share one colour; different targets stay distinct.
+//! Stable colours for foreign-key relationships in the schema diagram. All foreign keys that
+//! reference the same `table.column` share one colour; different targets stay distinct.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -11,7 +10,7 @@ pub const RELATIONSHIP_PALETTE: [&str; 18] = [
     "#ca8a04", "#e11d48",
 ];
 
-/// FNV-1a over UTF-16 code units, matching `charCodeAt` in the React version.
+/// FNV-1a over UTF-16 code units, so colours stay the same as in earlier versions.
 pub fn stable_string_hash(value: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     for unit in value.encode_utf16() {
@@ -28,9 +27,10 @@ fn overflow_color(index: usize) -> String {
     format!("hsl({hue} 72% {lightness}%)")
 }
 
-/// Primary-level ordering of ASCII characters under the CLDR root collation, which is what
-/// `String.prototype.localeCompare` uses in the webview: punctuation < digits < letters, and the
-/// punctuation itself in CLDR order (`_` sorts before `.`, unlike byte order).
+/// Primary-level ordering of ASCII characters under the CLDR root collation, as
+/// `String.prototype.localeCompare` does (kept so colours match earlier versions): punctuation <
+/// digits < letters, and the punctuation itself in CLDR order (`_` sorts before `.`, unlike byte
+/// order).
 fn collation_rank(c: char) -> (u8, u32) {
     const PUNCTUATION: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
     if c.is_whitespace() {

@@ -1,5 +1,4 @@
-//! A query tab (port of `QueryView.tsx`, `QueryEditor.tsx` and `QueryResults.tsx`): toolbar, SQL
-//! editor, status bar and the resizable Results / Messages pane.
+//! A query tab: toolbar, SQL editor, status bar and the resizable Results / Messages pane.
 
 use std::time::Instant;
 
@@ -50,8 +49,8 @@ actions!(
 
 const CONTEXT: &str = "QueryEditor";
 
-/// Keybindings of the query editor: Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+S and Shift+Alt+F. Ctrl/Cmd+Enter
-/// arrives as the editor's own `PressEnter { secondary }` event.
+/// Keybindings of the query editor: Ctrl/Cmd+Shift+Enter, Ctrl/Cmd+S and Shift+Alt+F.
+/// Ctrl/Cmd+Enter arrives as the editor's own `PressEnter { secondary }` event.
 pub fn bind_keys(cx: &mut App) {
     #[cfg(target_os = "macos")]
     let (run_all, save) = ("cmd-shift-enter", "cmd-s");

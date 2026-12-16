@@ -1,5 +1,5 @@
-//! Menu entries and keyboard navigation (port of `Menu.tsx` props and `menuKeyboard.ts`), free of
-//! GPUI. `A` is whatever the caller wants back when an item is chosen.
+//! Menu entries and keyboard navigation, free of GPUI. `A` is whatever the caller wants back when
+//! an item is chosen.
 
 use crate::ui::icon_names::AppIcon;
 

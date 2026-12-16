@@ -1,4 +1,4 @@
-//! Sidebar data and rules (port of the logic in `Sidebar.tsx`), free of GPUI.
+//! Sidebar data and rules, free of GPUI.
 
 use std::collections::HashSet;
 

@@ -1,4 +1,4 @@
-//! "Duplicate Table" (port of `DuplicateTableModal.tsx`): new name plus schema-only or everything.
+//! "Duplicate Table": new name plus schema-only or everything.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};

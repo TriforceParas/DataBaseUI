@@ -1,4 +1,4 @@
-//! Default-value choices in the table designer (port of `features/schema/defaultValueOptions.ts`).
+//! Default-value choices in the table designer.
 
 use regex::Regex;
 use std::sync::OnceLock;

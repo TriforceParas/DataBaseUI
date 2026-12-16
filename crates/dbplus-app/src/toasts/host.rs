@@ -1,5 +1,5 @@
-//! The on-screen part of the toasts (port of `Toast.tsx`): a column of cards centred at the top
-//! of the window, 16 px down, below dialogs.
+//! The on-screen part of the toasts: a column of cards centred at the top of the window, 16 px
+//! down, below dialogs.
 
 use std::time::Duration;
 
@@ -134,8 +134,9 @@ impl Render for ToastHost {
             };
             let color = accent(toast.spec.kind);
             let clickable = toast.spec.file_path.is_some();
-            // CSS paints a 4 px accent left border and a 1 px neutral border elsewhere; GPUI has one
-            // border colour per element, so: accent card > neutral layer (inset 4 px) > content.
+            // CSS paints a 4 px accent left border and a 1 px neutral border elsewhere; GPUI has
+            // one border colour per element, so: accent card > neutral layer (inset 4 px) >
+            // content.
             h_flex()
                 .id(("toast", id))
                 .relative()
@@ -237,7 +238,7 @@ pub fn show(window: &Window, cx: &mut App, spec: ToastSpec) -> Option<u64> {
     Some(host.update(cx, |host, cx| host.show(spec, cx)))
 }
 
-/// Starts dismissing toast `id` (the React `dismissToast`).
+/// Starts dismissing toast `id`.
 pub fn dismiss(window: &Window, cx: &mut App, id: u64) {
     if let Some(host) = host_for(window, cx) {
         host.update(cx, |host, cx| host.dismiss(id, cx));

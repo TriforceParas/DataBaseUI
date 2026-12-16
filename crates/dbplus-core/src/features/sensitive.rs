@@ -1,5 +1,5 @@
-//! Likely-sensitive column detection for the clipboard guard (port of `utils/sensitiveData.ts`).
-//! The confirmation dialog and the 60 s auto-clear are UI concerns; this is the shared rule.
+//! Likely-sensitive column detection for the clipboard guard. The confirmation dialog and the 60 s
+//! auto-clear are UI concerns; this is the shared rule.
 
 use regex::Regex;
 use std::sync::OnceLock;
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn does_not_flag_look_alikes() {
-        // `token` followed by `_` is a whole-word match (as in the React rule), the rest are not.
+        // `token` followed by `_` is a whole-word match, the rest are not.
         assert_eq!(
             find_sensitive_columns(&[
                 "passwordless_login_count",

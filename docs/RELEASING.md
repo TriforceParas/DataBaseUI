@@ -28,8 +28,8 @@ to installed copies, as with the Tauri app.
 
 ## Steps
 
-1. Set `version` in `crates/dbplus-app/Cargo.toml` (and `crates/dbplus-core/Cargo.toml` to keep
-   them together), run `cargo update -w` so `Cargo.lock` matches, commit, and push.
+1. Set `version` under `[workspace.package]` in the root `Cargo.toml` (both crates inherit it),
+   run `cargo update -w` so `Cargo.lock` matches, commit, and push.
 2. Either push a tag `v<version>` (publishes at once; a `-suffix` version is a pre-release), or
    run **Signed desktop release** from the Actions tab with the same version and **draft** on,
    check the installers, then publish the draft by hand. Prefer the draft for a first release on

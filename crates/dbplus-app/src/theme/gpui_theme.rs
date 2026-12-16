@@ -29,7 +29,7 @@ pub fn hsla(color: Color) -> Hsla {
     })
 }
 
-/// A gpui-component theme derived from the 13 tokens. The React CSS reads the tokens directly,
+/// A gpui-component theme derived from the 13 tokens. Custom views read the tokens directly,
 /// so this mapping only has to make the *bundled widgets* look right; custom views use
 /// [`AppTheme`].
 pub fn component_theme_json(theme: &ThemeDef) -> Value {
@@ -121,7 +121,7 @@ pub fn component_theme_json(theme: &ThemeDef) -> Value {
         }
         v
     };
-    // The editor's palette (`defineAppThemes` in `sqlLanguage.ts`).
+    // The SQL editor's palette.
     let highlight = json!({
         "editor.background": hex(t.bg_primary),
         "editor.foreground": hex(t.text_primary),

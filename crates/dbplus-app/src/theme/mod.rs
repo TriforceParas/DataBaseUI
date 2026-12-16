@@ -1,6 +1,6 @@
-//! Themes (port of `utils/themeUtils.ts` and the pairing rules in `ThemePicker.tsx`).
+//! Themes.
 //!
-//! Every theme is a JSON file of 13 colour tokens (the CSS variables of the React app). This
+//! Every theme is a JSON file of 13 colour tokens (named like CSS custom properties). This
 //! module is GPUI-free so parsing and pairing are covered by plain tests; `gpui_theme` turns a
 //! theme into what the widgets need.
 
@@ -197,7 +197,8 @@ pub fn resolve(saved: &str) -> &'static ThemeDef {
         .expect("the default theme is bundled")
 }
 
-/// A theme family: the light and dark variants share a base name (`Copper Glow`, `Copper Glow (Light)`).
+/// A theme family: the light and dark variants share a base name (`Copper Glow`, `Copper Glow
+/// (Light)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Family {
     pub name: String,

@@ -1,6 +1,6 @@
-//! The workspace navbar (port of `layout/Navbar.tsx`): DB+ menu, connection switcher, refresh,
-//! search, sidebar toggle, SQL / + buttons, centre status, Changes, Logs, Schema, Edit pane and
-//! the window controls. It holds only presentation state and reports what was clicked.
+//! The workspace navbar: DB+ menu, connection switcher, refresh, search, sidebar toggle, SQL / +
+//! buttons, centre status, Changes, Logs, Schema, Edit pane and the window controls. It holds only
+//! presentation state and reports what was clicked.
 
 use std::time::Instant;
 
@@ -202,10 +202,6 @@ impl Navbar {
         self.refreshing = refreshing;
         self.spin.set_spinning(refreshing, Instant::now());
         cx.notify();
-    }
-
-    pub fn is_search_active(&self) -> bool {
-        self.search_active
     }
 
     /// Search button: opens the field, or closes it and clears the filter.

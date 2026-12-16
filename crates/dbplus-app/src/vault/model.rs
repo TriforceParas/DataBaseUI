@@ -1,4 +1,4 @@
-//! Vault window rules (port of the logic in `VaultWindow.tsx`), free of GPUI.
+//! Vault window rules, free of GPUI.
 
 use dbplus_core::models::{Credential, SshKey, TlsCertificate};
 

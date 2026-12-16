@@ -1,4 +1,4 @@
-//! Toast lifecycle (port of `useToast.ts` and the timing in `Toast.tsx`), free of GPUI.
+//! Toast lifecycle, free of GPUI.
 //!
 //! A toast slides in over 300 ms, stays until 3 s after it appeared, then slides out over 300 ms
 //! and is removed. Clicking it (or its close button) starts the exit early.
@@ -133,7 +133,8 @@ impl ToastQueue {
         id
     }
 
-    /// Starts the exit of toast `id` (auto-dismiss timer, click, or close button). Repeats are ignored.
+    /// Starts the exit of toast `id` (auto-dismiss timer, click, or close button). Repeats are
+    /// ignored.
     pub fn dismiss(&mut self, id: u64, now: Instant) {
         let Some(toast) = self.toasts.iter().position(|t| t.id == id) else {
             return;

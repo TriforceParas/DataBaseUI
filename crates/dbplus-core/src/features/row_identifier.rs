@@ -1,4 +1,4 @@
-//! Which columns identify a row for UPDATE/DELETE (port of `utils/rowIdentifiers.ts`).
+//! Which columns identify a row for UPDATE/DELETE.
 
 use crate::models::ColumnSchema;
 use crate::ops::crud::RowIdentifier;

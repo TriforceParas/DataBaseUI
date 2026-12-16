@@ -29,7 +29,23 @@ const COLLAPSED_HEIGHT: f32 = 34.0;
 const MIN_HEIGHT: f32 = 120.0;
 const RELAX_CONFIRMATION: &str = "RUN WITH RELAXED LIMITS";
 
-actions!(query_editor, [RunStatement, RunAll, SaveQuery, FormatSql]);
+actions!(
+    query_editor,
+    [
+        RunStatement,
+        RunAll,
+        SaveQuery,
+        FormatSql,
+        AddNextOccurrence,
+        SelectAllOccurrences,
+        ToggleLineComment,
+        MoveLinesUp,
+        MoveLinesDown,
+        CopyLinesUp,
+        CopyLinesDown,
+        DeleteLines,
+    ]
+);
 
 const CONTEXT: &str = "QueryEditor";
 
@@ -44,6 +60,27 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(run_all, RunAll, Some(CONTEXT)),
         KeyBinding::new(save, SaveQuery, Some(CONTEXT)),
         KeyBinding::new("shift-alt-f", FormatSql, Some(CONTEXT)),
+    ]);
+    // ED-16: Monaco's default editing keys the editor component lacks.
+    #[cfg(target_os = "macos")]
+    let (next, all, comment, delete) = ("cmd-d", "cmd-shift-l", "cmd-/", "cmd-shift-k");
+    #[cfg(not(target_os = "macos"))]
+    let (next, all, comment, delete) = ("ctrl-d", "ctrl-shift-l", "ctrl-/", "ctrl-shift-k");
+    // Shift+Alt+arrows add cursors on Linux (as in Monaco there), so copying lines moves to
+    // Ctrl+Shift+Alt+arrows on Linux only.
+    #[cfg(target_os = "linux")]
+    let (copy_up, copy_down) = ("ctrl-shift-alt-up", "ctrl-shift-alt-down");
+    #[cfg(not(target_os = "linux"))]
+    let (copy_up, copy_down) = ("shift-alt-up", "shift-alt-down");
+    cx.bind_keys([
+        KeyBinding::new(next, AddNextOccurrence, Some(CONTEXT)),
+        KeyBinding::new(all, SelectAllOccurrences, Some(CONTEXT)),
+        KeyBinding::new(comment, ToggleLineComment, Some(CONTEXT)),
+        KeyBinding::new(delete, DeleteLines, Some(CONTEXT)),
+        KeyBinding::new("alt-up", MoveLinesUp, Some(CONTEXT)),
+        KeyBinding::new("alt-down", MoveLinesDown, Some(CONTEXT)),
+        KeyBinding::new(copy_up, CopyLinesUp, Some(CONTEXT)),
+        KeyBinding::new(copy_down, CopyLinesDown, Some(CONTEXT)),
     ]);
 }
 
@@ -344,6 +381,8 @@ pub struct QueryView {
     bracket_colours: TextDecorationCollection,
     bracket_match: RangeDecorationCollection,
     offered_snippets: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    /// Ctrl+D's selections in the order they were added, and whether it matches whole words.
+    occurrences: (Vec<std::ops::Range<usize>>, bool),
     snippet: Snippet,
     snippet_marks: RangeDecorationCollection,
     _tab_accepts: Subscription,
@@ -560,6 +599,7 @@ impl QueryView {
             bracket_colours,
             bracket_match,
             offered_snippets,
+            occurrences: (Vec::new(), false),
             snippet,
             snippet_marks,
             _tab_accepts: tab_accepts,
@@ -680,6 +720,78 @@ impl QueryView {
         }
         self.refresh_cursor(cx);
         cx.notify();
+    }
+
+    /// Ctrl+D: selects the word at the caret, then adds its next occurrence.
+    pub fn add_next_occurrence(&mut self, cx: &mut Context<Self>) {
+        let (text, current) = {
+            let state = self.editor.read(cx);
+            let current: Vec<_> = state.selections().into_iter().map(|(r, _)| r).collect();
+            (state.value().to_string(), current)
+        };
+        // Keep the order Ctrl+D added them in while the editor still has exactly those.
+        let (order, words) = {
+            let (order, words) = &self.occurrences;
+            let mut a = order.clone();
+            let mut b = current.clone();
+            a.sort_by_key(|r| r.start);
+            b.sort_by_key(|r| r.start);
+            if a == b && !a.is_empty() {
+                (order.clone(), *words)
+            } else {
+                (current[..1].to_vec(), false)
+            }
+        };
+        if let Some((next, words)) = super::editing::add_next_occurrence(&text, &order, words) {
+            self.apply_selections(&next, cx);
+            self.occurrences = (next, words);
+        }
+    }
+
+    /// Ctrl+Shift+L: selects every occurrence of the selection or of the word at the caret.
+    pub fn select_all_occurrences(&mut self, cx: &mut Context<Self>) {
+        let (text, active) = {
+            let state = self.editor.read(cx);
+            (state.value().to_string(), state.selected_range())
+        };
+        if let Some(all) = super::editing::all_occurrences(&text, &active) {
+            self.apply_selections(&all, cx);
+        }
+    }
+
+    /// Sets the selections with the newest one active (the editor scrolls to the active one).
+    fn apply_selections(&mut self, ranges: &[std::ops::Range<usize>], cx: &mut Context<Self>) {
+        let mut ordered: Vec<_> = ranges.iter().cloned().map(|r| (r, false)).collect();
+        if let Some(newest) = ordered.pop() {
+            ordered.insert(0, newest);
+        }
+        self.editor
+            .update(cx, |e, cx| e.set_selections(ordered, cx));
+    }
+
+    /// Runs a whole-line command over the current selections as one undoable change.
+    fn line_edit(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        command: impl FnOnce(&str, &[std::ops::Range<usize>]) -> Option<super::editing::Edit>,
+    ) {
+        let (text, selections) = {
+            let state = self.editor.read(cx);
+            let selections: Vec<_> = state.selections().into_iter().map(|(r, _)| r).collect();
+            (state.value().to_string(), selections)
+        };
+        let Some(edit) = command(&text, &selections) else {
+            return;
+        };
+        self.editor.update(cx, |e, cx| {
+            e.set_selected_range(edit.range.clone(), cx);
+            e.replace(edit.text.clone(), window, cx);
+            e.set_selections(
+                edit.selections.into_iter().map(|r| (r, false)).collect(),
+                cx,
+            );
+        });
     }
 
     /// ED-08: starts a snippet's tab stops when an offered snippet was just inserted, and keeps a
@@ -1356,6 +1468,38 @@ impl Render for QueryView {
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_all(window, cx)))
             .on_action(cx.listener(|this, _: &SaveQuery, _, cx| this.request_save(cx)))
             .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format_sql(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &AddNextOccurrence, _, cx| this.add_next_occurrence(cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectAllOccurrences, _, cx| {
+                    this.select_all_occurrences(cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleLineComment, window, cx| {
+                this.line_edit(window, cx, |t, s| {
+                    Some(super::editing::toggle_comment(t, s))
+                })
+            }))
+            .on_action(cx.listener(|this, _: &MoveLinesUp, window, cx| {
+                this.line_edit(window, cx, |t, s| super::editing::move_lines(t, s, false))
+            }))
+            .on_action(cx.listener(|this, _: &MoveLinesDown, window, cx| {
+                this.line_edit(window, cx, |t, s| super::editing::move_lines(t, s, true))
+            }))
+            .on_action(cx.listener(|this, _: &CopyLinesUp, window, cx| {
+                this.line_edit(window, cx, |t, s| {
+                    Some(super::editing::copy_lines(t, s, false))
+                })
+            }))
+            .on_action(cx.listener(|this, _: &CopyLinesDown, window, cx| {
+                this.line_edit(window, cx, |t, s| {
+                    Some(super::editing::copy_lines(t, s, true))
+                })
+            }))
+            .on_action(cx.listener(|this, _: &DeleteLines, window, cx| {
+                this.line_edit(window, cx, |t, s| Some(super::editing::delete_lines(t, s)))
+            }))
             .size_full()
             .bg(hsla(t.bg_primary))
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {

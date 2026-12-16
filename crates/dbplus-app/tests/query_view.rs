@@ -569,3 +569,69 @@ async fn a_snippet_completion_walks_its_tab_stops(cx: &mut TestAppContext) {
     view.read_with(cx, |v, cx| assert!(v.text(cx).ends_with("other.id    ")));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[gpui::test]
+async fn monaco_editing_keys_work_and_undo_in_one_step(cx: &mut TestAppContext) {
+    let (session, dir) = setup(cx, "editkeys");
+    cx.update(dbplus_app::app::bind_global_keys);
+    session.update(cx, |s, cx| s.start(None, cx));
+    let s2 = session.clone();
+    wait_until(cx, move |cx| {
+        s2.read_with(cx, |s, _| s.session_id().is_some())
+    })
+    .await;
+    let text = "select id\nfrom t\nwhere id = 1";
+    let (view, cx) =
+        cx.add_window_view(|window, cx| QueryView::new(session, text.into(), None, window, cx));
+    cx.update(|window, cx| view.update(cx, |v, cx| v.focus_editor(window, cx)));
+    let text_of = |view: &Entity<QueryView>, cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |v, cx| v.text(cx))
+    };
+
+    // Alt+Down moves the caret's line down; Ctrl+Z puts it back in one step.
+    view.update(cx, |v, cx| v.set_selection(2..2, cx));
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(text_of(&view, cx), "from t\nselect id\nwhere id = 1");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text_of(&view, cx), text);
+
+    // Ctrl+/ comments the line and toggles back.
+    view.update(cx, |v, cx| v.set_selection(12..12, cx));
+    cx.simulate_keystrokes("ctrl-/");
+    assert_eq!(text_of(&view, cx), "select id\n-- from t\nwhere id = 1");
+    cx.simulate_keystrokes("ctrl-/");
+    assert_eq!(text_of(&view, cx), text);
+
+    // Ctrl+D twice selects both `id`s; typing renames them together.
+    view.update(cx, |v, cx| v.set_selection(8..8, cx));
+    cx.simulate_keystrokes("ctrl-d ctrl-d");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.editor().read(cx).selections().len(), 2)
+    });
+    cx.simulate_input("user_id");
+    assert_eq!(
+        text_of(&view, cx),
+        "select user_id\nfrom t\nwhere user_id = 1"
+    );
+    cx.simulate_keystrokes("escape");
+    // Typing undoes in the editor's own chunks.
+    for _ in 0..10 {
+        if text_of(&view, cx) == text {
+            break;
+        }
+        cx.simulate_keystrokes("ctrl-z");
+    }
+    assert_eq!(text_of(&view, cx), text);
+
+    // Ctrl+Shift+K deletes the line; Ctrl+Shift+L selects every `id`.
+    view.update(cx, |v, cx| v.set_selection(12..12, cx));
+    cx.simulate_keystrokes("ctrl-shift-k");
+    assert_eq!(text_of(&view, cx), "select id\nwhere id = 1");
+    cx.simulate_keystrokes("ctrl-z");
+    view.update(cx, |v, cx| v.set_selection(8..8, cx));
+    cx.simulate_keystrokes("ctrl-shift-l");
+    view.read_with(cx, |v, cx| {
+        assert_eq!(v.editor().read(cx).selections().len(), 2)
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}

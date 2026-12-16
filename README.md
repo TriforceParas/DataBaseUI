@@ -92,7 +92,8 @@ CI runs the same checks on Linux, Windows and macOS. Optional live suites run ag
 
 - `crates/dbplus-core`: everything that is not UI. Engine pools and sessions, the catalog, SQL generation and query policy (`services/`), the app store and its migrations, the keyring vault, SSH tunnels, preferences and the updater manifest. No GPUI dependency.
 - `crates/dbplus-app`: the GPUI app. `shell.rs` opens the windows; `welcome/`, `connection_editor/`, `vault/` and `aux_windows/` are the separate windows; `workspace/` is the connection window (sidebar, tabs, data grid, query editor, changelog, schema diagram, table designer); `theme/` and `ui/` hold tokens, fonts, icons and shared widgets.
-- `docs/migration/` records how the app was moved from Tauri + React to GPUI, with the parity spec and tracker.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) maps the entities, app-wide state, windows and event flow; `CLAUDE.md` lists the conventions (actions and keymap, settings and stores, overlays, animation, task ownership).
+- `docs/migration/` records how the app was moved from Tauri + React to GPUI, with the parity spec and tracker; `docs/REFACTOR_PLAN.md` the follow-up move to idiomatic GPUI.
 
 ## 📄 License
 

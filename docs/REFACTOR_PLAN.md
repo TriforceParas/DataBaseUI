@@ -148,13 +148,18 @@ shared state; R4 is easier once commands are actions. The owner checks the app a
 
 ## Progress
 
+Finished 2026-12-16. Besides the steps below, the owner's UI review on that day led to fixes for a
+dropdown crash, the title-bar connection switcher, table loading while connecting, grid scrolling,
+the filter and column menus, Preferences and Database Manager layout, and new open/close animations
+(commits `f892ac4` to `770f052`).
+
 | Step | Status |
 | --- | --- |
 | R0 Hygiene | Done |
 | R1 Core API and upgrades | Done (`CoreError` is a kind plus message rather than one variant per case; the UI decides on `kind()`) |
 | R2 App-wide state | Done (stores notify observers with `cx.notify()` rather than Added/Updated/Removed events; owner check pending) |
 | R3 Actions and keymap | Done, except: buttons still call the same view method as the action rather than dispatching it (dispatching from a click needs focus inside the view); the F1 palette still lists the editor commands only, since listing every action is a visible change for the owner to decide. Owner check pending |
-| R4 Views and components | Partly done: the big views are split into files by responsibility. Left: shorter `render` bodies, `RenderOnce` component kit, animation helper (these need the owner's visual check) |
+| R4 Views and components | Done except the visual part: the big views are split into files by responsibility, and animations share one helper (`ui/presence.rs` for modals and dropdowns, `hover_fade` for hovers). The `RenderOnce` component kit and shorter `render` bodies are left for the owner's own UI work (they change styling code and need checking on screen) |
 | R5 Overlays and windows | Done: `WindowRoot` is the one overlay layer per window (context menus, dialogs, toasts, loader as named fields); the workspace's centred modals go through `workspace/modal_layer.rs` (one of each kind, stacked in opening order) instead of a field and a render branch each. Modals keep their own events rather than a shared `DismissEvent` |
 | R6 Async hygiene | Done: read-only loads store their `Task` (table page load, logs reload, database list, table designer lookups; the sidebar and table polling already did), so a new load or closing the view cancels them through `BackendTask`'s drop. Query runs, grid applies, table/database operations and saves stay detached on purpose: aborting a write midway would leave its outcome unknown. Blocking file, PNG and installer work already ran on the background executor; the remaining `Rc<RefCell>`/`Rc<Cell>` are element-local (layout bounds, hover state) or gpui-kit provider state inside the editor, none shared across views |
-| R7 Docs and tooling | Ongoing |
+| R7 Docs and tooling | Done: `docs/ARCHITECTURE.md` (entity map, globals, windows, event flow, overlays and motion); `CLAUDE.md` conventions for task ownership, deferred widget callbacks, `ModalLayer`, `ui::presence` and the GPUI layout/scroll gotchas found while fixing the UI; the `engine-support` skill moved to `Engine`, `CoreError` and the split `ops/db_ops/`; README links the new docs |

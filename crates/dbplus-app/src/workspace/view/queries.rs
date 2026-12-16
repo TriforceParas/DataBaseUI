@@ -74,7 +74,7 @@ impl WorkspaceWindow {
                             &dialog,
                             window,
                             move |this, _, event: &SaveDialogEvent, window, cx| {
-                                this.modals.close::<SaveDialog>();
+                                this.modals.close::<SaveDialog>(cx);
                                 if let SaveDialogEvent::Saved(name) = event {
                                     this.save_new_query(
                                         &tab,
@@ -88,7 +88,7 @@ impl WorkspaceWindow {
                             },
                         )
                         .detach();
-                        self.modals.show(dialog);
+                        self.modals.show(dialog, cx);
                     }
                 }
             }
@@ -99,7 +99,7 @@ impl WorkspaceWindow {
                     &dialog,
                     window,
                     move |this, _, event: &RelaxedEvent, window, cx| {
-                        this.modals.close::<RelaxedDialog>();
+                        this.modals.close::<RelaxedDialog>(cx);
                         if let RelaxedEvent::Confirmed = event {
                             if let Some(view) = this.query_views.get(&tab).cloned() {
                                 view.update(cx, |v, cx| v.run_relaxed(window, cx));
@@ -109,7 +109,7 @@ impl WorkspaceWindow {
                     },
                 )
                 .detach();
-                self.modals.show(dialog);
+                self.modals.show(dialog, cx);
             }
             QueryViewEvent::ExportSql { text } => {
                 if !text.trim().is_empty() {

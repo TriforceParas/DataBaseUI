@@ -48,6 +48,8 @@ pub struct Preferences {
     fonts: Option<(Entity<FontPicker>, Entity<FontPicker>)>,
     /// Change-log switch position, 0 off .. 1 on, sliding over 0.4 s (AN-21).
     switch: crate::ui::transition::Transition,
+    /// Open/close animation level, 0..1, set by the workspace that shows this modal.
+    presence: f32,
 }
 
 /// "100%" style label of a zoom factor.
@@ -64,6 +66,7 @@ impl Preferences {
             preview_box: Default::default(),
             preview_drawn: Default::default(),
             dragging: false,
+            presence: 1.0,
             fonts: None,
             switch: crate::ui::transition::Transition::new(
                 std::time::Duration::from_millis(400),
@@ -80,6 +83,14 @@ impl Preferences {
     /// Width (CSS px) the display preview was last drawn at; 480 until the pane is measured.
     pub fn preview_width(&self) -> f32 {
         self.preview_drawn.get()
+    }
+
+    /// The open/close animation level (0 gone .. 1 shown) the workspace draws this modal at.
+    pub fn set_presence(&mut self, level: f32, cx: &mut Context<Self>) {
+        if (level - self.presence).abs() > f32::EPSILON {
+            self.presence = level;
+            cx.notify();
+        }
     }
 
     pub fn section(&self) -> Section {
@@ -673,11 +684,11 @@ impl Render for Preferences {
             .flex()
             .items_center()
             .justify_center()
-            .bg(gpui_kit::black().opacity(0.6))
+            .bg(gpui_kit::black().opacity(0.6 * self.presence))
             .occlude()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PreferencesEvent::Closed)))
             .child(
-                v_flex()
+                crate::ui::presence::modal_style(v_flex(), self.presence)
                     .id("prefs-panel")
                     .w(relative(0.75))
                     .h(relative(0.75))

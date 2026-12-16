@@ -50,6 +50,8 @@ pub struct ColumnPicker {
     search: Entity<InputState>,
     focus: FocusHandle,
     trigger_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Drop-down / fold-up animation of the panel.
+    presence: crate::ui::presence::Presence,
     _subscription: Subscription,
 }
 
@@ -68,6 +70,7 @@ impl ColumnPicker {
             search,
             focus: cx.focus_handle(),
             trigger_bounds: Rc::new(Cell::new(Bounds::default())),
+            presence: crate::ui::presence::Presence::new(crate::ui::presence::DROPDOWN),
             _subscription: subscription,
         }
     }
@@ -88,6 +91,8 @@ impl ColumnPicker {
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
+        self.presence
+            .show(cx.background_executor().now(), cx.reduce_motion());
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         // Typing goes straight into the search field.
         self.search.update(cx, |s, cx| s.focus(window, cx));
@@ -96,6 +101,8 @@ impl ColumnPicker {
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.open = false;
+        self.presence
+            .hide(cx.background_executor().now(), cx.reduce_motion());
         cx.notify();
     }
 
@@ -125,7 +132,7 @@ impl ColumnPicker {
 }
 
 impl Render for ColumnPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
         let count = hidden_count(&self.columns, &self.hidden);
         let bounds = self.trigger_bounds.clone();
@@ -204,7 +211,10 @@ impl Render for ColumnPicker {
                     .size_full(),
             );
 
-        let panel = self.open.then(|| {
+        let now = cx.background_executor().now();
+        self.presence.keep_animating(now, window);
+        let level = self.presence.level(now);
+        let panel = self.presence.is_visible(now).then(|| {
             let query = self.search_text(cx);
             let shown: Vec<String> = matching(&self.columns, &query)
                 .into_iter()
@@ -263,7 +273,8 @@ impl Render for ColumnPicker {
                 .track_focus(&self.focus)
                 .absolute()
                 .top(relative(1.0))
-                .mt(r(4.0))
+                .mt(r(4.0 - crate::ui::presence::drop_shift(level)))
+                .opacity(level)
                 .right_0()
                 .w(r(240.0))
                 .p(r(4.0))

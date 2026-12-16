@@ -38,6 +38,11 @@ pub fn ease_out(x: f32) -> f32 {
     bezier(0.0, 0.0, 0.58, 1.0, x)
 }
 
+/// CSS `ease-in`: starts slowly and speeds up (things leaving).
+pub fn ease_in(x: f32) -> f32 {
+    bezier(0.42, 0.0, 1.0, 1.0, x)
+}
+
 /// CSS `ease-in-out`.
 pub fn ease_in_out(x: f32) -> f32 {
     bezier(0.42, 0.0, 0.58, 1.0, x)

@@ -522,7 +522,7 @@ impl WorkspaceWindow {
             window,
             |this, _, event: &ErrorSummaryEvent, window, cx| match event {
                 ErrorSummaryEvent::Close => {
-                    this.modals.close::<ErrorSummary>();
+                    this.modals.close::<ErrorSummary>(cx);
                     cx.notify();
                 }
                 ErrorSummaryEvent::RetryForeignKeys(rows) => {
@@ -530,14 +530,14 @@ impl WorkspaceWindow {
                         .iter()
                         .filter_map(|i| this.failed.get(*i).cloned())
                         .collect();
-                    this.modals.close::<ErrorSummary>();
+                    this.modals.close::<ErrorSummary>(cx);
                     this.retry_without_fk_checks(picked, window, cx);
                 }
             },
         )
         .detach();
         self.failed = failed;
-        self.modals.show(summary);
+        self.modals.show(summary, cx);
         cx.notify();
     }
 

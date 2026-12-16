@@ -332,14 +332,14 @@ impl WorkspaceWindow {
             window,
             |this, _, event: &ManagerEvent, _, cx| match event {
                 ManagerEvent::Close => {
-                    this.modals.close::<DatabaseManager>();
+                    this.modals.close::<DatabaseManager>(cx);
                     cx.notify();
                 }
                 ManagerEvent::Changed => this.sidebar.update(cx, |s, cx| s.refresh(true, cx)),
             },
         )
         .detach();
-        self.modals.show(manager);
+        self.modals.show(manager, cx);
         cx.notify();
     }
 
@@ -356,7 +356,7 @@ impl WorkspaceWindow {
             &dialog,
             window,
             move |this, _, event: &DuplicateEvent, window, cx| {
-                this.modals.close::<DuplicateDialog>();
+                this.modals.close::<DuplicateDialog>(cx);
                 if let DuplicateEvent::Confirm { name, include_data } = event {
                     this.run_table_op(
                         TableOp::Duplicate {
@@ -372,7 +372,7 @@ impl WorkspaceWindow {
             },
         )
         .detach();
-        self.modals.show(dialog);
+        self.modals.show(dialog, cx);
         cx.notify();
     }
 

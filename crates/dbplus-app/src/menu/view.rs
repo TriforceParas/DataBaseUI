@@ -10,6 +10,7 @@ use gpui_kit::*;
 use super::model::{key_outcome, Entry, KeyOutcome, MenuKey, NavKey};
 use crate::actions::popup;
 use crate::theme::gpui_theme::{hsla, AppTheme};
+use crate::ui::presence::{self, Presence};
 use crate::ui::{icon, r};
 
 /// What choosing an item runs.
@@ -179,6 +180,8 @@ pub struct MenuButton {
     /// click must then not open the menu again.
     closed_by_press: Option<std::time::Instant>,
     skip_click: bool,
+    /// Drop-down / fold-up animation of the panel.
+    presence: Presence,
 }
 
 impl MenuButton {
@@ -213,6 +216,7 @@ impl MenuButton {
             trigger_bounds: Rc::new(Cell::new(Bounds::default())),
             closed_by_press: None,
             skip_click: false,
+            presence: Presence::new(presence::DROPDOWN),
         }
     }
 
@@ -235,6 +239,8 @@ impl MenuButton {
         self.disabled = disabled;
         if disabled {
             self.open = false;
+            self.presence
+                .hide(cx.background_executor().now(), cx.reduce_motion());
         }
         cx.notify();
     }
@@ -246,6 +252,11 @@ impl MenuButton {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Whether the panel is on screen: open, or still folding up after closing.
+    pub fn is_panel_drawn(&self, cx: &App) -> bool {
+        self.presence.is_visible(cx.background_executor().now())
     }
 
     /// A press on a trigger: remembers whether this very press just closed the menu (an outside
@@ -270,6 +281,8 @@ impl MenuButton {
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
+        self.presence
+            .show(cx.background_executor().now(), cx.reduce_motion());
         self.active = super::model::initial_focus(&self.entries);
         self.restore_focus = window.focused(cx);
         window.focus(&self.focus, cx);
@@ -278,6 +291,8 @@ impl MenuButton {
 
     fn close(&mut self, restore: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
+        self.presence
+            .hide(cx.background_executor().now(), cx.reduce_motion());
         if restore {
             if let Some(handle) = self.restore_focus.take() {
                 window.focus(&handle, cx);
@@ -287,6 +302,10 @@ impl MenuButton {
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // A panel that is fading out has already closed.
+        if !self.open {
+            return;
+        }
         let Some(Entry::Item(item)) = self.entries.get(index) else {
             return;
         };
@@ -302,7 +321,7 @@ impl MenuButton {
 }
 
 impl Render for MenuButton {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
         let bounds = self.trigger_bounds.clone();
         let content = (self.trigger)(self.open, &t);
@@ -349,7 +368,10 @@ impl Render for MenuButton {
                     .size_full(),
             );
 
-        let menu = self.open.then(|| {
+        let now = cx.background_executor().now();
+        self.presence.keep_animating(now, window);
+        let (level, above) = (self.presence.level(now), self.placement == Placement::Above);
+        let menu = self.presence.is_visible(now).then(|| {
             let trigger_bounds = self.trigger_bounds.clone();
             let panel = panel(
                 &self.entries,
@@ -361,11 +383,15 @@ impl Render for MenuButton {
             .id(SharedString::from(format!("{}-menu", self.id)))
             .track_focus(&self.focus)
             .absolute()
-            .when(self.placement == Placement::Below, |el| {
-                el.top(relative(1.0)).mt(r(4.0))
+            // Slides out of the trigger (down, or up when above) while it fades in.
+            .opacity(level)
+            .when(!above, |el| {
+                el.top(relative(1.0))
+                    .mt(r(4.0 - presence::drop_shift(level)))
             })
-            .when(self.placement == Placement::Above, |el| {
-                el.bottom(relative(1.0)).mb(r(4.0))
+            .when(above, |el| {
+                el.bottom(relative(1.0))
+                    .mb(r(4.0 - presence::drop_shift(level)))
             })
             .when(self.align == Align::Left, |el| el.left_0())
             .when(self.align == Align::Right, |el| el.right_0())
@@ -403,9 +429,11 @@ impl Render for MenuButton {
 /// Right-click menu at the pointer (`ContextMenu`): stays inside the window, closes on an outside
 /// click, a second right-click or Escape.
 pub struct ContextMenuHost {
+    /// The menu on screen; kept while it fades out after closing.
     state: Option<ContextState>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
+    presence: Presence,
 }
 
 struct ContextState {
@@ -421,15 +449,18 @@ impl ContextMenuHost {
             state: None,
             focus: cx.focus_handle(),
             restore_focus: None,
+            presence: Presence::new(presence::DROPDOWN),
         }
     }
 
     pub fn is_open(&self) -> bool {
-        self.state.is_some()
+        self.state.is_some() && self.presence.is_shown()
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.take().is_some() {
+        if self.is_open() {
+            self.presence
+                .hide(cx.background_executor().now(), cx.reduce_motion());
             if let Some(handle) = self.restore_focus.take() {
                 window.focus(&handle, cx);
             }
@@ -438,6 +469,9 @@ impl ContextMenuHost {
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
         let run = match self.state.as_ref().and_then(|s| s.entries.get(index)) {
             Some(Entry::Item(item)) if !item.disabled => item.action.clone(),
             _ => return,
@@ -469,13 +503,21 @@ pub fn show_context_menu(
             active,
         });
         host.restore_focus = restore;
+        host.presence
+            .show(cx.background_executor().now(), cx.reduce_motion());
         window.focus(&host.focus, cx);
         cx.notify();
     });
 }
 
 impl Render for ContextMenuHost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = cx.background_executor().now();
+        if !self.presence.is_visible(now) {
+            self.state = None;
+        }
+        self.presence.keep_animating(now, window);
+        let (level, shown) = (self.presence.level(now), self.presence.is_shown());
         let Some(state) = &self.state else {
             return div().into_any_element();
         };
@@ -513,18 +555,21 @@ impl Render for ContextMenuHost {
             .top_0()
             .left_0()
             .size_full()
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, window, cx| this.close(window, cx)),
-            )
+            // While it fades out the window behind is usable again.
+            .when(shown, |el| {
+                el.occlude()
+                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, window, cx| this.close(window, cx)),
+                    )
+            })
             .child(
                 deferred(
                     anchored()
                         .position(position)
                         .snap_to_window_with_margin(px(6.0))
-                        .child(menu),
+                        .child(presence::drop_style(div(), level, false).child(menu)),
                 )
                 .with_priority(200),
             )

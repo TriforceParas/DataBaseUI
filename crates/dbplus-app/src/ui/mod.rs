@@ -13,6 +13,7 @@ pub mod icon_names;
 pub mod loader;
 pub mod motion;
 pub mod per_window;
+pub mod presence;
 pub mod refresh_spin;
 pub mod shadow;
 pub mod spinner;

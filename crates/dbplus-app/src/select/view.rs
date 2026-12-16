@@ -35,6 +35,8 @@ pub struct ThemedSelect {
     closed_by_press: Option<std::time::Instant>,
     skip_click: bool,
     caret: Transition,
+    /// Drop-down / fold-up animation of the option list.
+    presence: crate::ui::presence::Presence,
 }
 
 impl ThemedSelect {
@@ -60,6 +62,7 @@ impl ThemedSelect {
             closed_by_press: None,
             skip_click: false,
             caret: Transition::new(std::time::Duration::from_millis(120), easing::ease, 0.0),
+            presence: crate::ui::presence::Presence::new(crate::ui::presence::DROPDOWN),
         }
     }
 
@@ -125,12 +128,22 @@ impl ThemedSelect {
 
     fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
+        let (now, reduce) = (cx.background_executor().now(), cx.reduce_motion());
+        if open {
+            self.presence.show(now, reduce);
+        } else {
+            self.presence.hide(now, reduce);
+        }
         self.caret
             .set_target(if open { 1.0 } else { 0.0 }, cx.background_executor().now());
         cx.notify();
     }
 
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // A list that is fading out has already closed.
+        if !self.open {
+            return;
+        }
         let Some(option) = self.options.get(index) else {
             return;
         };
@@ -317,7 +330,10 @@ impl Render for ThemedSelect {
                     .size_full(),
             );
 
-        let menu = self.open.then(|| {
+        let now = cx.background_executor().now();
+        self.presence.keep_animating(now, window);
+        let level = self.presence.level(now);
+        let menu = self.presence.is_visible(now).then(|| {
             let trigger_bounds = self.trigger_bounds.get();
             let viewport = window.viewport_size();
             let placement = menu_placement(
@@ -420,7 +436,14 @@ impl Render for ThemedSelect {
                 anchored()
                     .position(point(px(placement.left), px(placement.top)))
                     .anchor(Anchor::TopLeft)
-                    .child(list),
+                    .child(
+                        crate::ui::presence::drop_style(
+                            div(),
+                            level,
+                            placement.top < f32::from(trigger_bounds.origin.y),
+                        )
+                        .child(list),
+                    ),
             )
             .with_priority(300)
         });

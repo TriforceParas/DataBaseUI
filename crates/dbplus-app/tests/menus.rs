@@ -174,3 +174,32 @@ async fn a_click_on_the_trigger_opens_the_menu_and_stays_out_of_the_title_bar(
     assert!(button.read_with(cx, |b, _| b.is_open()), "the menu opens");
     assert_eq!(*presses.borrow(), 0, "the title bar never saw the press");
 }
+
+/// Closing a menu folds it up: it is closed at once (and ignores clicks), still drawn while the
+/// animation plays, and gone once it has finished.
+#[gpui::test]
+async fn a_closed_menu_folds_up_before_it_disappears(cx: &mut TestAppContext) {
+    let log: Log = Default::default();
+    let (root, cx) = open(cx, &log);
+    let button = root.read_with(cx, |r, _| r.button.clone());
+    cx.update(|window, cx| button.update(cx, |b, cx| b.open(window, cx)));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(button.read_with(cx, |b, cx| b.is_open() && b.is_panel_drawn(cx)));
+
+    cx.simulate_keystrokes("escape");
+    assert!(!button.read_with(cx, |b, _| b.is_open()), "closed at once");
+    assert!(
+        button.read_with(cx, |b, cx| b.is_panel_drawn(cx)),
+        "still folding up"
+    );
+    cx.simulate_keystrokes("enter");
+    assert!(log.borrow().is_empty(), "a folding menu picks nothing");
+
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.run_until_parked();
+    assert!(!button.read_with(cx, |b, cx| b.is_panel_drawn(cx)), "gone");
+}

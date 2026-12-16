@@ -5,7 +5,7 @@ use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::modal_layer::modal_backdrop;
+use super::modal_layer::animated_backdrop;
 use super::navbar::{Navbar, NavbarEvent};
 use super::query::relaxed_dialog::{RelaxedDialog, RelaxedEvent};
 use super::query::save_dialog::{SaveDialog, SaveDialogEvent};
@@ -18,6 +18,7 @@ use crate::chrome::CloseConfirm;
 use crate::settings::{update_settings, Settings};
 use crate::theme::gpui_theme::{hsla, AppTheme};
 use crate::toasts::ToastSpec;
+use crate::ui::presence::{self, Lingering};
 use crate::ui::r;
 use dbplus_core::prefs::RememberedTab;
 
@@ -51,6 +52,10 @@ pub struct WorkspaceWindow {
     /// Saved queries to reopen once the sidebar has loaded them.
     pending_queries: Vec<i64>,
     preferences: Option<Entity<super::preferences::Preferences>>,
+    /// Open/close animations of the modals and the filter builder held as `Option`s.
+    preferences_shown: Lingering<Entity<super::preferences::Preferences>>,
+    tag_dialog_shown: Lingering<Entity<super::sidebar::tag_dialog::TagDialog>>,
+    filter_shown: Lingering<(String, Entity<super::filter_modal::FilterModal>)>,
     query_views: std::collections::HashMap<String, Entity<QueryView>>,
     /// Centred modals: save query, relaxed limits, duplicate table, database manager, errors.
     modals: super::modal_layer::ModalLayer,
@@ -131,6 +136,9 @@ impl WorkspaceWindow {
             remembered: Vec::new(),
             pending_queries: Vec::new(),
             preferences: None,
+            preferences_shown: Lingering::new(presence::MODAL),
+            tag_dialog_shown: Lingering::new(presence::MODAL),
+            filter_shown: Lingering::new(presence::DROPDOWN),
             query_views: std::collections::HashMap::new(),
             modals: Default::default(),
             changelog: changelog_flow::new_changelog(window, cx),
@@ -229,6 +237,21 @@ impl WorkspaceWindow {
 impl Render for WorkspaceWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *cx.global::<AppTheme>().tokens();
+        // Modals and the filter builder: what to draw, at which animation level.
+        let preferences = self
+            .preferences_shown
+            .sync(self.preferences.as_ref(), window, cx);
+        if let Some((view, level)) = &preferences {
+            view.update(cx, |p, cx| p.set_presence(*level, cx));
+        }
+        let tag_dialog = {
+            let current = self.sidebar.read(cx).tag_dialog().cloned();
+            self.tag_dialog_shown.sync(current.as_ref(), window, cx)
+        };
+        let filter = self
+            .filter_shown
+            .sync(self.filter_modal.as_ref(), window, cx);
+        let modals = self.modals.render(window, cx);
         let tag_colors: std::collections::HashMap<String, String> = self
             .sidebar
             .read(cx)
@@ -441,11 +464,12 @@ impl Render for WorkspaceWindow {
                             .children(ordered)
                     }),
             )
-            .children(self.filter_modal.as_ref().map(|(tab, m)| {
+            .children(filter.map(|((tab, m), level)| {
+                let m = presence::drop_style(div(), level, false).child(m);
                 // Below its table's Filter button, moved in as needed to stay in the window.
                 let button = self
                     .table_views
-                    .get(tab)
+                    .get(&tab)
                     .map(|v| v.read(cx).filter_button_bounds())
                     .filter(|b| b.size.width > px(0.0));
                 match button {
@@ -453,7 +477,7 @@ impl Render for WorkspaceWindow {
                         anchored()
                             .position(point(b.left(), b.bottom() + px(6.0)))
                             .snap_to_window_with_margin(px(8.0))
-                            .child(m.clone()),
+                            .child(m),
                     )
                     .with_priority(1)
                     .into_any_element(),
@@ -461,19 +485,13 @@ impl Render for WorkspaceWindow {
                         .absolute()
                         .top(r(80.0))
                         .left(r(32.0))
-                        .child(m.clone())
+                        .child(m)
                         .into_any_element(),
                 }
             }))
-            .children(self.preferences.clone())
-            .children(
-                self.sidebar
-                    .read(cx)
-                    .tag_dialog()
-                    .cloned()
-                    .map(modal_backdrop),
-            )
-            .children(self.modals.render())
+            .children(preferences.map(|(view, _)| view))
+            .children(tag_dialog.map(|(dialog, level)| animated_backdrop(dialog, level)))
+            .children(modals)
             .child(self.close_confirm.clone())
     }
 }

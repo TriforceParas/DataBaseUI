@@ -245,7 +245,8 @@ impl Render for Preferences {
                 .on_click(cx.listener(move |this, _, _, cx| this.select(value, cx)))
         };
 
-        let heading = |text: &'static str| div().mb(r(20.0)).text_size(r(24.0)).child(text);
+        let heading =
+            |title: &'static str, subtitle: &'static str| section_header(&t, title, subtitle);
 
         let content: AnyElement = match section {
             Section::Theme => self.picker.clone().into_any_element(),
@@ -297,23 +298,7 @@ impl Render for Preferences {
                 };
                 v_flex()
                     .gap(r(22.0))
-                    .child(
-                        v_flex()
-                            .child(
-                                div()
-                                    .text_size(r(16.8))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hsla(t.text_primary))
-                                    .child("Interface scale"),
-                            )
-                            .child(
-                                div()
-                                    .mt(r(4.0))
-                                    .text_size(r(14.08))
-                                    .text_color(hsla(t.text_secondary))
-                                    .child(SCALE_SUBTITLE),
-                            ),
-                    )
+                    .child(heading("Interface scale", SCALE_SUBTITLE))
                     .child(
                         v_flex()
                             .gap(r(12.0))
@@ -521,8 +506,8 @@ impl Render for Preferences {
                 let (ui, code) = self.fonts.clone().expect("made above");
                 v_flex()
                     .gap(r(28.0))
-                    .child(div().text_size(r(24.0)).child("Fonts"))
-                    .child(div().mt(r(-16.0)).text_color(hsla(t.text_secondary)).child(
+                    .child(heading(
+                        "Fonts",
                         "Choose any font installed on this computer. Changes apply to every window right away.",
                     ))
                     .child(ui)
@@ -530,7 +515,10 @@ impl Render for Preferences {
                     .into_any_element()
             }
             Section::Directories => v_flex()
-                .child(heading("Default Save Locations"))
+                .child(div().mb(r(22.0)).child(heading(
+                    "Default save locations",
+                    "Where query exports are saved, and where the profile export and import dialogs open.",
+                )))
                 .child(
                     div()
                         .mb(r(8.0))
@@ -562,6 +550,7 @@ impl Render for Preferences {
                         .child(
                             h_flex()
                                 .id("browse")
+                                .flex_none()
                                 .items_center()
                                 .gap(r(6.0))
                                 .px(r(14.0))
@@ -618,10 +607,15 @@ impl Render for Preferences {
                     crate::theme::Color::parse("#cccccc").expect("colour"),
                 ));
                 v_flex()
-                    .child(heading("Application Settings"))
+                    .child(div().mb(r(22.0)).child(heading(
+                        "Application settings",
+                        "How DB+ behaves in every connection window.",
+                    )))
                     .child(
                         h_flex()
+                            .w_full()
                             .p(r(20.0))
+                            .gap(r(24.0))
                             .items_center()
                             .justify_between()
                             .rounded(r(8.0))
@@ -630,7 +624,8 @@ impl Render for Preferences {
                             .bg(hsla(t.bg_tertiary))
                             .child(
                                 v_flex()
-                                    .max_w(r(400.0))
+                                    .flex_1()
+                                    .min_w_0()
                                     .gap(r(5.0))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Enable Change Log"))
                                     .child(
@@ -643,6 +638,7 @@ impl Render for Preferences {
                             .child(
                                 div()
                                     .id("changelog-toggle")
+                                    .flex_none()
                                     .w(r(50.0))
                                     .h(r(26.0))
                                     .rounded(r(26.0))
@@ -725,10 +721,10 @@ impl Render for Preferences {
                             .min_h_0()
                             .child(
                                 v_flex()
-                                    .w(r(250.0))
+                                    .w(r(220.0))
                                     .h_full()
                                     .flex_none()
-                                    .p(r(20.0))
+                                    .p(r(16.0))
                                     .border_r_1()
                                     .border_color(hsla(t.border_color))
                                     .child(nav(
@@ -770,11 +766,41 @@ impl Render for Preferences {
                                     .min_w_0()
                                     .p(r(30.0))
                                     .overflow_y_scroll()
-                                    .child(content),
+                                    .child(
+                                        div().w_full().max_w(r(CONTENT_MAX_WIDTH)).child(content),
+                                    ),
                             ),
                     ),
             )
     }
+}
+
+/// Widest the section content grows on large windows (CSS px), so lines stay readable.
+const CONTENT_MAX_WIDTH: f32 = 920.0;
+
+/// The title and one-line description every section starts with (Theme draws its own, in the
+/// same style, next to the Light/Dark switch).
+pub(crate) fn section_header(
+    t: &crate::theme::Tokens,
+    title: &'static str,
+    subtitle: &'static str,
+) -> impl IntoElement {
+    v_flex()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(r(16.8))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(hsla(t.text_primary))
+                .child(title),
+        )
+        .child(
+            div()
+                .mt(r(4.0))
+                .text_size(r(14.08))
+                .text_color(hsla(t.text_secondary))
+                .child(subtitle),
+        )
 }
 
 /// TR-10: display settings buttons and presets fade over 0.15 s.

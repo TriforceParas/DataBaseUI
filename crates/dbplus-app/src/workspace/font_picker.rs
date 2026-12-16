@@ -230,8 +230,11 @@ impl Render for FontPicker {
                 h_flex()
                     .items_center()
                     .justify_between()
+                    .gap(r(12.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(r(17.6))
                             .font_weight(FontWeight::MEDIUM)
                             .child(kind.title()),
@@ -240,6 +243,7 @@ impl Render for FontPicker {
                         el.child(
                             h_flex()
                                 .id(SharedString::from(format!("font-reset-{kind:?}")))
+                                .flex_none()
                                 .items_center()
                                 .gap(r(6.0))
                                 .px(r(10.0))

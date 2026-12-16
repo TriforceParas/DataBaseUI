@@ -9,9 +9,10 @@ use crate::aux_windows::{open_error_window, CredentialPrompt, CredentialPromptEv
 use crate::connection_editor::{ConnectionEditor, EditorEvent};
 use crate::dialogs::DialogHost;
 use crate::menu::ContextMenuHost;
+use crate::stores::ConnectionStore;
 use crate::toasts::ToastHost;
 use crate::ui::loader::LoaderHost;
-use crate::vault::{VaultEvent, VaultWindow};
+use crate::vault::VaultWindow;
 use crate::welcome::{WelcomeEvent, WelcomeScreen};
 use crate::windows::WindowKind;
 
@@ -63,7 +64,6 @@ impl Render for WindowRoot {
 struct Open {
     vault: Option<(AnyWindowHandle, WeakEntity<VaultWindow>)>,
     welcome: Option<(AnyWindowHandle, WeakEntity<WelcomeScreen>)>,
-    editors: Vec<(AnyWindowHandle, WeakEntity<ConnectionEditor>)>,
     /// Open workspace windows by connection id (one per connection, re-focused on reopen).
     workspaces: Vec<(i64, AnyWindowHandle)>,
 }
@@ -123,17 +123,6 @@ pub fn check_for_updates(manual: bool, cx: &mut App) {
     );
 }
 
-fn refresh_welcome(cx: &mut App) {
-    let Some((handle, weak)) = cx.try_global::<Open>().and_then(|o| o.welcome.clone()) else {
-        return;
-    };
-    let _ = handle.update(cx, |_, window, cx| {
-        if let Some(welcome) = weak.upgrade() {
-            welcome.update(cx, |w, cx| w.reload(window, cx));
-        }
-    });
-}
-
 pub fn open_editor(id: Option<i64>, cx: &mut App) {
     let title = if id.is_some() {
         "Edit Connection"
@@ -144,16 +133,13 @@ pub fn open_editor(id: Option<i64>, cx: &mut App) {
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::app::apply_zoom(window, cx);
         let editor = cx.new(|cx| ConnectionEditor::new(id, window, cx));
-        cx.default_global::<Open>()
-            .editors
-            .push((window.window_handle(), editor.downgrade()));
         window
             .subscribe(
                 &editor,
                 cx,
                 |_, event: &EditorEvent, window, cx| match event {
                     EditorEvent::Close => {
-                        refresh_welcome(cx);
+                        ConnectionStore::refresh(cx);
                         window.remove_window();
                     }
                     EditorEvent::ShowError { title, message } => {
@@ -183,18 +169,6 @@ pub fn open_vault(cx: &mut App) {
         crate::app::apply_zoom(window, cx);
         let vault = cx.new(|cx| VaultWindow::new(window, cx));
         cx.default_global::<Open>().vault = Some((window.window_handle(), vault.downgrade()));
-        window
-            .subscribe(&vault, cx, |_, _: &VaultEvent, _, cx| {
-                let editors = cx.default_global::<Open>().editors.clone();
-                for (handle, editor) in editors {
-                    let _ = handle.update(cx, |_, window, cx| {
-                        if let Some(editor) = editor.upgrade() {
-                            editor.update(cx, |e, cx| e.refresh_vault(window, cx));
-                        }
-                    });
-                }
-            })
-            .detach();
         cx.new(|cx| WindowRoot::new(vault, window, cx))
     })
     .detach_and_log_err(cx);

@@ -70,6 +70,7 @@ pub fn install_globals(booted: startup::Booted, cx: &mut App) {
         .unwrap_or_default();
     cx.set_global(Services::new(backend, &data_dir));
     cx.set_global(Settings::new(prefs, prefs_path));
+    crate::stores::install(cx);
     follow_settings(cx);
 }
 

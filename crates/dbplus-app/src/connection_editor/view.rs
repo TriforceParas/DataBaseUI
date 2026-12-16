@@ -2,6 +2,8 @@
 
 use dbplus_core::features::engines::{Capability, Engine};
 use dbplus_core::models::{Credential, SshKey, TlsCertificate};
+
+use crate::stores::VaultStore;
 use dbplus_core::ops::connection::DiagnosticStage;
 use dbplus_core::services::cloud_postgres::{supabase_guidance, SupabaseEndpoint};
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -118,8 +120,8 @@ pub struct ConnectionEditor {
     /// A save was started (its confirm dialog may still be open); blocks a second one.
     save_pending: bool,
     scroll: ScrollHandle,
-    /// Counts vault reads so a slow, older read never overwrites a newer one.
-    vault_reads: u64,
+    /// Keeps the vault pickers in step with the shared [`VaultStore`].
+    _vault: Subscription,
 }
 
 impl ConnectionEditor {
@@ -207,6 +209,7 @@ impl ConnectionEditor {
             e.sync_widgets(w, cx);
         });
 
+        let vault = VaultStore::global(cx);
         let mut editor = Self {
             connection_id,
             form: ConnectionForm::default(),
@@ -236,11 +239,15 @@ impl ConnectionEditor {
             saving: false,
             save_pending: false,
             scroll: ScrollHandle::new(),
-            vault_reads: 0,
+            _vault: cx.observe_in(&vault, window, |this: &mut Self, vault, window, cx| {
+                this.take_vault(vault.read(cx));
+                this.sync_widgets(window, cx);
+            }),
         };
+        editor.take_vault(vault.read(cx));
         editor.bind_inputs(window, cx);
         editor.after_bulk_change(window, cx);
-        editor.refresh_vault(window, cx);
+        VaultStore::refresh(cx);
         if let Some(id) = connection_id {
             editor.load(id, window, cx);
         }
@@ -490,30 +497,11 @@ impl ConnectionEditor {
 
     // ----- data -----
 
-    /// Re-reads the vault lists (also when the window regains focus or the vault changes).
-    pub fn refresh_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = cx.global::<Services>().backend.clone();
-        let credentials = backend
-            .call(|s| async move { dbplus_core::ops::credential::list_credentials(&s).await });
-        let keys = backend.call(|s| async move { dbplus_core::ops::ssh::list_ssh_keys(&s).await });
-        let certs =
-            backend.call(|s| async move { dbplus_core::ops::tls::list_tls_certificates(&s).await });
-        self.vault_reads += 1;
-        let read = self.vault_reads;
-        cx.spawn_in(window, async move |this, cx| {
-            let (credentials, keys, certs) = (credentials.await, keys.await, certs.await);
-            let _ = this.update_in(cx, |this, window, cx| match (credentials, keys, certs) {
-                _ if this.vault_reads != read => {}
-                (Ok(c), Ok(k), Ok(t)) => {
-                    this.credentials = c;
-                    this.ssh_keys = k;
-                    this.tls_certificates = t;
-                    this.sync_widgets(window, cx);
-                }
-                _ => log::error!("Could not load the vault lists"),
-            });
-        })
-        .detach();
+    /// Copies the vault lists the pickers offer from the shared [`VaultStore`].
+    fn take_vault(&mut self, vault: &VaultStore) {
+        self.credentials = vault.credentials().to_vec();
+        self.ssh_keys = vault.ssh_keys().to_vec();
+        self.tls_certificates = vault.tls_certificates().to_vec();
     }
 
     fn load(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {

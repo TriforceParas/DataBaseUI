@@ -5,8 +5,9 @@ use std::rc::Rc;
 
 use dbplus_app::dialogs::DialogHost;
 use dbplus_app::startup::boot_in;
+use dbplus_app::stores::VaultStore;
 use dbplus_app::theme::{gpui_theme, resolve};
-use dbplus_app::vault::{Kind, VaultEvent, VaultWindow};
+use dbplus_app::vault::{Kind, VaultWindow};
 use gpui::{
     div, AppContext as _, Context, Entity, IntoElement, ParentElement, Render, Styled as _,
     TestAppContext, VisualTestContext, Window,
@@ -54,11 +55,15 @@ fn open(cx: &mut TestAppContext) -> Fixture<'_> {
         dialogs: cx.new(|cx| DialogHost::new(window, cx)),
     });
     let vault = root.read_with(cx, |r, _| r.vault.clone());
+    // Another window's view of the vault: the credentials it sees in the shared store.
     let changed = Rc::new(RefCell::new(0));
     let sink = changed.clone();
     cx.update(|_, cx| {
-        cx.subscribe(&vault, move |_, _: &VaultEvent, _| *sink.borrow_mut() += 1)
-            .detach();
+        let store = VaultStore::global(cx);
+        cx.observe(&store, move |store, cx| {
+            *sink.borrow_mut() = store.read(cx).credentials().len()
+        })
+        .detach();
     });
     Fixture {
         cx,
@@ -122,7 +127,7 @@ async fn a_credential_is_stored_listed_and_deleted_after_confirmation(cx: &mut T
     assert_eq!(
         *f.changed.borrow(),
         1,
-        "other windows are told the vault changed"
+        "other windows see the stored credential"
     );
     assert!(f.vault.read_with(f.cx, |v, _| v.error().is_none()));
 
@@ -139,7 +144,7 @@ async fn a_credential_is_stored_listed_and_deleted_after_confirmation(cx: &mut T
     f.cx.simulate_keystrokes("tab enter");
     f.wait(|v| v.counts().0 == 0);
     assert_eq!(f.vault.read_with(f.cx, |v, _| v.counts()), (0, 0, 0));
-    assert_eq!(*f.changed.borrow(), 2);
+    assert_eq!(*f.changed.borrow(), 0, "and see it go");
 }
 
 #[gpui::test]

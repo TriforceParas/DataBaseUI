@@ -5,6 +5,8 @@ use std::collections::HashMap;
 
 use dbplus_core::features::engines::Engine;
 use dbplus_core::models::Connection;
+
+use crate::stores::ConnectionStore;
 use dbplus_core::prefs::RememberedTab;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{h_flex, v_flex};
@@ -71,8 +73,8 @@ pub struct WelcomeScreen {
     row_menus: HashMap<i64, Entity<MenuButton>>,
     header_menu: Entity<MenuButton>,
     scroll: ScrollHandle,
-    /// Counts reads so a slow, older read never overwrites a newer one.
-    reads: u64,
+    /// Keeps the list in step with the shared [`ConnectionStore`].
+    _connections: Subscription,
 }
 
 /// Look of a "more" (⋮ / …) icon button.
@@ -150,6 +152,7 @@ impl WelcomeScreen {
             .align(Align::Right)
             .hide_chevron()
         });
+        let store = ConnectionStore::global(cx);
         let mut screen = Self {
             connections: Vec::new(),
             ranked: Vec::new(),
@@ -167,35 +170,15 @@ impl WelcomeScreen {
             row_menus: HashMap::new(),
             header_menu,
             scroll: ScrollHandle::new(),
-            reads: 0,
+            _connections: cx.observe(&store, |this: &mut Self, store, cx| {
+                this.set_connections(store.read(cx).connections().to_vec(), cx)
+            }),
         };
         screen.rebuild_header_menu(cx);
-        screen.reload(window, cx);
+        screen.set_connections(store.read(cx).connections().to_vec(), cx);
+        ConnectionStore::refresh(cx);
         window.focus(&screen.focus, cx);
         screen
-    }
-
-    /// Re-reads the saved connections (also done when the window regains focus).
-    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = cx.global::<Services>().backend.clone();
-        let task = backend.call(|state| async move {
-            dbplus_core::ops::connection::list_connections(&state).await
-        });
-        self.reads += 1;
-        let read = self.reads;
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.reads != read {
-                    return;
-                }
-                match result {
-                    Ok(connections) => this.set_connections(connections, cx),
-                    Err(error) => log::error!("Could not list connections: {error}"),
-                }
-            });
-        })
-        .detach();
     }
 
     pub fn set_connections(&mut self, connections: Vec<Connection>, cx: &mut Context<Self>) {
@@ -501,14 +484,14 @@ impl WelcomeScreen {
                 }
                 Err(message) => Err(dbplus_core::CoreError::from(message)),
             };
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(result) => {
                         this.notice = Some(format!(
                             "Imported {} profile(s). {} profile(s) still need a local credential, TLS profile, or SSH key link.",
                             result.imported, result.needs_secret_relink
                         ));
-                        this.reload(window, cx);
+                        ConnectionStore::refresh(cx);
                     }
                     Err(message) => this.error = Some(message.into_message()),
                 }
@@ -553,9 +536,9 @@ impl WelcomeScreen {
                 .await
             {
                 Ok(()) => {
-                    let _ = this.update_in(cx, |this, window, cx| {
+                    let _ = this.update(cx, |_, cx| {
                         update_settings(cx, |prefs| prefs.forget_workspace(id));
-                        this.reload(window, cx);
+                        ConnectionStore::refresh(cx);
                     });
                 }
                 Err(message) => {

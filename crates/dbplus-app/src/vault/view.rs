@@ -1,6 +1,8 @@
 //! The vault window. It uses fixed dark colours rather than the theme.
 
 use dbplus_core::models::{Credential, SshKey, TlsCertificate};
+
+use crate::stores::VaultStore;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -17,14 +19,6 @@ use crate::ui::{icon, r};
 fn c(hex: &str) -> Hsla {
     hsla(Color::parse(hex).expect("valid colour constant"))
 }
-
-/// What the vault window tells the rest of the app.
-pub enum VaultEvent {
-    /// A credential, key or profile was added or removed (`vault-changed`).
-    Changed,
-}
-
-impl EventEmitter<VaultEvent> for VaultWindow {}
 
 /// Which input of the add form a field belongs to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,8 +44,8 @@ pub struct VaultWindow {
     lines: Vec<(Slot, Entity<InputState>)>,
     areas: Vec<(Slot, Entity<TextareaState>)>,
     scroll: ScrollHandle,
-    /// Counts reads so a slow, older read never overwrites a newer one.
-    reads: u64,
+    /// Keeps the lists in step with the shared [`VaultStore`].
+    _store: Subscription,
     /// A save is in flight; a second click must not store the item twice.
     storing: bool,
 }
@@ -108,6 +102,7 @@ impl VaultWindow {
             area(cx, window, Slot::ClientCert, "-----BEGIN CERTIFICATE-----"),
             area(cx, window, Slot::ClientKey, "-----BEGIN PRIVATE KEY-----"),
         ];
+        let store = VaultStore::global(cx);
         let mut vault = Self {
             credentials: Vec::new(),
             ssh_keys: Vec::new(),
@@ -120,10 +115,23 @@ impl VaultWindow {
             lines,
             areas,
             scroll: ScrollHandle::new(),
-            reads: 0,
+            _store: cx.observe(&store, |this: &mut Self, store, cx| {
+                this.take_lists(store.read(cx));
+                cx.notify();
+            }),
         };
-        vault.refresh(window, cx);
+        vault.take_lists(store.read(cx));
+        VaultStore::refresh(cx);
         vault
+    }
+
+    fn take_lists(&mut self, store: &VaultStore) {
+        self.credentials = store.credentials().to_vec();
+        self.ssh_keys = store.ssh_keys().to_vec();
+        self.tls_profiles = store.tls_certificates().to_vec();
+        if let Some(error) = store.error() {
+            self.error = Some(error.to_string());
+        }
     }
 
     fn line(&self, slot: Slot) -> &Entity<InputState> {
@@ -177,37 +185,6 @@ impl VaultWindow {
         self.reset_form(window, cx);
         self.mode = Some(kind);
         cx.notify();
-    }
-
-    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = cx.global::<Services>().backend.clone();
-        let credentials = backend
-            .call(|s| async move { dbplus_core::ops::credential::list_credentials(&s).await });
-        let keys = backend.call(|s| async move { dbplus_core::ops::ssh::list_ssh_keys(&s).await });
-        let tls =
-            backend.call(|s| async move { dbplus_core::ops::tls::list_tls_certificates(&s).await });
-        self.reads += 1;
-        let read = self.reads;
-        cx.spawn_in(window, async move |this, cx| {
-            let (credentials, keys, tls) = (credentials.await, keys.await, tls.await);
-            let _ = this.update(cx, |this, cx| {
-                if this.reads != read {
-                    return;
-                }
-                match (credentials, keys, tls) {
-                    (Ok(c), Ok(k), Ok(t)) => {
-                        this.credentials = c;
-                        this.ssh_keys = k;
-                        this.tls_profiles = t;
-                    }
-                    (c, k, t) => {
-                        this.error = c.err().or(k.err()).or(t.err()).map(String::from);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     pub fn first_credential_id(&self) -> Option<String> {
@@ -295,8 +272,7 @@ impl VaultWindow {
                 match result {
                     Ok(()) => {
                         this.reset_form(window, cx);
-                        this.refresh(window, cx);
-                        cx.emit(VaultEvent::Changed);
+                        VaultStore::refresh(cx);
                     }
                     Err(message) => {
                         this.error = Some(message.into_message());
@@ -342,11 +318,8 @@ impl VaultWindow {
                     }
                 })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => {
-                    this.refresh(window, cx);
-                    cx.emit(VaultEvent::Changed);
-                }
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => VaultStore::refresh(cx),
                 Err(message) => {
                     this.error = Some(message.into_message());
                     cx.notify();

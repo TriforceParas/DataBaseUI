@@ -147,7 +147,7 @@ impl WorkspaceWindow {
             confirm_running: false,
             failed: Vec::new(),
         };
-        this.load_saved_connections(window, cx);
+        this.follow_saved_connections(cx);
         this.restore_tabs(cx);
         this
     }
@@ -651,20 +651,19 @@ impl WorkspaceWindow {
         &self.search
     }
 
-    fn load_saved_connections(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let task = cx
-            .global::<crate::services::Services>()
-            .backend
-            .call(|s| async move { dbplus_core::ops::connection::list_connections(&s).await });
-        cx.spawn_in(window, async move |this, cx| {
-            if let Ok(list) = task.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.navbar
-                        .update(cx, |n, cx| n.set_saved_connections(list, cx))
-                });
-            }
+    /// The navbar's connection switcher follows the shared [`ConnectionStore`].
+    fn follow_saved_connections(&mut self, cx: &mut Context<Self>) {
+        let store = crate::stores::ConnectionStore::global(cx);
+        let list = store.read(cx).connections().to_vec();
+        self.navbar
+            .update(cx, |n, cx| n.set_saved_connections(list, cx));
+        cx.observe(&store, |this: &mut Self, store, cx| {
+            let list = store.read(cx).connections().to_vec();
+            this.navbar
+                .update(cx, |n, cx| n.set_saved_connections(list, cx));
         })
         .detach();
+        crate::stores::ConnectionStore::refresh(cx);
     }
 
     pub(super) fn activate_tab(&mut self, id: &str, cx: &mut Context<Self>) {

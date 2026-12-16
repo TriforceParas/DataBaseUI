@@ -74,9 +74,11 @@ fn is_tauri_origin(origin: &Path) -> bool {
 /// A WebKit localStorage value: always UTF-16LE. An odd-length blob cannot be UTF-16 and is read
 /// as UTF-8 instead.
 pub fn decode_value(blob: &[u8]) -> String {
-    if blob.len() % 2 == 0 {
+    if blob.len().is_multiple_of(2) {
         let units: Vec<u16> = blob
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
         String::from_utf16_lossy(&units)

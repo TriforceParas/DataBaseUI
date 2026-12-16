@@ -29,7 +29,7 @@ pub async fn list_tables(
                 ),
                 None => "SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'".to_string(),
             };
-            match sqlx::query(&sql).fetch_all(p).await {
+            match sqlx::query(crate::db::dynamic_sql(&sql)).fetch_all(p).await {
                 Ok(rows) => rows
                     .iter()
                     .map(|row| row.try_get::<String, _>(0).unwrap_or_default())

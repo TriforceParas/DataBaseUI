@@ -69,7 +69,7 @@ impl PoolWrapper {
     pub async fn execute(&self, sql: &str, args: &[Option<String>]) -> Result<u64, String> {
         macro_rules! run {
             ($pool:expr) => {{
-                let mut query = sqlx::query(sql);
+                let mut query = sqlx::query(crate::db::dynamic_sql(sql));
                 for arg in args {
                     query = query.bind(arg.clone());
                 }
@@ -98,7 +98,7 @@ impl PoolWrapper {
             ($pool:expr) => {{
                 let mut tx = $pool.begin().await.map_err(|e| e.to_string())?;
                 for statement in statements {
-                    sqlx::query(statement)
+                    sqlx::query(crate::db::dynamic_sql(statement))
                         .execute(&mut *tx)
                         .await
                         .map_err(|e| e.to_string())?;
@@ -111,7 +111,7 @@ impl PoolWrapper {
             PoolWrapper::Sqlite(p) => in_transaction!(p),
             PoolWrapper::Mysql(p) => {
                 for statement in statements {
-                    sqlx::query(statement)
+                    sqlx::query(crate::db::dynamic_sql(statement))
                         .execute(p)
                         .await
                         .map_err(|e| e.to_string())?;

@@ -636,7 +636,10 @@ async fn migrate_legacy_connections(pool: &Pool<Sqlite>) -> Result<(), String> {
 /// Adds a column for older installs. "Already exists" is expected and ignored; any other
 /// error (locked or read-only database, disk full, …) fails startup.
 async fn add_column_if_missing(pool: &Pool<Sqlite>, statement: &str) -> Result<(), String> {
-    match sqlx::query(statement).execute(pool).await {
+    match sqlx::query(crate::db::dynamic_sql(statement))
+        .execute(pool)
+        .await
+    {
         Ok(_) => Ok(()),
         Err(e) if e.to_string().contains("duplicate column name") => Ok(()),
         Err(e) => Err(format!("Schema migration failed ({statement}): {e}")),
@@ -648,7 +651,7 @@ async fn create_table_schema(
     table_name: &str,
     schema_sql: &str,
 ) -> Result<(), String> {
-    sqlx::query(schema_sql)
+    sqlx::query(crate::db::dynamic_sql(schema_sql))
         .execute(pool)
         .await
         .map_err(|e| format!("Failed to create {} table: {}", table_name, e))?;
@@ -738,10 +741,12 @@ mod migration_tests {
         let pool = memory_pool().await;
         // init_db creates the vault tables the new schema references before this migration.
         for table in ["credentials", "ssh_keys", "tls_certificates"] {
-            sqlx::query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY)"))
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(crate::db::dynamic_sql(format!(
+                "CREATE TABLE {table} (id TEXT PRIMARY KEY)"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
         }
         sqlx::query(
             "CREATE TABLE connections (id INTEGER PRIMARY KEY, name TEXT NOT NULL, \

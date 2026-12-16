@@ -77,7 +77,7 @@ pub fn operation_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
 
 macro_rules! bound_query {
     ($sql:expr, $args:expr) => {{
-        let mut query = sqlx::query($sql);
+        let mut query = sqlx::query(crate::db::dynamic_sql($sql));
         for arg in $args.iter() {
             query = query.bind(arg.clone());
         }
@@ -211,10 +211,10 @@ pub async fn table_metadata_counts(pool: &PoolWrapper, table_name: &str) -> (u64
             .await
             .unwrap_or(0)
             .max(0) as u64;
-            let foreign_keys = sqlx::query(&format!(
+            let foreign_keys = sqlx::query(crate::db::dynamic_sql(format!(
                 "PRAGMA foreign_key_list({})",
                 escape_identifier(table, "sqlite")
-            ))
+            )))
             .fetch_all(database)
             .await
             .map(|rows| rows.len() as u64)
@@ -761,7 +761,9 @@ pub async fn retry_without_fk_checks(
 
     let mut outcomes = Vec::with_capacity(statements.len());
     for sql in statements {
-        let result = sqlx::query(&sql).execute(&mut connection).await;
+        let result = sqlx::query(crate::db::dynamic_sql(&sql))
+            .execute(&mut connection)
+            .await;
         outcomes.push(match result {
             Ok(done) => RetryOutcome {
                 sql,
@@ -797,7 +799,7 @@ pub async fn get_postgres_column_types(
     };
 
     let q = "SELECT column_name::TEXT, udt_name::TEXT FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2";
-    let rows = sqlx::query(q)
+    let rows = sqlx::query(crate::db::dynamic_sql(q))
         .bind(schema)
         .bind(table)
         .fetch_all(pool)

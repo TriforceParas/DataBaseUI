@@ -74,7 +74,11 @@ pub fn blink_next(since: Duration) -> BlinkNext {
     let into = blinking.as_secs_f32() - n as f32 * half;
     // Each half holds for its first and last parts (20% visible / 40% hidden, mirrored on odd
     // halves) and fades between 20% and 60%.
-    let (fade_start, fade_end) = if n % 2 == 0 { (0.2, 0.6) } else { (0.4, 0.8) };
+    let (fade_start, fade_end) = if n.is_multiple_of(2) {
+        (0.2, 0.6)
+    } else {
+        (0.4, 0.8)
+    };
     let p = into / half;
     if p < fade_start {
         BlinkNext::After(Duration::from_secs_f32((fade_start - p) * half))

@@ -266,7 +266,7 @@ pub fn validate_connection_config_fields(connection: &Connection) -> Result<(), 
 
 pub async fn connection_by_id(state: &AppState, connection_id: i64) -> Result<Connection, String> {
     let sql = format!("SELECT {CONNECTION_SELECT} FROM connections WHERE id = ?");
-    sqlx::query_as::<_, Connection>(&sql)
+    sqlx::query_as::<_, Connection>(crate::db::dynamic_sql(&sql))
         .bind(connection_id)
         .fetch_one(&state.db)
         .await
@@ -348,7 +348,7 @@ pub async fn vault_item_name(
 ) -> Option<String> {
     let id = id?;
     let query = format!("SELECT name FROM {table} WHERE id = ?");
-    sqlx::query_scalar(&query)
+    sqlx::query_scalar(crate::db::dynamic_sql(&query))
         .bind(id)
         .fetch_optional(database)
         .await
@@ -363,7 +363,7 @@ pub async fn vault_item_id(
 ) -> Option<String> {
     let name = name?;
     let query = format!("SELECT id FROM {table} WHERE name = ? ORDER BY created_at DESC LIMIT 1");
-    sqlx::query_scalar(&query)
+    sqlx::query_scalar(crate::db::dynamic_sql(&query))
         .bind(name)
         .fetch_optional(database)
         .await
@@ -1035,7 +1035,7 @@ pub async fn save_connection(
 
 pub async fn list_connections(state: &AppState) -> Result<Vec<Connection>, String> {
     let sql = format!("SELECT {CONNECTION_SELECT} FROM connections ORDER BY created_at DESC");
-    sqlx::query_as::<_, Connection>(&sql)
+    sqlx::query_as::<_, Connection>(crate::db::dynamic_sql(&sql))
         .fetch_all(&state.db)
         .await
         .map_err(|error| format!("Failed to list connections: {error}"))

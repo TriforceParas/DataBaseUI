@@ -63,7 +63,8 @@ Never accidentally break production data again.
 
 ### Prerequisites
 
-- Rust (latest stable)
+- Rust 1.94 or newer (latest stable recommended)
+- A C compiler (the bundled SQLite and the TLS library used by SQL Server connections are built from source)
 - Linux: `libxkbcommon`, `libxkbcommon-x11`, Wayland, Vulkan, fontconfig, FreeType and D-Bus development packages (see `.github/workflows/ci.yml` for the Ubuntu list; on Fedora: `libxkbcommon-devel libxkbcommon-x11-devel wayland-devel vulkan-loader-devel fontconfig-devel freetype-devel dbus-devel`)
 - Oracle Instant Client 11.2 or newer when using Oracle connections (not required for the other engines)
 

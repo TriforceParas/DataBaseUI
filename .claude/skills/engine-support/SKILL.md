@@ -24,7 +24,7 @@ The design is **fail closed**: an engine without an implementation returns an `E
 4. **Driver specifics**:
    - *Tiberius (MSSQL)*: parameters are `@P1, @P2…`; lock the client (`client.lock().await`) for the whole operation; results are converted via `mssql_rows_to_result` / `mssql_cell_to_string` in `ops/db_ops.rs`.
    - *Oracle*: the `oracle` crate is **blocking**: run calls inside `tokio::task::spawn_blocking` holding the `std::sync::Mutex`, as the query path in `ops/db_ops.rs` does. Binds are `:1, :2…`. There's no database list; the "database" field is the service name. Users need Oracle Instant Client (`runtime_requirement`, shown in the connection editor).
-   - *sqlx engines*: binds are `?` (MySQL/SQLite) vs `$1` (Postgres). Run statements with `pool.execute(sql, &args)` / `pool.execute_all(&statements)` rather than a bind block per engine.
+   - *sqlx engines*: binds are `?` (MySQL/SQLite) vs `$1` (Postgres). Run statements with `pool.execute(sql, &args)` / `pool.execute_all(&statements)` rather than a bind block per engine. SQL built at run time is passed to sqlx through `crate::db::dynamic_sql(..)` (sqlx 0.9 rejects unmarked dynamic SQL); values still go in as binds.
 5. **Respect session policy**: writes go through `get_write_connection` (read-only enforcement) in `db/session.rs`; query paths respect `get_session_policy` limits (timeouts, row/byte budgets via `services::query_policy`).
 6. **Flip the capability** in the engine's `EngineDefinition` and update the `write_workflows_are_off_for_sql_server_and_oracle` test in `engines.rs`, which asserts the current values and must change deliberately.
 7. Update the README's "Broad Support" line if user-visible support changed.

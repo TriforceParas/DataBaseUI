@@ -187,10 +187,12 @@ async fn cancel_statement(pool: &PoolWrapper, server_id: i64) {
     let cancel = async {
         match pool {
             // The id is a number read from the server, so formatting it cannot inject SQL.
-            PoolWrapper::Mysql(p) => sqlx::query(&format!("KILL QUERY {server_id}"))
-                .execute(p)
-                .await
-                .map(|_| ()),
+            PoolWrapper::Mysql(p) => {
+                sqlx::query(crate::db::dynamic_sql(format!("KILL QUERY {server_id}")))
+                    .execute(p)
+                    .await
+                    .map(|_| ())
+            }
             PoolWrapper::Postgres(p) => sqlx::query("SELECT pg_cancel_backend($1)")
                 .bind(server_id as i32)
                 .execute(p)
@@ -304,7 +306,7 @@ pub async fn execute_query(
                 for stmt in stmts {
                     let rows = tokio::time::timeout(
                         std::time::Duration::from_secs(query_timeout_seconds),
-                        sqlx::query(&stmt)
+                        sqlx::query(crate::db::dynamic_sql(&stmt))
                             .fetch(&mut *conn)
                             .take(row_limit.saturating_sub(total_rows) + 1)
                             .try_collect::<Vec<_>>(),
@@ -376,7 +378,7 @@ pub async fn execute_query(
                 for stmt in stmts {
                     let rows = tokio::time::timeout(
                         std::time::Duration::from_secs(query_timeout_seconds),
-                        sqlx::query(&stmt)
+                        sqlx::query(crate::db::dynamic_sql(&stmt))
                             .fetch(&mut *conn)
                             .take(row_limit.saturating_sub(total_rows) + 1)
                             .try_collect::<Vec<_>>(),
@@ -431,7 +433,7 @@ pub async fn execute_query(
             for stmt in stmts {
                 let rows = tokio::time::timeout(
                     std::time::Duration::from_secs(query_timeout_seconds),
-                    sqlx::query(&stmt)
+                    sqlx::query(crate::db::dynamic_sql(&stmt))
                         .fetch(&p)
                         .take(row_limit.saturating_sub(total_rows) + 1)
                         .try_collect::<Vec<_>>(),
@@ -560,7 +562,7 @@ pub async fn get_columns(
                 "SHOW COLUMNS FROM {}",
                 escape_identifier(&table_name, "mysql")
             );
-            let rows = sqlx::query(&query)
+            let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
                 .map_err(|e| format!("Failed to fetch columns: {}", e))?;
@@ -609,7 +611,7 @@ pub async fn get_columns(
         }
         PoolWrapper::Postgres(p) => {
             let query = "SELECT column_name::TEXT FROM information_schema.columns WHERE table_name = $1 AND table_schema = 'public'";
-            let rows = sqlx::query(query)
+            let rows = sqlx::query(crate::db::dynamic_sql(query))
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
@@ -625,7 +627,7 @@ pub async fn get_columns(
                 "PRAGMA table_info({})",
                 escape_identifier(&table_name, "sqlite")
             );
-            let rows = sqlx::query(&query)
+            let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
                 .map_err(|e| format!("Failed to fetch columns: {}", e))?;
@@ -706,7 +708,7 @@ pub async fn get_table_schema(
             ORDER BY
                 c.ordinal_position";
 
-            let rows = sqlx::query(query)
+            let rows = sqlx::query(crate::db::dynamic_sql(query))
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
@@ -769,7 +771,7 @@ pub async fn get_table_schema(
             ORDER BY
                 c.ORDINAL_POSITION";
 
-            let rows = sqlx::query(query)
+            let rows = sqlx::query(crate::db::dynamic_sql(query))
                 .bind(&table_name)
                 .fetch_all(&p)
                 .await
@@ -818,7 +820,7 @@ pub async fn get_table_schema(
                 "PRAGMA table_info({})",
                 escape_identifier(&table_name, "sqlite")
             );
-            let rows = sqlx::query(&query)
+            let rows = sqlx::query(crate::db::dynamic_sql(&query))
                 .fetch_all(&p)
                 .await
                 .map_err(|e| format!("Failed to fetch schema: {}", e))?;
@@ -830,7 +832,10 @@ pub async fn get_table_schema(
                 "PRAGMA foreign_key_list({})",
                 escape_identifier(&table_name, "sqlite")
             );
-            if let Ok(fk_rows) = sqlx::query(&fk_query).fetch_all(&p).await {
+            if let Ok(fk_rows) = sqlx::query(crate::db::dynamic_sql(&fk_query))
+                .fetch_all(&p)
+                .await
+            {
                 for fk_row in fk_rows {
                     let from_col: String = fk_row.try_get(3).unwrap_or_default();
                     let to_table: String = fk_row.try_get(2).unwrap_or_default();
@@ -1039,20 +1044,20 @@ pub async fn create_table(
 
     match pool {
         PoolWrapper::Mysql(p) => {
-            sqlx::query(&sql)
+            sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
                 .map_err(|e| format!("Failed to create table: {}", e))?;
         }
         PoolWrapper::Postgres(p) => {
             // Execute. Note: SERIAL implies sequence creation automatically.
-            sqlx::query(&sql)
+            sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
                 .map_err(|e| format!("Failed to create table: {}", e))?;
         }
         PoolWrapper::Sqlite(p) => {
-            sqlx::query(&sql)
+            sqlx::query(crate::db::dynamic_sql(&sql))
                 .execute(&p)
                 .await
                 .map_err(|e| format!("Failed to create table: {}", e))?;
@@ -1107,7 +1112,7 @@ pub async fn get_table_data(
             );
             let count_query = format!("SELECT COUNT(*) FROM {} {}", escaped_table, where_clause);
 
-            let mut data_statement = sqlx::query(&data_query);
+            let mut data_statement = sqlx::query(crate::db::dynamic_sql(&data_query));
             for value in &values {
                 data_statement = data_statement.bind(value);
             }
@@ -1121,10 +1126,11 @@ pub async fn get_table_data(
             // If no rows, fetch column names from schema
             if result_data.columns.is_empty() {
                 let cols_query = format!("DESCRIBE {}", escaped_table);
-                let col_rows: Vec<sqlx::mysql::MySqlRow> = sqlx::query(&cols_query)
-                    .fetch_all(&p)
-                    .await
-                    .unwrap_or_default();
+                let col_rows: Vec<sqlx::mysql::MySqlRow> =
+                    sqlx::query(crate::db::dynamic_sql(&cols_query))
+                        .fetch_all(&p)
+                        .await
+                        .unwrap_or_default();
                 result_data.columns = col_rows
                     .iter()
                     .filter_map(|r| r.try_get::<String, _>(0).ok())
@@ -1132,7 +1138,8 @@ pub async fn get_table_data(
             }
             enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
-            let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
+            let mut count_statement =
+                sqlx::query_as::<_, (i64,)>(crate::db::dynamic_sql(&count_query));
             for value in &values {
                 count_statement = count_statement.bind(value);
             }
@@ -1157,7 +1164,7 @@ pub async fn get_table_data(
             );
             let count_query = format!("SELECT COUNT(*) FROM {} {}", escaped_table, where_clause);
 
-            let mut data_statement = sqlx::query(&data_query);
+            let mut data_statement = sqlx::query(crate::db::dynamic_sql(&data_query));
             for value in &values {
                 data_statement = data_statement.bind(value);
             }
@@ -1185,7 +1192,8 @@ pub async fn get_table_data(
             }
             enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
-            let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
+            let mut count_statement =
+                sqlx::query_as::<_, (i64,)>(crate::db::dynamic_sql(&count_query));
             for value in &values {
                 count_statement = count_statement.bind(value);
             }
@@ -1210,7 +1218,7 @@ pub async fn get_table_data(
             );
             let count_query = format!("SELECT COUNT(*) FROM {} {}", escaped_table, where_clause);
 
-            let mut data_statement = sqlx::query(&data_query);
+            let mut data_statement = sqlx::query(crate::db::dynamic_sql(&data_query));
             for value in &values {
                 data_statement = data_statement.bind(value);
             }
@@ -1224,10 +1232,11 @@ pub async fn get_table_data(
             // If no rows, fetch column names from PRAGMA table_info
             if result_data.columns.is_empty() {
                 let cols_query = format!("PRAGMA table_info({})", escaped_table);
-                let col_rows: Vec<sqlx::sqlite::SqliteRow> = sqlx::query(&cols_query)
-                    .fetch_all(&p)
-                    .await
-                    .unwrap_or_default();
+                let col_rows: Vec<sqlx::sqlite::SqliteRow> =
+                    sqlx::query(crate::db::dynamic_sql(&cols_query))
+                        .fetch_all(&p)
+                        .await
+                        .unwrap_or_default();
                 // PRAGMA table_info returns: cid, name, type, notnull, dflt_value, pk
                 // Column name is at index 1
                 result_data.columns = col_rows
@@ -1237,7 +1246,8 @@ pub async fn get_table_data(
             }
             enforce_table_result_budget(&result_data, maximum_page_size, result_byte_limit)?;
 
-            let mut count_statement = sqlx::query_as::<_, (i64,)>(&count_query);
+            let mut count_statement =
+                sqlx::query_as::<_, (i64,)>(crate::db::dynamic_sql(&count_query));
             for value in &values {
                 count_statement = count_statement.bind(value);
             }
@@ -1658,7 +1668,9 @@ pub async fn import_schema(
                                     if stmt.trim().is_empty() {
                                         continue;
                                     }
-                                    if let Err(e) = sqlx::query(&stmt).execute(p).await {
+                                    if let Err(e) =
+                                        sqlx::query(crate::db::dynamic_sql(&stmt)).execute(p).await
+                                    {
                                         log.push_str(&format!("Error in {}: {}\n", filename, e));
                                         file_error = true;
                                         break;
@@ -1671,7 +1683,9 @@ pub async fn import_schema(
                                     if stmt.trim().is_empty() {
                                         continue;
                                     }
-                                    if let Err(e) = sqlx::query(&stmt).execute(p).await {
+                                    if let Err(e) =
+                                        sqlx::query(crate::db::dynamic_sql(&stmt)).execute(p).await
+                                    {
                                         log.push_str(&format!("Error in {}: {}\n", filename, e));
                                         file_error = true;
                                         break;
@@ -1684,7 +1698,9 @@ pub async fn import_schema(
                                     if stmt.trim().is_empty() {
                                         continue;
                                     }
-                                    if let Err(e) = sqlx::query(&stmt).execute(p).await {
+                                    if let Err(e) =
+                                        sqlx::query(crate::db::dynamic_sql(&stmt)).execute(p).await
+                                    {
                                         log.push_str(&format!("Error in {}: {}\n", filename, e));
                                         file_error = true;
                                         break;

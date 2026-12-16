@@ -83,7 +83,7 @@ pub async fn get_tags(
         WHERE connection_id = ? AND database_name = ?
         ORDER BY name ASC";
 
-    sqlx::query_as::<_, Tag>(query_str)
+    sqlx::query_as::<_, Tag>(crate::db::dynamic_sql(query_str))
         .bind(connection_id)
         .bind(&database_name)
         .fetch_all(&state.db)

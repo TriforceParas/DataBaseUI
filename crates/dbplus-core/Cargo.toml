@@ -12,11 +12,15 @@ serde_json.workspace = true
 serde.workspace = true
 log.workspace = true
 chrono = { workspace = true, features = ["serde"] }
-sqlx = { workspace = true, features = ["runtime-tokio-rustls", "any", "sqlite", "postgres", "mysql", "chrono", "rust_decimal"] }
+# Ring + bundled web PKI roots, as before 0.9. `mysql-rsa` keeps MySQL 8's caching_sha2_password
+# working over connections without TLS (the client only encrypts with the server's public key).
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-webpki", "any", "sqlite", "postgres", "mysql", "mysql-rsa", "chrono", "rust_decimal"] }
 rust_decimal = "1.33"
+# Not used directly: keeps the SQLite bundled by sqlx at a release with RUSTSEC-2026-0459 fixed.
+libsqlite3-sys = { version = ">=0.39, <0.41", default-features = false }
 tokio = { workspace = true, features = ["full"] }
 futures-util = "0.3"
-tiberius = { version = "0.12.3", default-features = false, features = ["rustls", "tds73"] }
+tiberius = { version = "0.13", default-features = false, features = ["rustls", "tds73"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 oracle = { version = "0.6.3", features = ["chrono"] }
 keyring.workspace = true

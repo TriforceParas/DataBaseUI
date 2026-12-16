@@ -31,7 +31,7 @@ pub async fn insert_saved_item(
         "INSERT INTO {} (name, {}, connection_id, database_name) VALUES (?, ?, ?, ?)",
         table, content_col
     );
-    let result = sqlx::query(&sql)
+    let result = sqlx::query(crate::db::dynamic_sql(&sql))
         .bind(name)
         .bind(content)
         .bind(connection_id)
@@ -44,7 +44,7 @@ pub async fn insert_saved_item(
 
 pub async fn delete_saved_item(db: &Pool<Sqlite>, table: &str, id: i64) -> Result<(), String> {
     let sql = format!("DELETE FROM {} WHERE id = ?", table);
-    sqlx::query(&sql)
+    sqlx::query(crate::db::dynamic_sql(&sql))
         .bind(id)
         .execute(db)
         .await
@@ -65,7 +65,7 @@ pub async fn update_saved_item(
         "UPDATE {} SET name = ?, {} = ? WHERE id = ?",
         table, content_col
     );
-    sqlx::query(&sql)
+    sqlx::query(crate::db::dynamic_sql(&sql))
         .bind(name)
         .bind(content)
         .bind(id)

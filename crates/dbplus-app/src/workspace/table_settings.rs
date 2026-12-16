@@ -34,7 +34,7 @@ pub fn key(connection_id: i64, database: &str, table: &str) -> String {
 
 /// The label of an auto-refresh interval: "5 sec", "1 min".
 pub fn poll_label(seconds: u64) -> String {
-    if seconds >= 60 && seconds % 60 == 0 {
+    if seconds >= 60 && seconds.is_multiple_of(60) {
         format!("{} min", seconds / 60)
     } else {
         format!("{seconds} sec")

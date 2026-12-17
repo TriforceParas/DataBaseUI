@@ -31,11 +31,14 @@ pub fn candidate_files(data_dir: &Path, home: Option<&Path>) -> Vec<PathBuf> {
     }
     let mut files = Vec::new();
     for root in roots {
-        for dir in ["localstorage", "LocalStorage"] {
-            let legacy = root.join(dir).join(LEGACY_FILE);
-            if legacy.is_file() {
-                files.push(legacy);
-            }
+        // Two spellings of one folder: on a case-insensitive file system (Windows, macOS) both
+        // name the same file, so take the first that exists.
+        if let Some(legacy) = ["localstorage", "LocalStorage"]
+            .iter()
+            .map(|dir| root.join(dir).join(LEGACY_FILE))
+            .find(|file| file.is_file())
+        {
+            files.push(legacy);
         }
         // Newer WebKit: <root>/{storage,Default}/<salt>/<origin>/LocalStorage/localstorage.sqlite3,
         // with the origin spelled out in an `origin` file beside it.

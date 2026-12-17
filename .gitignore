@@ -1,15 +1,7 @@
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-node_modules
-dist
-dist-ssr
 *.local
 
 # Editor directories and files
@@ -42,9 +34,7 @@ dist-ssr
 id_rsa
 id_ed25519
 
-# Rust / Tauri
-src-tauri/target/
-src-tauri/gen/
+# Rust
 target/
 
 # Windows
@@ -58,7 +48,4 @@ Desktop.ini
 *.sqlite3
 
 *.txt
-coverage/
 ideas/
-# DB+ Setup build output
-setup/dist

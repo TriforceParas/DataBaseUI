@@ -1,0 +1,50 @@
+[package]
+name = "dbplus-app"
+description = "DB+ SQL Manager (GPUI)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.generate-rpm]
+assets = []
+
+[dependencies]
+dbplus-core.workspace = true
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "web-threads", "tree-sitter-languages", "x11"] }
+# The editor engine under gpui-kit (already in the lock): its caret style type (ED-17).
+gpui-base = { version = "=0.13.0", default-features = false, features = ["gpui-pre"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+serde.workspace = true
+serde_json.workspace = true
+anyhow = "1"
+log.workspace = true
+regex.workspace = true
+chrono.workspace = true
+zeroize.workspace = true
+uuid.workspace = true
+rust-embed = "8"
+lsp-types = "=0.97.0"
+dirs.workspace = true
+# `system-fonts`: on Linux GPUI's font stack happens to enable it; Windows and macOS need it named.
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
+futures = "0.3"
+
+# Reading the system "reduce motion" preference (ui/motion.rs).
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace", "NSAccessibility"] }
+
+[dev-dependencies]
+# Test fixtures seed SQLite files directly.
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
+keyring.workspace = true
+# Headless GPUI windows with simulated keystrokes (`#[gpui::test]`).
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

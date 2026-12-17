@@ -1,0 +1,37 @@
+[package]
+name = "dbplus-core"
+description = "DB+ engine layer: connections, sessions, SQL generation, policy and the app store. No UI toolkit dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+serde.workspace = true
+log.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+# Ring + bundled web PKI roots, as before 0.9. `mysql-rsa` keeps MySQL 8's caching_sha2_password
+# working over connections without TLS (the client only encrypts with the server's public key).
+sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls-ring-webpki", "derive", "sqlite", "postgres", "mysql", "mysql-rsa", "chrono", "rust_decimal"] }
+rust_decimal = "1.33"
+# Not used directly: keeps the SQLite bundled by sqlx at a release with RUSTSEC-2026-0459 fixed.
+libsqlite3-sys = { version = ">=0.39, <0.41", default-features = false }
+tokio = { workspace = true, features = ["full"] }
+futures-util = "0.3"
+tiberius = { version = "0.13", default-features = false, features = ["rustls", "tds73"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+oracle = { version = "0.6.3", features = ["chrono"] }
+keyring.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+base64 = "0.22"
+# D-05/06: the Tauri updater's manifest and minisign signatures (minisign-verify has no dependencies).
+minisign-verify = "0.2"
+semver = "1"
+urlencoding = "2"
+dirs.workspace = true
+regex.workspace = true
+url = "2"
+sqlformat = "0.3.5"
